@@ -28,7 +28,7 @@ export type Activity = { id: string, name: string, need: "fun" | "food" | "rest"
 local Economy = {}
 
 Economy.DEFAULT = table.freeze({
-	startingCash = 30,
+	startingCash = 200,
 	startingCabins = 1,
 	maxCabins = 12,
 	cabinBaseCost = 40,

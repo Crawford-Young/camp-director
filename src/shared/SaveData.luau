@@ -16,7 +16,7 @@ export type Profile = {
 local SaveData = {}
 
 SaveData.VERSION = 1
-SaveData.LOCK_TIMEOUT = 600 -- seconds before another server may take over a lock
+SaveData.LOCK_TIMEOUT = 180 -- seconds before another server may take over a lock (3 autosaves)
 
 function SaveData.default(startingCash: number, startingCabins: number): Profile
 	return {

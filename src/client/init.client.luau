@@ -215,6 +215,10 @@ local function ownedActivities(): { [string]: boolean }
 	return owned
 end
 
+local packButton: TextButton? = nil
+-- New Season wipes the camp, so the shop button needs a second tap within 4 seconds.
+local rebirthArmedAt = -math.huge
+
 local function rebuildShop()
 	for _, child in shopRows:GetChildren() do
 		if child:IsA("GuiObject") then
@@ -225,9 +229,9 @@ local function rebuildShop()
 	local counselors = attribute("Counselors", 0)
 	local rebirths = attribute("Rebirths", 0)
 	local order = 0
-	local function add(label: string, color: Color3, onClick: () -> ())
+	local function add(label: string, color: Color3, onClick: () -> ()): TextButton
 		order += 1
-		button(shopRows, label, color, order, onClick)
+		return button(shopRows, label, color, order, onClick)
 	end
 
 	if Economy.canAddCabin(config, cabins) then
@@ -256,8 +260,15 @@ local function rebuildShop()
 			end)
 		end
 	end
-	add(`New Season  {Format.cash(Economy.rebirthCost(config, rebirths))}`, GOLD, function()
-		Buy:FireServer("rebirth")
+	local season: TextButton
+	season = add(`New Season  {Format.cash(Economy.rebirthCost(config, rebirths))}`, GOLD, function()
+		if os.clock() - rebirthArmedAt < 4 then
+			rebirthArmedAt = -math.huge
+			Buy:FireServer("rebirth")
+		else
+			rebirthArmedAt = os.clock()
+			season.Text = "Tap again: resets your camp for +50% income"
+		end
 	end)
 
 	local passes = Products.gamePasses
@@ -272,9 +283,10 @@ local function rebuildShop()
 		end)
 	end
 	local pack = Products.developerProducts.cashPack
+	packButton = nil
 	if Products.isEnabled(pack) then
 		local amount = Economy.cashPackAmount(config, attribute("IncomePerMinute", 0))
-		add(`Cash Pack: {Format.cash(amount)}`, Color3.fromRGB(0, 162, 255), function()
+		packButton = add(`Cash Pack: {Format.cash(amount)}`, Color3.fromRGB(0, 162, 255), function()
 			MarketplaceService:PromptProductPurchase(player, pack)
 		end)
 	end
@@ -323,23 +335,25 @@ local function refreshRoster(folder: Instance?)
 	end
 end
 
--- Head Counselor: a beam from the player to the nearest missing camper.
-local beam = Instance.new("Beam")
-beam.Color = ColorSequence.new(GOLD)
-beam.Width0 = 0.4
-beam.Width1 = 0.4
-beam.FaceCamera = true
-beam.LightEmission = 1
-local from = Instance.new("Attachment")
-local to = Instance.new("Attachment")
-beam.Attachment0 = from
-beam.Attachment1 = to
+-- Head Counselor: a beam from the player to the nearest missing camper. The beam and its two
+-- attachments are rebuilt whenever either end changes, because the server destroys camper bodies
+-- (and respawns destroy characters) and a destroyed instance can't be re-parented.
+local tracker: { beam: Beam, from: BasePart, to: BasePart }? = nil
+
+local function dropTracker()
+	if tracker then
+		tracker.beam.Attachment0:Destroy()
+		tracker.beam.Attachment1:Destroy()
+		tracker.beam:Destroy()
+		tracker = nil
+	end
+end
 
 local function refreshTracker(folder: Instance?)
 	local character = player.Character
 	local hrp = character and character:FindFirstChild("HumanoidRootPart")
 	if player:GetAttribute("HeadCounselor") ~= true or not folder or not (hrp and hrp:IsA("BasePart")) then
-		beam.Parent = nil
+		dropTracker()
 		return
 	end
 	local nearest: BasePart? = nil
@@ -354,12 +368,27 @@ local function refreshTracker(folder: Instance?)
 		end
 	end
 	if not nearest then
-		beam.Parent = nil
+		dropTracker()
 		return
 	end
+	if tracker and tracker.from == hrp and tracker.to == nearest and tracker.beam.Parent then
+		return
+	end
+	dropTracker()
+	local from = Instance.new("Attachment")
 	from.Parent = hrp
+	local to = Instance.new("Attachment")
 	to.Parent = nearest
+	local beam = Instance.new("Beam")
+	beam.Color = ColorSequence.new(GOLD)
+	beam.Width0 = 0.4
+	beam.Width1 = 0.4
+	beam.FaceCamera = true
+	beam.LightEmission = 1
+	beam.Attachment0 = from
+	beam.Attachment1 = to
 	beam.Parent = hrp
+	tracker = { beam = beam, from = hrp, to = nearest }
 end
 
 -- Main loop ----------------------------------------------------------------------------------
@@ -383,7 +412,16 @@ while true do
 	savingLabel.Text = if player:GetAttribute("Saving") == false then "Progress is not saving" else ""
 
 	local folder = campersFolder()
-	refreshRoster(folder)
-	refreshTracker(folder)
+	local ok, err = pcall(function()
+		refreshRoster(folder)
+		refreshTracker(folder)
+	end)
+	if not ok then
+		tracker = nil
+		warn(`[CampHud] refresh failed: {err}`)
+	end
+	if packButton and packButton.Parent then
+		packButton.Text = `Cash Pack: {Format.cash(Economy.cashPackAmount(config, attribute("IncomePerMinute", 0)))}`
+	end
 	task.wait(0.5)
 end
