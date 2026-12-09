@@ -4,6 +4,7 @@
 -- while the player is in this server; CampService mutates it and this module writes it.
 
 local DataStoreService = game:GetService("DataStoreService")
+local HttpService = game:GetService("HttpService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
@@ -20,6 +21,10 @@ export type Session = {
 	persistent: boolean,
 	saving: boolean,
 	closed: boolean,
+	released: boolean,
+	-- Lock owner: JobId plus a per-join GUID, so a quick rejoin to the same server waits for the
+	-- previous session's final save instead of reading the profile under it.
+	lockId: string,
 }
 
 local STORE_NAME = "CampProfiles"
@@ -72,7 +77,7 @@ end
 
 -- Loads the profile and takes the session lock in one UpdateAsync.
 -- Returns the profile and "ok", or nil and why: "unavailable", "locked", "newer", "corrupt".
-local function loadLocked(player: Player): (Profile?, string)
+local function loadLocked(player: Player, lockId: string): (Profile?, string)
 	local dataStore = store
 	if not dataStore then
 		return nil, "unavailable"
@@ -89,11 +94,11 @@ local function loadLocked(player: Player): (Profile?, string)
 					return nil -- cancels the write, leaving the stored data untouched
 				end
 				local now = os.time()
-				if not SaveData.canAcquireLock(profile, game.JobId, now) then
+				if not SaveData.canAcquireLock(profile, lockId, now) then
 					outcome = "locked"
 					return nil
 				end
-				SaveData.setLock(profile, game.JobId, now)
+				SaveData.setLock(profile, lockId, now)
 				outcome = "ok"
 				loaded = profile
 				return profile
@@ -124,11 +129,15 @@ local function write(player: Player, session: Session, release: boolean, extra: 
 	while session.saving do
 		task.wait()
 	end
+	-- The final (releasing) write already ran: anything queued behind it must not retake the lock.
+	if session.released or not session.persistent or (session.closed and not release) then
+		return false
+	end
 	session.saving = true
 	local stolen = false
 	local ok = withRetry(`save {player.UserId}`, function()
 		dataStore:UpdateAsync(keyFor(player), function(raw: any): any
-			if type(raw) == "table" and type(raw.lock) == "table" and raw.lock.jobId ~= game.JobId then
+			if type(raw) == "table" and type(raw.lock) == "table" and raw.lock.jobId ~= session.lockId then
 				stolen = true
 				return nil
 			end
@@ -140,22 +149,27 @@ local function write(player: Player, session: Session, release: boolean, extra: 
 			if release then
 				SaveData.clearLock(out)
 			else
-				SaveData.setLock(out, game.JobId, os.time())
+				SaveData.setLock(out, session.lockId, os.time())
 			end
 			return out
 		end)
 	end)
 	session.saving = false
+	if release and ok then
+		session.released = true
+	end
 	if stolen then
 		warn(`[DataService] another server holds {player.UserId}'s lock; not saving`)
 		session.persistent = false
+		player:SetAttribute("Saving", false)
 	end
 	return ok and not stolen
 end
 
 -- Opens a session for a joining player. Returns nil when the player was kicked.
 function DataService.open(player: Player): Session?
-	local profile, outcome = loadLocked(player)
+	local lockId = `{game.JobId}:{HttpService:GenerateGUID(false)}`
+	local profile, outcome = loadLocked(player, lockId)
 	if outcome == "locked" then
 		player:Kick("Your camp is still open on another server. Please rejoin in a minute.")
 		return nil
@@ -168,6 +182,8 @@ function DataService.open(player: Player): Session?
 		persistent = profile ~= nil,
 		saving = false,
 		closed = false,
+		released = false,
+		lockId = lockId,
 	}
 	if not player.Parent then
 		-- Left while loading: hand the lock straight back.
@@ -194,6 +210,14 @@ function DataService.saveWith(player: Player, change: (Profile) -> ()): boolean
 	end
 	change(session.profile)
 	return true
+end
+
+-- Saves now without waiting for the autosave (after a rebirth, say).
+function DataService.saveNow(player: Player)
+	local session = sessions[player]
+	if session and not session.closed then
+		task.spawn(write, player, session, false)
+	end
 end
 
 function DataService.close(player: Player)

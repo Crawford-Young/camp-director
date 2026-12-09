@@ -24,6 +24,8 @@ local WALK_SPEED = 8
 local ACTIVITY_SECONDS = 8
 local STAY_SECONDS = { 150, 240 }
 local ACTION_COOLDOWN = 0.2
+-- Camper body centre height: half its 2.4 height above the camp ground (top at y 0.55).
+local BODY_Y = 1.75
 local CAMPER_NAMES = {
 	"Ava",
 	"Ben",
@@ -99,6 +101,9 @@ type Camp = {
 }
 
 local CampService = {}
+
+-- Set by the entry script so a rebirth is saved straight away.
+CampService.onRebirth = nil :: ((Player) -> ())?
 
 local plotState = Plots.new()
 local plots: { Model } = {}
@@ -178,9 +183,9 @@ end
 local function makeBody(camp: Camp, name: string): (Model, BasePart)
 	local model = Instance.new("Model")
 	model.Name = name
-	local spawnAt = world(camp, PlotBuilder.GATE, 1.2)
+	local spawnAt = world(camp, PlotBuilder.GATE, BODY_Y)
 	local root = PlotBuilder.part({
-		size = Vector3.new(1.6, 2.4, 1.2),
+		size = Vector3.new(1.6, 2.4, BODY_Y),
 		cframe = spawnAt,
 		color = SHIRTS[camp.rng:NextInteger(1, #SHIRTS)],
 		collide = false,
@@ -208,7 +213,7 @@ end
 
 local function randomInside(camp: Camp): CFrame
 	local half = PlotBuilder.CAMP_HALF - 6
-	return world(camp, Vector3.new(camp.rng:NextNumber(-half, half), 0, camp.rng:NextNumber(-half, 14)), 1.2)
+	return world(camp, Vector3.new(camp.rng:NextNumber(-half, half), 0, camp.rng:NextNumber(-half, 14)), BODY_Y)
 end
 
 local function randomInWoods(camp: Camp): CFrame
@@ -218,7 +223,7 @@ local function randomInWoods(camp: Camp): CFrame
 	local x = math.cos(angle) * reach
 	local z = math.sin(angle) * reach
 	local scale = reach / math.max(math.abs(x), math.abs(z))
-	return world(camp, Vector3.new(x * scale, 0, z * scale), 1.2)
+	return world(camp, Vector3.new(x * scale, 0, z * scale), BODY_Y)
 end
 
 local function clearMissing(camper: Camper)
@@ -240,7 +245,7 @@ local function rescue(camp: Camp, camper: Camper)
 	-- "returning" skips the boundary check until the camper is back inside the fence.
 	camper.state = "returning"
 	setStatus(camper, "Heading back to camp")
-	walkTo(camper, world(camp, Vector3.new(0, 0, -6), 1.2))
+	walkTo(camper, world(camp, Vector3.new(0, 0, -6), BODY_Y))
 	notify(camp, `{camper.name} is back at camp`)
 end
 
@@ -324,7 +329,7 @@ local function spawnCamper(camp: Camp)
 	model:SetAttribute("Missing", false)
 	setStatus(camper, "Arriving")
 	table.insert(camp.campers, camper)
-	walkTo(camper, world(camp, Vector3.new(0, 0, -20), 1.2))
+	walkTo(camper, world(camp, Vector3.new(0, 0, -20), BODY_Y))
 end
 
 local function removeCamper(camp: Camp, camper: Camper)
@@ -349,7 +354,7 @@ local function nextStop(camp: Camp, camper: Camper)
 		setStatus(camper, `Going to {if activity then activity.name else activityId}`)
 		local spot = PlotBuilder.ACTIVITY_SPOTS[activityId]
 		local jitter = Vector3.new(camp.rng:NextNumber(-4, 4), 0, camp.rng:NextNumber(-4, 4))
-		walkTo(camper, world(camp, spot + jitter + Vector3.new(0, 0, -6), 1.2))
+		walkTo(camper, world(camp, spot + jitter + Vector3.new(0, 0, -6), BODY_Y))
 	else
 		camper.state = "idle"
 		setStatus(camper, "Bored: nothing to do")
@@ -365,7 +370,15 @@ end
 
 local refreshStructures: (camp: Camp) -> ()
 
-local function pad(camp: Camp, folder: Instance, at: Vector3, title: string, action: string, onBuy: () -> ())
+local function pad(
+	camp: Camp,
+	folder: Instance,
+	at: Vector3,
+	title: string,
+	action: string,
+	onBuy: () -> (),
+	hold: number?
+)
 	local part = PlotBuilder.part({
 		size = Vector3.new(6, 0.6, 6),
 		cframe = world(camp, at, 0.4),
@@ -377,7 +390,7 @@ local function pad(camp: Camp, folder: Instance, at: Vector3, title: string, act
 	local prompt = Instance.new("ProximityPrompt")
 	prompt.ActionText = action
 	prompt.ObjectText = title
-	prompt.HoldDuration = 0.3
+	prompt.HoldDuration = hold or 0.3
 	prompt.RequiresLineOfSight = false
 	prompt.Parent = part
 	prompt.Triggered:Connect(function(by: Player)
@@ -504,13 +517,15 @@ local function rebirth(camp: Camp)
 		return
 	end
 	SaveData.applyRebirth(camp.profile, config.startingCabins)
-	camp.profile.cash = config.startingCash
 	for i = #camp.campers, 1, -1 do
 		removeCamper(camp, camp.campers[i])
 	end
 	camp.arrivalTimer = 0
 	refreshStructures(camp)
 	notify(camp, `Season {camp.profile.rebirths + 1} begins: income x{multiplier(camp)}`)
+	if CampService.onRebirth then
+		CampService.onRebirth(camp.player)
+	end
 end
 
 local function guarded(camp: Camp, action: () -> ())
@@ -589,12 +604,13 @@ refreshStructures = function(camp: Camp)
 		dynamic,
 		PlotBuilder.PADS.rebirth,
 		`New Season {priceText(Economy.rebirthCost(config, camp.profile.rebirths))}`,
-		"Start",
+		"Start (resets camp)",
 		function()
 			guarded(camp, function()
 				rebirth(camp)
 			end)
-		end
+		end,
+		2 -- a long hold, because a new season wipes the camp
 	)
 
 	local owner = camp.plot:FindFirstChild("Sign")
@@ -681,7 +697,7 @@ local function tickCamp(camp: Camp, dt: number)
 			elseif camper.stayLeft <= 0 then
 				camper.state = "leaving"
 				setStatus(camper, "Going home")
-				walkTo(camper, world(camp, PlotBuilder.GATE + Vector3.new(0, 0, -8), 1.2))
+				walkTo(camper, world(camp, PlotBuilder.GATE + Vector3.new(0, 0, -8), BODY_Y))
 			else
 				present += 1
 				happiness += Needs.happiness(camper.needs)
@@ -755,7 +771,8 @@ end
 local function sendHome(camp: Camp, character: Model)
 	task.defer(function()
 		local spawnAt = camp.origin * CFrame.new(PlotBuilder.PLAYER_SPAWN)
-		character:PivotTo(CFrame.lookAt(spawnAt.Position, camp.origin.Position))
+		local centre = Vector3.new(camp.origin.Position.X, spawnAt.Position.Y, camp.origin.Position.Z)
+		character:PivotTo(CFrame.lookAt(spawnAt.Position, centre))
 	end)
 end
 

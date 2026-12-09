@@ -72,13 +72,20 @@ local function processReceipt(receipt: { [string]: any }): Enum.ProductPurchaseD
 	end
 
 	inFlight[purchaseId] = true
-	local amount = Economy.cashPackAmount(Economy.DEFAULT, CampService.incomePerMinute(player))
-	local saved = DataService.saveWith(player, function(profile)
-		profile.cash += amount
-		profile.receipts = ReceiptLedger.record(profile.receipts, purchaseId)
+	local amount = 0
+	local ok, saved = pcall(function()
+		amount = Economy.cashPackAmount(Economy.DEFAULT, CampService.incomePerMinute(player))
+		return DataService.saveWith(player, function(profile)
+			profile.cash += amount
+			profile.receipts = ReceiptLedger.record(profile.receipts, purchaseId)
+		end)
 	end)
 	inFlight[purchaseId] = nil
 
+	if not ok then
+		warn(`[MarketService] granting {purchaseId} failed: {saved}`)
+		return Enum.ProductPurchaseDecision.NotProcessedYet
+	end
 	if not saved then
 		return Enum.ProductPurchaseDecision.NotProcessedYet
 	end

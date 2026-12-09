@@ -8,6 +8,7 @@ local CampService = require(script:WaitForChild("CampService") :: ModuleScript)
 local DataService = require(script:WaitForChild("DataService") :: ModuleScript)
 local MarketService = require(script:WaitForChild("MarketService") :: ModuleScript)
 
+CampService.onRebirth = DataService.saveNow
 CampService.start()
 DataService.start()
 MarketService.start()
