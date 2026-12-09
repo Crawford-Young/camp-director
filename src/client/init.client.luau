@@ -1,0 +1,389 @@
+--!strict
+-- The HUD: cash, income, rating, the camper list (missing campers first), a shop, notices, and the
+-- Head Counselor tracker beam. It only displays server state and asks the server to act.
+
+local MarketplaceService = game:GetService("MarketplaceService")
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Workspace = game:GetService("Workspace")
+
+local Shared = ReplicatedStorage:WaitForChild("Shared")
+local Economy = require(Shared:WaitForChild("Economy") :: ModuleScript)
+local Format = require(Shared:WaitForChild("Format") :: ModuleScript)
+local Products = require(Shared:WaitForChild("Products") :: ModuleScript)
+
+local Remotes = ReplicatedStorage:WaitForChild("Remotes")
+local Buy = Remotes:WaitForChild("Buy") :: RemoteEvent
+local Notify = Remotes:WaitForChild("Notify") :: RemoteEvent
+
+local player = Players.LocalPlayer
+local config = Economy.DEFAULT
+
+local CREAM = Color3.fromRGB(255, 248, 231)
+local INK = Color3.fromRGB(51, 40, 30)
+local GREEN = Color3.fromRGB(39, 174, 96)
+local RED = Color3.fromRGB(231, 76, 60)
+local GOLD = Color3.fromRGB(241, 196, 15)
+
+-- Building blocks ----------------------------------------------------------------------------
+
+local function round(parent: GuiObject, radius: number)
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(0, radius)
+	corner.Parent = parent
+end
+
+local function pad(parent: GuiObject, pixels: number)
+	local padding = Instance.new("UIPadding")
+	padding.PaddingTop = UDim.new(0, pixels)
+	padding.PaddingBottom = UDim.new(0, pixels)
+	padding.PaddingLeft = UDim.new(0, pixels)
+	padding.PaddingRight = UDim.new(0, pixels)
+	padding.Parent = parent
+end
+
+local function list(parent: GuiObject, spacing: number)
+	local layout = Instance.new("UIListLayout")
+	layout.Padding = UDim.new(0, spacing)
+	layout.SortOrder = Enum.SortOrder.LayoutOrder
+	layout.Parent = parent
+	return layout
+end
+
+local function panel(name: string, parent: Instance): Frame
+	local frame = Instance.new("Frame")
+	frame.Name = name
+	frame.BackgroundColor3 = CREAM
+	frame.BackgroundTransparency = 0.08
+	frame.BorderSizePixel = 0
+	round(frame, 12)
+	pad(frame, 10)
+	frame.Parent = parent
+	return frame
+end
+
+local function text(parent: Instance, height: number, size: number, order: number): TextLabel
+	local label = Instance.new("TextLabel")
+	label.Size = UDim2.new(1, 0, 0, height)
+	label.BackgroundTransparency = 1
+	label.Font = Enum.Font.FredokaOne
+	label.TextSize = size
+	label.TextColor3 = INK
+	label.TextXAlignment = Enum.TextXAlignment.Left
+	label.LayoutOrder = order
+	label.Text = ""
+	label.Parent = parent
+	return label
+end
+
+local function button(parent: Instance, label: string, color: Color3, order: number, onClick: () -> ()): TextButton
+	local b = Instance.new("TextButton")
+	b.Size = UDim2.new(1, 0, 0, 38)
+	b.BackgroundColor3 = color
+	b.BorderSizePixel = 0
+	b.Font = Enum.Font.FredokaOne
+	b.TextSize = 18
+	b.TextColor3 = Color3.new(1, 1, 1)
+	b.AutoButtonColor = true
+	b.LayoutOrder = order
+	b.Text = label
+	round(b, 8)
+	b.Parent = parent
+	b.Activated:Connect(onClick)
+	return b
+end
+
+local function attribute(name: string, default: number): number
+	local value = player:GetAttribute(name)
+	return if type(value) == "number" then value else default
+end
+
+local function starText(stars: number): string
+	local full = math.floor(stars)
+	local half = stars - full >= 0.5
+	return string.rep("★", full)
+		.. (if half then "½" else "")
+		.. string.rep("☆", 5 - full - (if half then 1 else 0))
+end
+
+-- Layout -------------------------------------------------------------------------------------
+
+local gui = Instance.new("ScreenGui")
+gui.Name = "CampHud"
+gui.ResetOnSpawn = false
+gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+gui.Parent = player:WaitForChild("PlayerGui")
+
+local stats = panel("Stats", gui)
+stats.Position = UDim2.fromOffset(12, 12)
+stats.Size = UDim2.fromOffset(250, 164)
+list(stats, 2)
+local cashLabel = text(stats, 36, 32, 1)
+local incomeLabel = text(stats, 22, 18, 2)
+local starsLabel = text(stats, 26, 22, 3)
+starsLabel.TextColor3 = Color3.fromRGB(196, 140, 0)
+local campersLabel = text(stats, 22, 18, 4)
+local seasonLabel = text(stats, 22, 16, 5)
+local savingLabel = text(stats, 20, 14, 6)
+savingLabel.TextColor3 = RED
+
+local roster = panel("Campers", gui)
+roster.AnchorPoint = Vector2.new(1, 0)
+roster.Position = UDim2.new(1, -12, 0, 12)
+roster.Size = UDim2.fromOffset(240, 300)
+local rosterTitle = text(roster, 24, 20, 0)
+rosterTitle.Text = "Campers"
+local rows = Instance.new("ScrollingFrame")
+rows.Position = UDim2.fromOffset(0, 28)
+rows.Size = UDim2.new(1, 0, 1, -28)
+rows.BackgroundTransparency = 1
+rows.BorderSizePixel = 0
+rows.ScrollBarThickness = 6
+rows.AutomaticCanvasSize = Enum.AutomaticSize.Y
+rows.CanvasSize = UDim2.new()
+rows.Parent = roster
+list(rows, 2)
+
+local shop = panel("Shop", gui)
+shop.AnchorPoint = Vector2.new(0.5, 1)
+shop.Position = UDim2.new(0.5, 0, 1, -64)
+shop.Size = UDim2.fromOffset(300, 380)
+shop.Visible = false
+local shopRows = Instance.new("ScrollingFrame")
+shopRows.Size = UDim2.fromScale(1, 1)
+shopRows.BackgroundTransparency = 1
+shopRows.BorderSizePixel = 0
+shopRows.ScrollBarThickness = 6
+shopRows.AutomaticCanvasSize = Enum.AutomaticSize.Y
+shopRows.CanvasSize = UDim2.new()
+shopRows.Parent = shop
+list(shopRows, 6)
+
+local shopToggle = Instance.new("TextButton")
+shopToggle.AnchorPoint = Vector2.new(0.5, 1)
+shopToggle.Position = UDim2.new(0.5, 0, 1, -12)
+shopToggle.Size = UDim2.fromOffset(160, 44)
+shopToggle.BackgroundColor3 = GREEN
+shopToggle.Font = Enum.Font.FredokaOne
+shopToggle.TextSize = 24
+shopToggle.TextColor3 = Color3.new(1, 1, 1)
+shopToggle.Text = "Shop"
+round(shopToggle, 10)
+shopToggle.Parent = gui
+
+local toast = Instance.new("TextLabel")
+toast.AnchorPoint = Vector2.new(0.5, 0)
+toast.Position = UDim2.new(0.5, 0, 0, 12)
+toast.Size = UDim2.fromOffset(420, 40)
+toast.BackgroundColor3 = INK
+toast.BackgroundTransparency = 0.15
+toast.Font = Enum.Font.FredokaOne
+toast.TextSize = 20
+toast.TextColor3 = Color3.new(1, 1, 1)
+toast.Visible = false
+round(toast, 10)
+toast.Parent = gui
+
+-- Notices ------------------------------------------------------------------------------------
+
+local toastSerial = 0
+Notify.OnClientEvent:Connect(function(message: unknown)
+	if type(message) ~= "string" then
+		return
+	end
+	toastSerial += 1
+	local mine = toastSerial
+	toast.Text = message
+	toast.Visible = true
+	task.delay(3, function()
+		if toastSerial == mine then
+			toast.Visible = false
+		end
+	end)
+end)
+
+-- Shop ---------------------------------------------------------------------------------------
+
+local function ownedActivities(): { [string]: boolean }
+	local owned = {}
+	local raw = player:GetAttribute("Activities")
+	if type(raw) == "string" then
+		for id in string.gmatch(raw, "[^,]+") do
+			owned[id] = true
+		end
+	end
+	return owned
+end
+
+local function rebuildShop()
+	for _, child in shopRows:GetChildren() do
+		if child:IsA("GuiObject") then
+			child:Destroy()
+		end
+	end
+	local cabins = attribute("Cabins", config.startingCabins)
+	local counselors = attribute("Counselors", 0)
+	local rebirths = attribute("Rebirths", 0)
+	local order = 0
+	local function add(label: string, color: Color3, onClick: () -> ())
+		order += 1
+		button(shopRows, label, color, order, onClick)
+	end
+
+	if Economy.canAddCabin(config, cabins) then
+		add(
+			`Cabin (+{config.cabinCapacity} campers)  {Format.cash(Economy.cabinCost(config, cabins))}`,
+			GREEN,
+			function()
+				Buy:FireServer("cabin")
+			end
+		)
+	end
+	if Economy.canHire(config, counselors) then
+		add(
+			`Counselor (watches {config.counselorSupervises})  {Format.cash(Economy.counselorCost(config, counselors))}`,
+			GREEN,
+			function()
+				Buy:FireServer("counselor")
+			end
+		)
+	end
+	local owned = ownedActivities()
+	for _, activity in Economy.ACTIVITIES do
+		if not owned[activity.id] then
+			add(`{activity.name} ({activity.need})  {Format.cash(activity.cost)}`, GREEN, function()
+				Buy:FireServer("activity", activity.id)
+			end)
+		end
+	end
+	add(`New Season  {Format.cash(Economy.rebirthCost(config, rebirths))}`, GOLD, function()
+		Buy:FireServer("rebirth")
+	end)
+
+	local passes = Products.gamePasses
+	if Products.isEnabled(passes.cash2x) and player:GetAttribute("Cash2x") ~= true then
+		add("2x Cash (game pass)", Color3.fromRGB(0, 162, 255), function()
+			MarketplaceService:PromptGamePassPurchase(player, passes.cash2x)
+		end)
+	end
+	if Products.isEnabled(passes.headCounselor) and player:GetAttribute("HeadCounselor") ~= true then
+		add("Head Counselor + tracker (game pass)", Color3.fromRGB(0, 162, 255), function()
+			MarketplaceService:PromptGamePassPurchase(player, passes.headCounselor)
+		end)
+	end
+	local pack = Products.developerProducts.cashPack
+	if Products.isEnabled(pack) then
+		local amount = Economy.cashPackAmount(config, attribute("IncomePerMinute", 0))
+		add(`Cash Pack: {Format.cash(amount)}`, Color3.fromRGB(0, 162, 255), function()
+			MarketplaceService:PromptProductPurchase(player, pack)
+		end)
+	end
+end
+
+shopToggle.Activated:Connect(function()
+	shop.Visible = not shop.Visible
+	if shop.Visible then
+		rebuildShop()
+	end
+end)
+
+for _, name in { "Cabins", "Counselors", "Rebirths", "Activities", "Cash2x", "HeadCounselor" } do
+	player:GetAttributeChangedSignal(name):Connect(function()
+		if shop.Visible then
+			rebuildShop()
+		end
+	end)
+end
+
+-- Camper list and tracker --------------------------------------------------------------------
+
+local function campersFolder(): Instance?
+	local plot = player:GetAttribute("Plot")
+	local camps = Workspace:FindFirstChild("Camps")
+	local model = camps and type(plot) == "number" and camps:FindFirstChild(`Plot{plot}`)
+	return model and model:FindFirstChild("Campers") or nil
+end
+
+local function refreshRoster(folder: Instance?)
+	for _, child in rows:GetChildren() do
+		if child:IsA("GuiObject") then
+			child:Destroy()
+		end
+	end
+	if not folder then
+		return
+	end
+	for _, camper in folder:GetChildren() do
+		local missing = camper:GetAttribute("Missing") == true
+		local status = camper:GetAttribute("Status")
+		local row = text(rows, 20, 15, if missing then 0 else 1)
+		row.TextColor3 = if missing then RED else INK
+		row.Text = `{if missing then "! " else ""}{camper.Name}: {if type(status) == "string" then status else ""}`
+		row.TextTruncate = Enum.TextTruncate.AtEnd
+	end
+end
+
+-- Head Counselor: a beam from the player to the nearest missing camper.
+local beam = Instance.new("Beam")
+beam.Color = ColorSequence.new(GOLD)
+beam.Width0 = 0.4
+beam.Width1 = 0.4
+beam.FaceCamera = true
+beam.LightEmission = 1
+local from = Instance.new("Attachment")
+local to = Instance.new("Attachment")
+beam.Attachment0 = from
+beam.Attachment1 = to
+
+local function refreshTracker(folder: Instance?)
+	local character = player.Character
+	local hrp = character and character:FindFirstChild("HumanoidRootPart")
+	if player:GetAttribute("HeadCounselor") ~= true or not folder or not (hrp and hrp:IsA("BasePart")) then
+		beam.Parent = nil
+		return
+	end
+	local nearest: BasePart? = nil
+	local best = math.huge
+	for _, camper in folder:GetChildren() do
+		local body = camper:FindFirstChild("Body")
+		if camper:GetAttribute("Missing") == true and body and body:IsA("BasePart") then
+			local distance = (body.Position - hrp.Position).Magnitude
+			if distance < best then
+				best, nearest = distance, body
+			end
+		end
+	end
+	if not nearest then
+		beam.Parent = nil
+		return
+	end
+	from.Parent = hrp
+	to.Parent = nearest
+	beam.Parent = hrp
+end
+
+-- Main loop ----------------------------------------------------------------------------------
+
+while true do
+	local cash = attribute("Cash", 0)
+	cashLabel.Text = Format.cash(cash)
+	incomeLabel.Text = `+{Format.cash(attribute("IncomePerMinute", 0))} / min`
+	local stars = attribute("Stars", 0)
+	starsLabel.Text = `{starText(stars)}  {stars}`
+	local missing = attribute("Missing", 0)
+	campersLabel.Text = `Campers {attribute("Campers", 0)}/{attribute("Capacity", 0)}`
+		.. (if missing > 0 then `  ·  {missing} missing!` else "")
+	campersLabel.TextColor3 = if missing > 0 then RED else INK
+	local rebirths = attribute("Rebirths", 0)
+	seasonLabel.Text = `Season {rebirths + 1}  ·  income x{Economy.incomeMultiplier(
+		config,
+		rebirths,
+		player:GetAttribute("Cash2x") == true
+	)}`
+	savingLabel.Text = if player:GetAttribute("Saving") == false then "Progress is not saving" else ""
+
+	local folder = campersFolder()
+	refreshRoster(folder)
+	refreshTracker(folder)
+	task.wait(0.5)
+end
