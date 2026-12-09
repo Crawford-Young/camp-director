@@ -3,8 +3,8 @@
 
 local Products = {}
 
-Products.gamePasses = table.freeze({ cash2x = 0, headCounselor = 0 })
-Products.developerProducts = table.freeze({ cashPack = 0 })
+Products.gamePasses = table.freeze({ cash2x = 2117004326, headCounselor = 2117682319 })
+Products.developerProducts = table.freeze({ cashPack = 3742200735 })
 
 -- True for a real ID: a whole number above 0.
 function Products.isEnabled(id: any): boolean
