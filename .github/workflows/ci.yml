@@ -11,30 +11,23 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+
+      - uses: extractions/setup-just@v2
 
       - name: Install tools pinned in rokit.toml
         run: |
           scripts/install-tools.sh "$HOME/.local/bin"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
-      - name: Format
-        run: stylua --check src tests
-
-      - name: Lint
-        run: selene src
-
-      - name: Test
-        run: lune run tests/run
-
-      - name: Build place
-        run: |
-          mkdir -p build
-          rojo build -o build/place.rbxl
+      # The same steps as a local `just check`.
+      - name: Format, lint, test, build
+        run: just check
 
       # Open in Studio to playtest a branch without installing the toolchain.
       - uses: actions/upload-artifact@v4
         with:
           name: place
-          path: build/place.rbxl
+          path: place.rbxl

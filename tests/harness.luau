@@ -38,11 +38,15 @@ function Harness.expect(actual: any): Expect
 		end,
 		toBeCloseTo = function(expected: number, epsilon: number?)
 			local eps = epsilon or 1e-9
-			if math.abs(actual - expected) > eps then
+			-- `not (x <= eps)` also fails on NaN, which compares false to everything.
+			if type(actual) ~= "number" or not (math.abs(actual - expected) <= eps) then
 				error(`expected {actual} to be within {eps} of {expected}`, 2)
 			end
 		end,
 		toThrow = function(fragment: string?)
+			if type(actual) ~= "function" then
+				error(`toThrow needs a function, got {typeof(actual)}`, 2)
+			end
 			local ok, err = pcall(actual)
 			if ok then
 				error("expected function to throw", 2)

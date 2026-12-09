@@ -1,3 +1,6 @@
+# PowerShell on Windows, so no Git Bash is needed.
+set windows-shell := ["powershell.exe", "-NoLogo", "-Command"]
+
 # Everything CI runs, in order.
 check: fmt-check lint test build
 
@@ -14,8 +17,7 @@ test:
     lune run tests/run
 
 build:
-    mkdir -p build
-    rojo build -o build/place.rbxl
+    rojo build -o place.rbxl
 
 # Live-sync into Studio (Windows, with the Rojo plugin installed).
 serve:

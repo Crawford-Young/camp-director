@@ -6,6 +6,7 @@ set -euo pipefail
 
 dest="${1:-$HOME/.local/bin}"
 mkdir -p "$dest"
+dest="$(cd "$dest" && pwd)"
 cd "$(dirname "$0")/.."
 
 sed -nE 's/^[[:space:]]*([A-Za-z0-9_-]+)[[:space:]]*=[[:space:]]*"([^/"]+)\/([^@"]+)@([^"]+)".*/\1 \2 \3 \4/p' rokit.toml |

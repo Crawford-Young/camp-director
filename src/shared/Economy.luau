@@ -22,7 +22,7 @@ Economy.DEFAULT = table.freeze({
 }) :: Config
 
 local function assertWhole(name: string, value: number)
-	assert(value >= 0 and value == math.floor(value), `{name} must be a whole number >= 0, got {value}`)
+	assert(value >= 0 and value < math.huge and value == math.floor(value), `{name} must be a whole number >= 0, got {value}`)
 end
 
 -- Cost of buying the next upgrade when the player is at `level`.
@@ -42,7 +42,7 @@ function Economy.incomePerSecond(config: Config, level: number, rebirths: number
 	assertWhole("level", level)
 	assertWhole("rebirths", rebirths)
 	local boost = multiplier or 1
-	assert(boost > 0, `multiplier must be > 0, got {boost}`)
+	assert(boost > 0 and boost < math.huge, `multiplier must be > 0 and finite, got {boost}`)
 	return config.baseIncome * (level + 1) * (1 + rebirths * config.rebirthBonus) * boost
 end
 

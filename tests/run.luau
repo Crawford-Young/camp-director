@@ -29,4 +29,8 @@ for _, failure in results.failures do
 	print(`FAIL {failure}`)
 end
 print(`{#specs} spec files, {results.passed} passed, {results.failed} failed`)
+if results.passed + results.failed == 0 then
+	print("no tests ran")
+	process.exit(1)
+end
 process.exit(if results.failed > 0 then 1 else 0)
