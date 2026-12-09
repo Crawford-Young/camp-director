@@ -1,0 +1,135 @@
+--!strict
+-- Player save profile: defaults, migration from older shapes, rebirth reset and the session lock. Pure.
+
+export type Lock = { jobId: string, time: number }
+export type Profile = {
+	version: number,
+	cash: number,
+	rebirths: number,
+	cabins: number,
+	counselors: number,
+	activities: { string },
+	receipts: { string },
+	lock: Lock?,
+}
+
+local SaveData = {}
+
+SaveData.VERSION = 1
+SaveData.LOCK_TIMEOUT = 600 -- seconds before another server may take over a lock
+
+function SaveData.default(startingCash: number, startingCabins: number): Profile
+	return {
+		version = SaveData.VERSION,
+		cash = startingCash,
+		rebirths = 0,
+		cabins = startingCabins,
+		counselors = 0,
+		activities = {},
+		receipts = {},
+		lock = nil,
+	}
+end
+
+local function isFinite(value: any): boolean
+	return type(value) == "number" and value == value and value > -math.huge and value < math.huge
+end
+
+local function isWhole(value: any): boolean
+	return isFinite(value) and value >= 0 and value == math.floor(value)
+end
+
+local function cleanCash(value: any, fallback: number): number
+	if isFinite(value) and value >= 0 then
+		return value
+	end
+	return fallback
+end
+
+local function cleanWhole(value: any, minimum: number): number
+	if isWhole(value) and value >= minimum then
+		return value
+	end
+	return minimum
+end
+
+-- Copies an array of strings, dropping non-strings and duplicates.
+local function cleanStrings(value: any): { string }
+	local out: { string } = {}
+	if type(value) ~= "table" then
+		return out
+	end
+	local seen: { [string]: boolean } = {}
+	for _, entry in value do
+		if type(entry) == "string" and not seen[entry] then
+			seen[entry] = true
+			table.insert(out, entry)
+		end
+	end
+	return out
+end
+
+local function cleanLock(value: any): Lock?
+	if type(value) == "table" and type(value.jobId) == "string" and type(value.time) == "number" then
+		return { jobId = value.jobId, time = value.time }
+	end
+	return nil
+end
+
+-- Turns whatever the DataStore returned into a v1 profile, or nil plus "corrupt" / "newer".
+function SaveData.migrate(raw: any, startingCash: number, startingCabins: number): (Profile?, string?)
+	if raw == nil then
+		return SaveData.default(startingCash, startingCabins), nil
+	end
+	if type(raw) ~= "table" then
+		return nil, "corrupt"
+	end
+	local profile = SaveData.default(startingCash, startingCabins)
+	if raw.version == nil then
+		-- v0: the scaffold stored { Cash = n } or { cash = n, rebirths = n }.
+		profile.cash = cleanCash(raw.cash or raw.Cash, startingCash)
+		profile.rebirths = cleanWhole(raw.rebirths, 0)
+		return profile, nil
+	end
+	if type(raw.version) ~= "number" then
+		return nil, "corrupt"
+	end
+	if raw.version > SaveData.VERSION then
+		return nil, "newer"
+	end
+	profile.cash = cleanCash(raw.cash, startingCash)
+	profile.rebirths = cleanWhole(raw.rebirths, 0)
+	profile.cabins = cleanWhole(raw.cabins, startingCabins)
+	profile.counselors = cleanWhole(raw.counselors, 0)
+	profile.activities = cleanStrings(raw.activities)
+	profile.receipts = cleanStrings(raw.receipts)
+	profile.lock = cleanLock(raw.lock)
+	return profile, nil
+end
+
+-- Mutates: counts a rebirth and resets progress. Receipts and lock are kept.
+function SaveData.applyRebirth(profile: Profile, startingCabins: number)
+	profile.rebirths += 1
+	profile.cash = 0
+	profile.cabins = startingCabins
+	profile.counselors = 0
+	profile.activities = {}
+end
+
+function SaveData.canAcquireLock(profile: Profile, jobId: string, now: number, timeout: number?): boolean
+	local lock = profile.lock
+	if lock == nil or lock.jobId == jobId then
+		return true
+	end
+	return now - lock.time >= (timeout or SaveData.LOCK_TIMEOUT)
+end
+
+function SaveData.setLock(profile: Profile, jobId: string, now: number)
+	profile.lock = { jobId = jobId, time = now }
+end
+
+function SaveData.clearLock(profile: Profile)
+	profile.lock = nil
+end
+
+return table.freeze(SaveData)

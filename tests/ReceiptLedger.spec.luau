@@ -1,0 +1,72 @@
+--!strict
+local Harness = require("./harness")
+local ReceiptLedger = require("../src/shared/ReceiptLedger")
+
+local describe, it, expect = Harness.describe, Harness.it, Harness.expect
+
+describe("ReceiptLedger.CAP", function()
+	it("is 100", function()
+		expect(ReceiptLedger.CAP).toBe(100)
+	end)
+end)
+
+describe("ReceiptLedger.has", function()
+	it("finds recorded ids only", function()
+		expect(ReceiptLedger.has({ "a", "b" }, "b")).toBe(true)
+		expect(ReceiptLedger.has({ "a", "b" }, "c")).toBe(false)
+		expect(ReceiptLedger.has({}, "a")).toBe(false)
+	end)
+end)
+
+describe("ReceiptLedger.record", function()
+	it("appends a new id to a new array", function()
+		local input = { "a", "b" }
+		local out = ReceiptLedger.record(input, "c")
+		expect(out).toEqual({ "a", "b", "c" })
+		expect(out == input).toBe(false)
+	end)
+	it("does not mutate the input", function()
+		local input = { "a", "b" }
+		ReceiptLedger.record(input, "c")
+		expect(input).toEqual({ "a", "b" })
+		ReceiptLedger.record(input, "a")
+		expect(input).toEqual({ "a", "b" })
+	end)
+	it("does not duplicate an id already present", function()
+		local input = { "a", "b" }
+		local out = ReceiptLedger.record(input, "a")
+		expect(out).toEqual({ "a", "b" })
+		expect(out == input).toBe(false)
+	end)
+	it("drops the oldest entries beyond the cap", function()
+		expect(ReceiptLedger.record({ "a", "b", "c" }, "d", 3)).toEqual({ "b", "c", "d" })
+		expect(ReceiptLedger.record({ "a", "b", "c" }, "d", 2)).toEqual({ "c", "d" })
+	end)
+	it("keeps everything while under the cap", function()
+		expect(ReceiptLedger.record({ "a", "b" }, "c", 3)).toEqual({ "a", "b", "c" })
+	end)
+	it("defaults to CAP entries", function()
+		local ledger = {}
+		for i = 1, ReceiptLedger.CAP do
+			table.insert(ledger, `r{i}`)
+		end
+		local out = ReceiptLedger.record(ledger, "new")
+		expect(#out).toBe(ReceiptLedger.CAP)
+		expect(out[1]).toBe("r2")
+		expect(out[ReceiptLedger.CAP]).toBe("new")
+		expect(#ledger).toBe(ReceiptLedger.CAP)
+	end)
+end)
+
+describe("ReceiptLedger.decide", function()
+	it("is alreadyGranted for a recorded id, ready or not", function()
+		expect(ReceiptLedger.decide({ "a" }, "a", true)).toBe("alreadyGranted")
+		expect(ReceiptLedger.decide({ "a" }, "a", false)).toBe("alreadyGranted")
+	end)
+	it("is grant for a new id when ready", function()
+		expect(ReceiptLedger.decide({ "a" }, "b", true)).toBe("grant")
+	end)
+	it("is notReady for a new id when not ready", function()
+		expect(ReceiptLedger.decide({ "a" }, "b", false)).toBe("notReady")
+	end)
+end)

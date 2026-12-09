@@ -5,6 +5,7 @@ export type Expect = {
 	toBe: (expected: any) -> (),
 	toBeCloseTo: (expected: number, epsilon: number?) -> (),
 	toThrow: (fragment: string?) -> (),
+	toEqual: (expected: any) -> (),
 }
 
 local Harness = {}
@@ -41,6 +42,22 @@ function Harness.expect(actual: any): Expect
 			-- `not (x <= eps)` also fails on NaN, which compares false to everything.
 			if type(actual) ~= "number" or not (math.abs(actual - expected) <= eps) then
 				error(`expected {actual} to be within {eps} of {expected}`, 2)
+			end
+		end,
+		-- Shallow equality: same keys, values compared with ~= (arrays and flat maps).
+		toEqual = function(expected: any)
+			if type(actual) ~= "table" or type(expected) ~= "table" then
+				error(`toEqual needs two tables, got {typeof(actual)} and {typeof(expected)}`, 2)
+			end
+			for key, value in expected do
+				if actual[key] ~= value then
+					error(`expected [{key}] to be {value}, got {actual[key]}`, 2)
+				end
+			end
+			for key, value in actual do
+				if expected[key] ~= value then
+					error(`unexpected [{key}] = {value}`, 2)
+				end
 			end
 		end,
 		toThrow = function(fragment: string?)
