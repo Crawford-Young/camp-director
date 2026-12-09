@@ -1,0 +1,24 @@
+# Rojo build output
+build/
+*.rbxl
+*.rbxlx
+*.rbxm
+*.rbxmx
+!assets/**
+*.rbxl.lock
+*.rbxlx.lock
+
+# Tooling
+sourcemap.json
+roblox.yml
+Packages/
+ServerPackages/
+
+# Secrets
+.env
+.env.*
+!.env.example
+
+# OS
+.DS_Store
+Thumbs.db
