@@ -15,7 +15,10 @@ describe("Economy.upgradeCost", function()
 	end)
 	it("never decreases as the level rises", function()
 		for level = 1, 200 do
-			assert(Economy.upgradeCost(config, level) >= Economy.upgradeCost(config, level - 1), `dropped at level {level}`)
+			assert(
+				Economy.upgradeCost(config, level) >= Economy.upgradeCost(config, level - 1),
+				`dropped at level {level}`
+			)
 		end
 	end)
 	it("rejects negative and fractional levels", function()

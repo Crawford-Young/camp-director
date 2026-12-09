@@ -22,7 +22,10 @@ Economy.DEFAULT = table.freeze({
 }) :: Config
 
 local function assertWhole(name: string, value: number)
-	assert(value >= 0 and value < math.huge and value == math.floor(value), `{name} must be a whole number >= 0, got {value}`)
+	assert(
+		value >= 0 and value < math.huge and value == math.floor(value),
+		`{name} must be a whole number >= 0, got {value}`
+	)
 end
 
 -- Cost of buying the next upgrade when the player is at `level`.
