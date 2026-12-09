@@ -1,6 +1,6 @@
-# roblox-tycoon
+# camp-director
 
-A Roblox tycoon game, written as files and synced into Studio with [Rojo](https://rojo.space).
+A Roblox tycoon where you run a summer camp and keep track of the campers. Written as files and synced into Studio with [Rojo](https://rojo.space).
 
 ## Set up (Windows, once)
 

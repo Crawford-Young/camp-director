@@ -1,6 +1,6 @@
-# roblox-tycoon
+# camp-director
 
-Roblox tycoon game. Stack rules: `~/code/roblox/CLAUDE.md` (in cloud sessions, the generated root CLAUDE.md).
+Roblox camp-director tycoon: run a summer camp, keep track of the campers, upgrade to earn more. Stack rules: `~/code/roblox/CLAUDE.md` (in cloud sessions, the generated root CLAUDE.md).
 
 ## Layout
 
