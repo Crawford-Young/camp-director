@@ -13,9 +13,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: extractions/setup-just@v2
+      - uses: extractions/setup-just@v4
 
       - name: Install tools pinned in rokit.toml
         run: |
@@ -27,7 +27,7 @@ jobs:
         run: just check
 
       # Open in Studio to playtest a branch without installing the toolchain.
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: place
           path: place.rbxl
