@@ -1,0 +1,68 @@
+--!strict
+local Harness = require("./harness")
+local Economy = require("../src/shared/Economy")
+
+local describe, it, expect = Harness.describe, Harness.it, Harness.expect
+local config = Economy.DEFAULT
+
+describe("Economy.upgradeCost", function()
+	it("costs the base price at level 0", function()
+		expect(Economy.upgradeCost(config, 0)).toBe(10)
+	end)
+	it("grows by upgradeGrowth per level, rounded down", function()
+		-- 10 * 1.15^5 = 20.11...
+		expect(Economy.upgradeCost(config, 5)).toBe(20)
+	end)
+	it("never decreases as the level rises", function()
+		for level = 1, 200 do
+			assert(Economy.upgradeCost(config, level) >= Economy.upgradeCost(config, level - 1), `dropped at level {level}`)
+		end
+	end)
+	it("rejects negative and fractional levels", function()
+		expect(function()
+			Economy.upgradeCost(config, -1)
+		end).toThrow("level must be a whole number")
+		expect(function()
+			Economy.upgradeCost(config, 1.5)
+		end).toThrow("level must be a whole number")
+	end)
+end)
+
+describe("Economy.rebirthCost", function()
+	it("triples with each rebirth", function()
+		expect(Economy.rebirthCost(config, 0)).toBe(10_000)
+		expect(Economy.rebirthCost(config, 2)).toBe(90_000)
+	end)
+	it("rejects negative rebirths", function()
+		expect(function()
+			Economy.rebirthCost(config, -1)
+		end).toThrow("rebirths must be a whole number")
+	end)
+end)
+
+describe("Economy.incomePerSecond", function()
+	it("pays baseIncome for a fresh player", function()
+		expect(Economy.incomePerSecond(config, 0, 0)).toBe(1)
+	end)
+	it("scales linearly with upgrade level", function()
+		expect(Economy.incomePerSecond(config, 9, 0)).toBe(10)
+	end)
+	it("adds rebirthBonus per rebirth", function()
+		-- level 0, 2 rebirths: 1 * (1 + 2 * 0.5) = 2
+		expect(Economy.incomePerSecond(config, 0, 2)).toBeCloseTo(2)
+	end)
+	it("applies a boost multiplier such as a 2x Cash pass", function()
+		expect(Economy.incomePerSecond(config, 4, 1, 2)).toBeCloseTo(15)
+	end)
+	it("rejects a zero or negative multiplier", function()
+		expect(function()
+			Economy.incomePerSecond(config, 0, 0, 0)
+		end).toThrow("multiplier must be > 0")
+	end)
+end)
+
+describe("Economy.DEFAULT", function()
+	it("is frozen so callers cannot retune it at runtime", function()
+		expect(table.isfrozen(config)).toBe(true)
+	end)
+end)

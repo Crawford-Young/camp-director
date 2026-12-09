@@ -1,0 +1,7 @@
+# Tool versions for this repo. On Windows: `rokit install`. In cloud sessions,
+# claude-config/setup-cloud.sh installs these same versions; CI reads them too.
+[tools]
+rojo = "rojo-rbx/rojo@7.7.1"
+selene = "Kampfkarren/selene@0.33.0"
+stylua = "JohnnyMorganz/StyLua@2.6.0"
+lune = "lune-org/lune@0.11.2"
