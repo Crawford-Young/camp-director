@@ -78,6 +78,27 @@ describe("MissingRules.wanders", function()
 	end)
 end)
 
+describe("MissingRules grace period", function()
+	it("is 30 seconds", function()
+		expect(MissingRules.RESCUE_GRACE).toBe(30)
+	end)
+	it("blocks the random wander while grace remains", function()
+		expect(MissingRules.wanders(false, 1, 0, nil, 10)).toBe(false)
+		expect(MissingRules.wanders(false, 1, 0, nil, 0.1)).toBe(false)
+	end)
+	it("allows the random wander once grace is spent", function()
+		expect(MissingRules.wanders(false, 1, 0, nil, 0)).toBe(true)
+		expect(MissingRules.wanders(false, 1, 0, nil, nil)).toBe(true)
+	end)
+	it("does not affect the outside or depleted checks", function()
+		local outside = { depleted = false, dx = 20, dz = 0, supervised = false }
+		local depleted = { depleted = true, dx = 0, dz = 0, supervised = false }
+		-- check takes no grace input, so a rescued camper still goes missing for these
+		expect(MissingRules.check(outside, 10)).toBe("wandered")
+		expect(MissingRules.check(depleted, 10)).toBe("unhappy")
+	end)
+end)
+
 describe("MissingRules.check", function()
 	local function camper(depleted: boolean, dx: number, dz: number, supervised: boolean)
 		return { depleted = depleted, dx = dx, dz = dz, supervised = supervised }
