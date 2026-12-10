@@ -194,6 +194,13 @@ end
 
 -- Builds the world once and returns the plot models by index.
 function PlotBuilder.build(count: number): { Model }
+	-- A place made from Studio's Baseplate template keeps its Baseplate (level with our grass, so
+	-- the two flicker) and its SpawnLocation (on top of ours). This map replaces both.
+	for _, child in Workspace:GetChildren() do
+		if (child.Name == "Baseplate" and child:IsA("BasePart")) or child:IsA("SpawnLocation") then
+			child:Destroy()
+		end
+	end
 	PlotBuilder.part({
 		size = Vector3.new(1200, 2, 1200),
 		cframe = CFrame.new(0, -1, 0),
@@ -210,6 +217,7 @@ function PlotBuilder.build(count: number): { Model }
 	}, Workspace)
 
 	local spawn = Instance.new("SpawnLocation")
+	spawn.Name = "CampSpawn"
 	spawn.Anchored = true
 	spawn.Size = Vector3.new(8, 1, 8)
 	spawn.CFrame = CFrame.new(0, 0.5, 0)

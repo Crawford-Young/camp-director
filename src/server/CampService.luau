@@ -9,6 +9,8 @@ local TweenService = game:GetService("TweenService")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Economy = require(Shared:WaitForChild("Economy") :: ModuleScript)
+local CamperNames = require(Shared:WaitForChild("CamperNames") :: ModuleScript)
+local Format = require(Shared:WaitForChild("Format") :: ModuleScript)
 local MissingRules = require(Shared:WaitForChild("MissingRules") :: ModuleScript)
 local Needs = require(Shared:WaitForChild("Needs") :: ModuleScript)
 local Plots = require(Shared:WaitForChild("Plots") :: ModuleScript)
@@ -26,33 +28,7 @@ local STAY_SECONDS = { 150, 240 }
 local ACTION_COOLDOWN = 0.2
 -- Camper body centre height: half its 2.4 height above the camp ground (top at y 0.55).
 local BODY_Y = 1.75
-local CAMPER_NAMES = {
-	"Ava",
-	"Ben",
-	"Cleo",
-	"Dev",
-	"Eli",
-	"Fern",
-	"Gus",
-	"Hana",
-	"Ivy",
-	"Jay",
-	"Kai",
-	"Lena",
-	"Milo",
-	"Nia",
-	"Omar",
-	"Pip",
-	"Quinn",
-	"Rosa",
-	"Sam",
-	"Tess",
-	"Uma",
-	"Vic",
-	"Wren",
-	"Yuki",
-	"Zed",
-}
+local RESCUE_GRACE_SECONDS = 30
 local SHIRTS = {
 	Color3.fromRGB(231, 76, 60),
 	Color3.fromRGB(52, 152, 219),
@@ -80,6 +56,9 @@ type Camper = {
 	activityId: string?,
 	activityLeft: number,
 	stayLeft: number,
+	-- Seconds after a rescue during which the camper counts as watched, so it can't run off again
+	-- the moment it is back.
+	graceLeft: number,
 	prompt: ProximityPrompt?,
 	marker: BillboardGui?,
 }
@@ -142,7 +121,7 @@ end
 
 local function spend(camp: Camp, cost: number): boolean
 	if camp.profile.cash < cost then
-		notify(camp, `Not enough cash: need ${cost}`)
+		notify(camp, `Not enough cash: need {Format.cash(cost)}`)
 		return false
 	end
 	camp.profile.cash -= cost
@@ -242,6 +221,7 @@ end
 local function rescue(camp: Camp, camper: Camper)
 	clearMissing(camper)
 	camper.needs = Needs.restore(camper.needs, MissingRules.RETURN_FLOOR)
+	camper.graceLeft = RESCUE_GRACE_SECONDS
 	-- "returning" skips the boundary check until the camper is back inside the fence.
 	camper.state = "returning"
 	setStatus(camper, "Heading back to camp")
@@ -308,7 +288,11 @@ end
 
 local function spawnCamper(camp: Camp)
 	camp.nextOrder += 1
-	local name = CAMPER_NAMES[camp.rng:NextInteger(1, #CAMPER_NAMES)]
+	local inUse = {}
+	for _, other in camp.campers do
+		inUse[other.name] = true
+	end
+	local name = CamperNames.pick(CamperNames.POOL, inUse, camp.rng:NextNumber())
 	local model, root = makeBody(camp, name)
 	local camper: Camper = {
 		id = tostring(camp.nextOrder),
@@ -323,6 +307,7 @@ local function spawnCamper(camp: Camp)
 		activityId = nil,
 		activityLeft = 0,
 		stayLeft = camp.rng:NextNumber(STAY_SECONDS[1], STAY_SECONDS[2]),
+		graceLeft = 0,
 		prompt = nil,
 		marker = nil,
 	}
@@ -365,7 +350,7 @@ end
 -- Plot structures ----------------------------------------------------------------------------
 
 local function priceText(cost: number): string
-	return `${cost}`
+	return Format.cash(cost)
 end
 
 local refreshStructures: (camp: Camp) -> ()
@@ -513,7 +498,7 @@ end
 local function rebirth(camp: Camp)
 	local cost = Economy.rebirthCost(config, camp.profile.rebirths)
 	if camp.profile.cash < cost then
-		notify(camp, `A new season needs ${cost}`)
+		notify(camp, `A new season needs {Format.cash(cost)}`)
 		return
 	end
 	SaveData.applyRebirth(camp.profile, config.startingCabins)
@@ -661,7 +646,8 @@ local function tickCamp(camp: Camp, dt: number)
 				removeCamper(camp, camper)
 			end
 		else
-			local supervised = watched[camper.id] == true
+			camper.graceLeft = math.max(camper.graceLeft - dt, 0)
+			local supervised = watched[camper.id] == true or camper.graceLeft > 0
 			local activity = if camper.state == "activity" and camper.activityId
 				then Economy.activity(camper.activityId)
 				else nil

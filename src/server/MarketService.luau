@@ -8,6 +8,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Economy = require(Shared:WaitForChild("Economy") :: ModuleScript)
+local Format = require(Shared:WaitForChild("Format") :: ModuleScript)
 local Products = require(Shared:WaitForChild("Products") :: ModuleScript)
 local ReceiptLedger = require(Shared:WaitForChild("ReceiptLedger") :: ModuleScript)
 
@@ -89,7 +90,7 @@ local function processReceipt(receipt: { [string]: any }): Enum.ProductPurchaseD
 	if not saved then
 		return Enum.ProductPurchaseDecision.NotProcessedYet
 	end
-	CampService.notify(player, `Cash Pack: +${math.floor(amount)}`)
+	CampService.notify(player, `Cash Pack: +{Format.cash(amount)}`)
 	return Enum.ProductPurchaseDecision.PurchaseGranted
 end
 
