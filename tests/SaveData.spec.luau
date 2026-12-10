@@ -216,7 +216,7 @@ describe("SaveData.migrate: v1", function()
 end)
 
 describe("SaveData.applyRebirth", function()
-	it("resets progress, keeps receipts and lock, and counts the rebirth", function()
+	it("resets progress to the starting cash, keeps receipts and lock, and counts the rebirth", function()
 		local p = SaveData.default(30, 1)
 		p.cash = 9000
 		p.cabins = 6
@@ -225,9 +225,9 @@ describe("SaveData.applyRebirth", function()
 		p.activities = { "messHall" }
 		p.receipts = { "r1" }
 		p.lock = { jobId = "job", time = 5 }
-		SaveData.applyRebirth(p, 1)
+		SaveData.applyRebirth(p, 1, 200)
 		expect(p.rebirths).toBe(2)
-		expect(p.cash).toBe(0)
+		expect(p.cash).toBe(200)
 		expect(p.cabins).toBe(1)
 		expect(p.counselors).toBe(0)
 		expect(#p.activities).toBe(0)
@@ -239,7 +239,7 @@ describe("SaveData.applyRebirth", function()
 	it("resets cabins to the given startingCabins", function()
 		local p = SaveData.default(30, 1)
 		p.cabins = 8
-		SaveData.applyRebirth(p, 2)
+		SaveData.applyRebirth(p, 2, 200)
 		expect(p.cabins).toBe(2)
 	end)
 end)
