@@ -525,7 +525,7 @@ local function rebirth(camp: Camp)
 		notify(camp, `A new season needs {Format.cash(cost)}`)
 		return
 	end
-	SaveData.applyRebirth(camp.profile, config.startingCabins)
+	SaveData.applyRebirth(camp.profile, config.startingCabins, config.startingCash)
 	for i = #camp.campers, 1, -1 do
 		removeCamper(camp, camp.campers[i])
 	end

@@ -107,10 +107,11 @@ function SaveData.migrate(raw: any, startingCash: number, startingCabins: number
 	return profile, nil
 end
 
--- Mutates: counts a rebirth and resets progress. Receipts and lock are kept.
-function SaveData.applyRebirth(profile: Profile, startingCabins: number)
+-- Mutates: counts a rebirth and resets progress to the starting cash and cabins. Receipts and
+-- lock are kept.
+function SaveData.applyRebirth(profile: Profile, startingCabins: number, startingCash: number)
 	profile.rebirths += 1
-	profile.cash = 0
+	profile.cash = startingCash
 	profile.cabins = startingCabins
 	profile.counselors = 0
 	profile.activities = {}
