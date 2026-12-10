@@ -1,6 +1,7 @@
 --!strict
--- The HUD: cash, income, rating, the camper list (missing campers first), a shop, notices, and the
--- Head Counselor tracker beam. It only displays server state and asks the server to act.
+-- The HUD: cash, income, rating, the camper list (missing campers first), a shop (the director's
+-- only; a visitor sees whose camp they are visiting), notices, and the Head Counselor tracker beam.
+-- It only displays server state and asks the server to act.
 
 local MarketplaceService = game:GetService("MarketplaceService")
 local Players = game:GetService("Players")
@@ -171,6 +172,20 @@ shopToggle.Text = "Shop"
 round(shopToggle, 10)
 shopToggle.Parent = gui
 
+-- Visitors can't buy: this banner takes the shop button's place.
+local visitingLabel = Instance.new("TextLabel")
+visitingLabel.AnchorPoint = Vector2.new(0.5, 1)
+visitingLabel.Position = UDim2.new(0.5, 0, 1, -12)
+visitingLabel.Size = UDim2.fromOffset(320, 44)
+visitingLabel.BackgroundColor3 = CREAM
+visitingLabel.BackgroundTransparency = 0.08
+visitingLabel.Font = Enum.Font.FredokaOne
+visitingLabel.TextSize = 20
+visitingLabel.TextColor3 = INK
+visitingLabel.Visible = false
+round(visitingLabel, 10)
+visitingLabel.Parent = gui
+
 local toast = Instance.new("TextLabel")
 toast.AnchorPoint = Vector2.new(0.5, 0)
 toast.Position = UDim2.new(0.5, 0, 0, 12)
@@ -307,13 +322,28 @@ for _, name in { "Cabins", "Counselors", "Rebirths", "Activities", "Cash2x", "He
 	end)
 end
 
+-- Role: the director buys, a visitor sees whose camp this is. Promotion flips it live.
+local function applyRole()
+	local visiting = player:GetAttribute("Role") == "visitor"
+	if visiting then
+		shop.Visible = false
+		local director = player:GetAttribute("Director")
+		local whose = if type(director) == "string" and director ~= "" then `{director}'s camp` else "the camp"
+		visitingLabel.Text = `Visiting {whose}`
+	end
+	shopToggle.Visible = not visiting
+	visitingLabel.Visible = visiting
+end
+
+player:GetAttributeChangedSignal("Role"):Connect(applyRole)
+player:GetAttributeChangedSignal("Director"):Connect(applyRole)
+applyRole()
+
 -- Camper list and tracker --------------------------------------------------------------------
 
 local function campersFolder(): Instance?
-	local plot = player:GetAttribute("Plot")
-	local camps = Workspace:FindFirstChild("Camps")
-	local model = camps and type(plot) == "number" and camps:FindFirstChild(`Plot{plot}`)
-	return model and model:FindFirstChild("Campers") or nil
+	local camp = Workspace:FindFirstChild("Camp")
+	return camp and camp:FindFirstChild("Campers") or nil
 end
 
 local function refreshRoster(folder: Instance?)

@@ -1,61 +1,52 @@
 --!strict
--- Plot ownership bookkeeping: which player has which plot index. Pure; mutates the state it is given.
+-- One camp per server: the first player to join directs it, later joiners visit;
+-- when the director leaves, the earliest remaining visitor takes over. Pure; mutates the state it is given.
 
-export type State = { count: number, owners: { [number]: number } }
+export type Role = "director" | "visitor"
+export type State = { order: { number } } -- userIds in join order; order[1] is the director
 
 local Plots = {}
 
-Plots.COUNT = 6
-
-function Plots.new(count: number?): State
-	return { count = count or Plots.COUNT, owners = {} }
+function Plots.new(): State
+	return { order = {} }
 end
 
-function Plots.plotOf(state: State, userId: number): number?
-	for index = 1, state.count do
-		if state.owners[index] == userId then
-			return index
-		end
+function Plots.director(state: State): number?
+	return state.order[1]
+end
+
+function Plots.roleOf(state: State, userId: number): Role?
+	local index = table.find(state.order, userId)
+	if index == nil then
+		return nil
+	end
+	return if index == 1 then "director" else "visitor"
+end
+
+-- Idempotent; the first joiner is the director.
+function Plots.join(state: State, userId: number): Role
+	if table.find(state.order, userId) == nil then
+		table.insert(state.order, userId)
+	end
+	return if state.order[1] == userId then "director" else "visitor"
+end
+
+-- Removes the player; returns the new director if the director left and anyone remains, else nil.
+function Plots.leave(state: State, userId: number): number?
+	local index = table.find(state.order, userId)
+	if index == nil then
+		return nil
+	end
+	table.remove(state.order, index)
+	if index == 1 then
+		return state.order[1]
 	end
 	return nil
 end
 
-function Plots.ownerOf(state: State, index: number): number?
-	return state.owners[index]
-end
-
-function Plots.freeCount(state: State): number
-	local free = 0
-	for index = 1, state.count do
-		if state.owners[index] == nil then
-			free += 1
-		end
-	end
-	return free
-end
-
--- Returns the player's existing plot, else the lowest free one, else nil.
-function Plots.assign(state: State, userId: number): number?
-	local existing = Plots.plotOf(state, userId)
-	if existing ~= nil then
-		return existing
-	end
-	for index = 1, state.count do
-		if state.owners[index] == nil then
-			state.owners[index] = userId
-			return index
-		end
-	end
-	return nil
-end
-
--- Frees and returns the player's plot, nil if they had none.
-function Plots.release(state: State, userId: number): number?
-	local index = Plots.plotOf(state, userId)
-	if index ~= nil then
-		state.owners[index] = nil
-	end
-	return index
+-- Only the director buys (visitors cannot until the team issue).
+function Plots.canBuy(state: State, userId: number): boolean
+	return Plots.roleOf(state, userId) == "director"
 end
 
 return table.freeze(Plots)

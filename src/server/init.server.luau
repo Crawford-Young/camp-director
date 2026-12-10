@@ -1,6 +1,7 @@
 --!strict
--- Server entry: builds the map, then for each joining player loads their profile, checks their
--- game passes and opens their camp. Game rules live in ReplicatedStorage.Shared.
+-- Server entry: builds the world, then for each joining player loads their profile, checks their
+-- game passes and joins them to the camp (the first player directs it, later ones visit). Game rules
+-- live in ReplicatedStorage.Shared.
 
 local Players = game:GetService("Players")
 
@@ -9,6 +10,7 @@ local DataService = require(script:WaitForChild("DataService") :: ModuleScript)
 local MarketService = require(script:WaitForChild("MarketService") :: ModuleScript)
 
 CampService.onRebirth = DataService.saveNow
+-- Yields while the world is built; players who join meanwhile are picked up by the loop below.
 CampService.start()
 DataService.start()
 MarketService.start()

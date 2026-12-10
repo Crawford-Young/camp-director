@@ -6,12 +6,14 @@ Roblox camp-director tycoon: run a summer camp, keep track of the campers, upgra
 
 | Path | Becomes in Roblox | Holds |
 |---|---|---|
-| `src/shared/` | `ReplicatedStorage.Shared` | Pure ModuleScripts: game math, no Roblox services, Lune-tested |
-| `src/server/` | `ServerScriptService.Server` | Server glue: players, remotes, DataStores, receipts |
+| `src/shared/` | `ReplicatedStorage.Shared` | Pure ModuleScripts: game math and the world's shape (`Heightmap`, `Sites`, `Scatter`, `WorldArt`), no Roblox services, Lune-tested |
+| `src/server/` | `ServerScriptService.Server` | Server glue: the world build (`CampBuilder` → `TerrainBuilder`, `Sky`, `Scenery`), players, remotes, DataStores, receipts |
 | `src/client/` | `StarterPlayer.StarterPlayerScripts.Client` | The HUD LocalScript: displays server state, asks the server to act |
 | `tests/` | not synced | `*.spec.luau` run by `lune run tests/run` (tiny harness in `tests/harness.luau`) |
 
 A new top-level folder needs a mapping in `default.project.json`.
+
+The world is code-built at server start, every position from `Shared.Sites` placed with `CampBuilder.ground()`. Tree/rock meshes are asset IDs in `WorldArt.TREES`/`ROCKS` (see README, The world). `Lighting.Technology` (`Future`) is set in the place because scripts can't set it, and StreamingEnabled stays on.
 
 ## Gates
 

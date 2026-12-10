@@ -1,7 +1,8 @@
 --!strict
--- Runs each player's camp: plot ownership, camper arrivals, needs and activities, missing campers
--- and rescues, rating, income, purchases and rebirth. All game math lives in the pure modules
--- under ReplicatedStorage.Shared; this file wires them to parts, prompts and attributes.
+-- Runs the server's one camp: who directs it and who visits, camper arrivals, needs and activities,
+-- missing campers and rescues, rating, income, purchases and rebirth. All game math lives in the pure
+-- modules under ReplicatedStorage.Shared; this file wires them to parts, prompts and attributes.
+-- World coordinates: the camp centre is the origin, every position comes from Shared.Sites.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -16,8 +17,9 @@ local Needs = require(Shared:WaitForChild("Needs") :: ModuleScript)
 local Plots = require(Shared:WaitForChild("Plots") :: ModuleScript)
 local Rating = require(Shared:WaitForChild("Rating") :: ModuleScript)
 local SaveData = require(Shared:WaitForChild("SaveData") :: ModuleScript)
+local Sites = require(Shared:WaitForChild("Sites") :: ModuleScript)
 
-local PlotBuilder = require(script.Parent:WaitForChild("PlotBuilder") :: ModuleScript)
+local CampBuilder = require(script.Parent:WaitForChild("CampBuilder") :: ModuleScript)
 
 local config = Economy.DEFAULT
 
@@ -26,8 +28,19 @@ local WALK_SPEED = 8
 local ACTIVITY_SECONDS = 8
 local STAY_SECONDS = { 150, 240 }
 local ACTION_COOLDOWN = 0.2
--- Camper body centre height: half its 2.4 height above the camp ground (top at y 0.55).
-local BODY_Y = 1.75
+-- Camper body centre height: half its 2.4 height above the ground (Heightmap.height) under it.
+local BODY_Y = 1.2
+local BODY_DEPTH = 1.75
+-- Campers stay inside this square around the centre; it holds the gate and every activity site.
+-- Campers only walk to targets chosen here, so it is a safety net behind the wander roll.
+local CAMP_HALF = 100
+-- Random idle points stay on the flat centre bench.
+local WANDER_RADIUS = 60
+-- Missing campers end up in a ring past the bench, never on the lake side (-Z).
+local WOODS_RADIUS = { 75, 95 }
+local LAKE_CLEARANCE = math.rad(60)
+local ARRIVE_AT = { x = 0, z = -20 }
+local RESCUE_TO = { x = 0, z = -6 }
 local CAMPER_NAMES = {
 	"Ava",
 	"Ben",
@@ -66,6 +79,7 @@ local SHIRTS = {
 
 type Needs = Needs.Needs
 type Profile = SaveData.Profile
+type Point = Sites.Point
 
 type CamperState = "walking" | "activity" | "idle" | "returning" | "missing" | "leaving"
 
@@ -87,12 +101,11 @@ type Camper = {
 	graceLeft: number,
 }
 
+-- The running camp, owned by the director.
 type Camp = {
 	player: Player,
 	profile: Profile,
-	plotIndex: number,
-	plot: Model,
-	origin: CFrame,
+	model: Model,
 	campers: { Camper },
 	nextOrder: number,
 	arrivalTimer: number,
@@ -100,31 +113,63 @@ type Camp = {
 	rng: Random,
 	shownCounselors: number,
 	lastAction: number,
-	notify: RemoteEvent,
 }
+
+-- Every opened player, kept so a visitor can be promoted to director from their own profile.
+type Member = { profile: Profile, persistent: boolean }
 
 local CampService = {}
 
 -- Set by the entry script so a rebirth is saved straight away.
 CampService.onRebirth = nil :: ((Player) -> ())?
 
-local plotState = Plots.new()
-local plots: { Model } = {}
-local camps: { [Player]: Camp } = {}
-local remotes: Folder
+local roles = Plots.new()
+local campModel: Model
+local running: Camp? = nil
+local members: { [Player]: Member } = {}
+local notifyEvent: RemoteEvent
 
 -- Helpers ------------------------------------------------------------------------------------
 
+local function tell(player: Player, text: string)
+	notifyEvent:FireClient(player, text)
+end
+
 local function notify(camp: Camp, text: string)
-	camp.notify:FireClient(camp.player, text)
+	tell(camp.player, text)
 end
 
-local function local3(camp: Camp, position: Vector3): Vector3
-	return camp.origin:PointToObjectSpace(position)
+local function setSign(text: string)
+	local sign = campModel:FindFirstChild("Sign")
+	local ownerLabel = sign and sign:FindFirstChild("OwnerLabel", true)
+	if ownerLabel and ownerLabel:IsA("TextLabel") then
+		ownerLabel.Text = text
+	end
 end
 
-local function world(camp: Camp, localPosition: Vector3, height: number): CFrame
-	return camp.origin * CFrame.new(localPosition + Vector3.new(0, height, 0))
+-- A camper standing on the ground at (x, z).
+local function standAt(x: number, z: number): CFrame
+	return CFrame.new(CampBuilder.ground({ x = x, z = z }, BODY_Y))
+end
+
+-- 8 studs past the gate, away from the centre: where leaving campers walk out of sight.
+local LEAVE_TO: Point = (function()
+	local out = Vector3.new(Sites.GATE.x, 0, Sites.GATE.z).Unit * 8
+	return { x = Sites.GATE.x + out.X, z = Sites.GATE.z + out.Z }
+end)()
+
+-- A rigid structure's frame: on the ground at its site, offset by (dx, lift, dz) from there.
+local function onSite(site: Point, dx: number, lift: number, dz: number): CFrame
+	return CFrame.new(CampBuilder.ground(site) + Vector3.new(dx, lift, dz))
+end
+
+-- The lowest ground under a square footprint of half-width `half` centred on a site.
+local function lowestUnder(site: Point, half: number): number
+	local low = CampBuilder.ground(site).Y
+	for _, corner in { { -1, -1 }, { 1, -1 }, { -1, 1 }, { 1, 1 } } do
+		low = math.min(low, CampBuilder.ground({ x = site.x + corner[1] * half, z = site.z + corner[2] * half }).Y)
+	end
+	return low
 end
 
 local function ownedActivities(profile: Profile): { [string]: boolean }
@@ -186,15 +231,15 @@ end
 local function makeBody(camp: Camp, name: string): (Model, BasePart)
 	local model = Instance.new("Model")
 	model.Name = name
-	local spawnAt = world(camp, PlotBuilder.GATE, BODY_Y)
-	local root = PlotBuilder.part({
-		size = Vector3.new(1.6, 2.4, BODY_Y),
+	local spawnAt = standAt(Sites.GATE.x, Sites.GATE.z)
+	local root = CampBuilder.part({
+		size = Vector3.new(1.6, 2.4, BODY_DEPTH),
 		cframe = spawnAt,
 		color = SHIRTS[camp.rng:NextInteger(1, #SHIRTS)],
 		collide = false,
 		name = "Body",
 	}, model)
-	local head = PlotBuilder.part({
+	local head = CampBuilder.part({
 		size = Vector3.new(1.3, 1.3, 1.3),
 		cframe = spawnAt * CFrame.new(0, 1.9, 0),
 		color = Color3.fromRGB(255, 220, 177),
@@ -209,24 +254,24 @@ local function makeBody(camp: Camp, name: string): (Model, BasePart)
 	weld.Part1 = head
 	weld.Parent = head
 	model.PrimaryPart = root
-	PlotBuilder.label(name, head, 1.6, 24)
-	model.Parent = camp.plot:FindFirstChild("Campers")
+	CampBuilder.label(name, head, 1.6, 24)
+	model.Parent = camp.model:FindFirstChild("Campers")
 	return model, root
 end
 
+-- A random point on the flat centre bench, uniform over the disc.
 local function randomInside(camp: Camp): CFrame
-	local half = PlotBuilder.CAMP_HALF - 6
-	return world(camp, Vector3.new(camp.rng:NextNumber(-half, half), 0, camp.rng:NextNumber(-half, 14)), BODY_Y)
+	local angle = camp.rng:NextNumber(0, math.pi * 2)
+	local reach = WANDER_RADIUS * math.sqrt(camp.rng:NextNumber())
+	return standAt(math.cos(angle) * reach, math.sin(angle) * reach)
 end
 
 local function randomInWoods(camp: Camp): CFrame
-	-- A point in the ring between the fence and the plot edge, away from the gate.
-	local angle = camp.rng:NextNumber(math.rad(-150), math.rad(150)) + math.pi / 2
-	local reach = PlotBuilder.CAMP_HALF + camp.rng:NextNumber(7, 16)
-	local x = math.cos(angle) * reach
-	local z = math.sin(angle) * reach
-	local scale = reach / math.max(math.abs(x), math.abs(z))
-	return world(camp, Vector3.new(x * scale, 0, z * scale), BODY_Y)
+	-- A point in the ring past the bench, skipping bearings near the lake direction (-Z, angle -90
+	-- degrees here). It may clip the hillside: campers tween in straight lines until slope walking (#7).
+	local angle = camp.rng:NextNumber(-math.pi / 2 + LAKE_CLEARANCE, 3 * math.pi / 2 - LAKE_CLEARANCE)
+	local reach = camp.rng:NextNumber(WOODS_RADIUS[1], WOODS_RADIUS[2])
+	return standAt(math.cos(angle) * reach, math.sin(angle) * reach)
 end
 
 local function clearMissing(camper: Camper)
@@ -249,7 +294,7 @@ local function rescue(camp: Camp, camper: Camper)
 	camper.state = "returning"
 	camper.graceLeft = MissingRules.RESCUE_GRACE
 	setStatus(camper, "Heading back to camp")
-	walkTo(camper, world(camp, Vector3.new(0, 0, -6), BODY_Y))
+	walkTo(camper, standAt(RESCUE_TO.x, RESCUE_TO.z))
 	notify(camp, `{camper.name} is back at camp`)
 end
 
@@ -338,7 +383,7 @@ local function spawnCamper(camp: Camp)
 	model:SetAttribute("Missing", false)
 	setStatus(camper, "Arriving")
 	table.insert(camp.campers, camper)
-	walkTo(camper, world(camp, Vector3.new(0, 0, -20), BODY_Y))
+	walkTo(camper, standAt(ARRIVE_AT.x, ARRIVE_AT.z))
 end
 
 local function removeCamper(camp: Camp, camper: Camper)
@@ -361,9 +406,8 @@ local function nextStop(camp: Camp, camper: Camper)
 		local activity = Economy.activity(activityId)
 		camper.state = "walking"
 		setStatus(camper, `Going to {if activity then activity.name else activityId}`)
-		local spot = PlotBuilder.ACTIVITY_SPOTS[activityId]
-		local jitter = Vector3.new(camp.rng:NextNumber(-4, 4), 0, camp.rng:NextNumber(-4, 4))
-		walkTo(camper, world(camp, spot + jitter + Vector3.new(0, 0, -6), BODY_Y))
+		local spot = Sites.ACTIVITIES[activityId]
+		walkTo(camper, standAt(spot.x + camp.rng:NextNumber(-4, 4), spot.z + camp.rng:NextNumber(-4, 4) - 6))
 	else
 		camper.state = "idle"
 		setStatus(camper, "Bored: nothing to do")
@@ -371,7 +415,7 @@ local function nextStop(camp: Camp, camper: Camper)
 	end
 end
 
--- Plot structures ----------------------------------------------------------------------------
+-- Camp structures ----------------------------------------------------------------------------
 
 local function priceText(cost: number): string
 	return `${cost}`
@@ -382,20 +426,20 @@ local refreshStructures: (camp: Camp) -> ()
 local function pad(
 	camp: Camp,
 	folder: Instance,
-	at: Vector3,
+	at: Point,
 	title: string,
 	action: string,
 	onBuy: () -> (),
 	hold: number?
 )
-	local part = PlotBuilder.part({
+	local part = CampBuilder.part({
 		size = Vector3.new(6, 0.6, 6),
-		cframe = world(camp, at, 0.4),
+		cframe = CFrame.new(CampBuilder.ground(at, 0.3)),
 		color = Color3.fromRGB(46, 204, 113),
 		material = Enum.Material.Neon,
 		name = "BuyPad",
 	}, folder)
-	PlotBuilder.label(title, part, 3, 44)
+	CampBuilder.label(title, part, 3, 44)
 	local prompt = Instance.new("ProximityPrompt")
 	prompt.ActionText = action
 	prompt.ObjectText = title
@@ -403,50 +447,54 @@ local function pad(
 	prompt.RequiresLineOfSight = false
 	prompt.Parent = part
 	prompt.Triggered:Connect(function(by: Player)
-		if by == camp.player then
+		-- Server-authoritative: only the director buys.
+		if by == camp.player and Plots.canBuy(roles, by.UserId) then
 			onBuy()
 		end
 	end)
 end
 
-local function buildActivity(camp: Camp, folder: Instance, activity: Economy.Activity)
-	local at = PlotBuilder.ACTIVITY_SPOTS[activity.id]
+local function buildActivity(folder: Instance, activity: Economy.Activity)
+	local at = Sites.ACTIVITIES[activity.id]
 	local colors = {
 		food = Color3.fromRGB(230, 126, 34),
 		rest = Color3.fromRGB(52, 152, 219),
 		fun = Color3.fromRGB(155, 89, 182),
 	}
-	local base = PlotBuilder.part({
+	local base = CampBuilder.part({
 		size = Vector3.new(10, 1, 8),
-		cframe = world(camp, at, 0.5),
+		cframe = onSite(at, 0, 0.5, 0),
 		color = colors[activity.need],
 		name = activity.id,
 	}, folder)
-	PlotBuilder.part({
+	CampBuilder.part({
 		size = Vector3.new(10, 0.6, 8),
-		cframe = world(camp, at, 6) * CFrame.Angles(0, 0, 0),
+		cframe = onSite(at, 0, 6, 0),
 		color = Color3.fromRGB(120, 81, 45),
 		material = Enum.Material.Wood,
 		name = "Roof",
 	}, folder)
-	for _, corner in
-		{ Vector3.new(-4.5, 0, -3.5), Vector3.new(4.5, 0, -3.5), Vector3.new(-4.5, 0, 3.5), Vector3.new(4.5, 0, 3.5) }
-	do
-		PlotBuilder.part({
+	for _, corner in { { -4.5, -3.5 }, { 4.5, -3.5 }, { -4.5, 3.5 }, { 4.5, 3.5 } } do
+		CampBuilder.part({
 			size = Vector3.new(0.6, 5, 0.6),
-			cframe = world(camp, at + corner, 3.5),
+			cframe = onSite(at, corner[1], 3.5, corner[2]),
 			color = Color3.fromRGB(120, 81, 45),
 			material = Enum.Material.Wood,
 			name = "Post",
 		}, folder)
 	end
-	PlotBuilder.label(activity.name, base, 8, 36)
+	CampBuilder.label(activity.name, base, 8, 36)
 end
 
-local function buildCabin(camp: Camp, folder: Instance, slot: Vector3)
-	PlotBuilder.part({
-		size = Vector3.new(9, 6, 8),
-		cframe = world(camp, slot, 3),
+local function buildCabin(folder: Instance, slot: Point)
+	-- The walls run from the lowest ground under the footprint up to 6 studs above the site, so a
+	-- cabin on the slope has no gap under its downhill side.
+	local ground = CampBuilder.ground(slot).Y
+	local bottom = lowestUnder(slot, 4.5)
+	local top = ground + 6
+	CampBuilder.part({
+		size = Vector3.new(9, top - bottom, 8),
+		cframe = CFrame.new(slot.x, (top + bottom) / 2, slot.z),
 		color = Color3.fromRGB(160, 110, 60),
 		material = Enum.Material.WoodPlanks,
 		name = "Cabin",
@@ -457,8 +505,7 @@ local function buildCabin(camp: Camp, folder: Instance, slot: Vector3)
 	roof.Color = Color3.fromRGB(150, 50, 40)
 	for _, side in { -1, 1 } do
 		local half = roof:Clone()
-		half.CFrame = world(camp, slot + Vector3.new(0, 0, side * 2), 7.5)
-			* CFrame.Angles(0, if side < 0 then 0 else math.pi, 0)
+		half.CFrame = onSite(slot, 0, 7.5, side * 2) * CFrame.Angles(0, if side < 0 then 0 else math.pi, 0)
 		half.Parent = folder
 	end
 	roof:Destroy()
@@ -466,22 +513,22 @@ end
 
 local function buildCounselor(camp: Camp, folder: Instance, index: number, total: number)
 	local angle = (index / total) * math.pi * 2
-	local at = Vector3.new(math.cos(angle) * 7, 0, math.sin(angle) * 7)
-	local body = PlotBuilder.part({
+	local at = { x = math.cos(angle) * 7, z = math.sin(angle) * 7 }
+	local body = CampBuilder.part({
 		size = Vector3.new(1.8, 3, 1.4),
-		cframe = world(camp, at, 1.5),
+		cframe = CFrame.new(CampBuilder.ground(at, 1.5)),
 		color = Color3.fromRGB(39, 174, 96),
 		name = "Counselor",
 	}, folder)
-	PlotBuilder.part({
+	CampBuilder.part({
 		size = Vector3.new(1.4, 1.4, 1.4),
-		cframe = world(camp, at, 3.7),
+		cframe = CFrame.new(CampBuilder.ground(at, 3.7)),
 		color = Color3.fromRGB(255, 220, 177),
 		shape = Enum.PartType.Ball,
 		name = "CounselorHead",
 	}, folder)
 	if index == 1 and camp.player:GetAttribute("HeadCounselor") == true then
-		PlotBuilder.label("Head Counselor", body, 4, 24)
+		CampBuilder.label("Head Counselor", body, 4, 24)
 	end
 end
 
@@ -547,22 +594,22 @@ local function guarded(camp: Camp, action: () -> ())
 end
 
 refreshStructures = function(camp: Camp)
-	local dynamic = camp.plot:FindFirstChild("Dynamic") :: Folder
+	local dynamic = camp.model:FindFirstChild("Dynamic") :: Folder
 	dynamic:ClearAllChildren()
 
-	for slot = 1, math.min(camp.profile.cabins, #PlotBuilder.CABIN_SLOTS) do
-		buildCabin(camp, dynamic, PlotBuilder.CABIN_SLOTS[slot])
+	for slot = 1, math.min(camp.profile.cabins, #Sites.CABINS) do
+		buildCabin(dynamic, Sites.CABINS[slot])
 	end
 
 	local owned = ownedActivities(camp.profile)
 	for _, activity in Economy.ACTIVITIES do
 		if owned[activity.id] then
-			buildActivity(camp, dynamic, activity)
+			buildActivity(dynamic, activity)
 		else
 			pad(
 				camp,
 				dynamic,
-				PlotBuilder.ACTIVITY_SPOTS[activity.id],
+				Sites.ACTIVITIES[activity.id],
 				`{activity.name} {priceText(activity.cost)}`,
 				"Build",
 				function()
@@ -584,7 +631,7 @@ refreshStructures = function(camp: Camp)
 		pad(
 			camp,
 			dynamic,
-			PlotBuilder.PADS.cabin,
+			Sites.PADS.cabin,
 			`Cabin {priceText(Economy.cabinCost(config, camp.profile.cabins))}`,
 			"Buy",
 			function()
@@ -598,7 +645,7 @@ refreshStructures = function(camp: Camp)
 		pad(
 			camp,
 			dynamic,
-			PlotBuilder.PADS.counselor,
+			Sites.PADS.counselor,
 			`Counselor {priceText(Economy.counselorCost(config, camp.profile.counselors))}`,
 			"Hire",
 			function()
@@ -611,7 +658,7 @@ refreshStructures = function(camp: Camp)
 	pad(
 		camp,
 		dynamic,
-		PlotBuilder.PADS.rebirth,
+		Sites.PADS.rebirth,
 		`New Season {priceText(Economy.rebirthCost(config, camp.profile.rebirths))}`,
 		"Start (resets camp)",
 		function()
@@ -622,11 +669,7 @@ refreshStructures = function(camp: Camp)
 		2 -- a long hold, because a new season wipes the camp
 	)
 
-	local owner = camp.plot:FindFirstChild("Sign")
-	local ownerLabel = owner and owner:FindFirstChild("OwnerLabel", true)
-	if ownerLabel and ownerLabel:IsA("TextLabel") then
-		ownerLabel.Text = `Camp {camp.player.DisplayName}`
-	end
+	setSign(`Camp {camp.player.DisplayName}`)
 end
 
 -- Simulation ---------------------------------------------------------------------------------
@@ -686,15 +729,14 @@ local function tickCamp(camp: Camp, dt: number)
 			if returning and not camper.moving then
 				camper.state = "idle"
 			end
-			local offset = local3(camp, camper.root.Position)
 			local reason = if returning
 				then nil
 				else MissingRules.check({
 					depleted = Needs.isDepleted(camper.needs),
-					dx = offset.X,
-					dz = offset.Z,
+					dx = camper.root.Position.X,
+					dz = camper.root.Position.Z,
 					supervised = supervised,
-				}, PlotBuilder.CAMP_HALF)
+				}, CAMP_HALF)
 			if
 				not reason
 				and not returning
@@ -714,7 +756,7 @@ local function tickCamp(camp: Camp, dt: number)
 			elseif camper.stayLeft <= 0 then
 				camper.state = "leaving"
 				setStatus(camper, "Going home")
-				walkTo(camper, world(camp, PlotBuilder.GATE + Vector3.new(0, 0, -8), BODY_Y))
+				walkTo(camper, standAt(LEAVE_TO.x, LEAVE_TO.z))
 			else
 				present += 1
 				happiness += Needs.happiness(camper.needs)
@@ -769,8 +811,92 @@ end
 
 -- Public API ---------------------------------------------------------------------------------
 
+-- Roles and the camp's lifecycle ---------------------------------------------------------------
+
+local function directorName(): string
+	local id = Plots.director(roles)
+	local director = if id then Players:GetPlayerByUserId(id) else nil
+	return if director then director.DisplayName else ""
+end
+
+-- Tells every player their role and who directs the camp.
+local function updateRoles()
+	local name = directorName()
+	for player in members do
+		player:SetAttribute("Role", Plots.roleOf(roles, player.UserId))
+		player:SetAttribute("Director", name)
+	end
+end
+
+-- Opens the camp for its director: leaderstats, structures and the sign.
+local function startCamp(player: Player, member: Member)
+	if not player:FindFirstChild("leaderstats") then
+		local leaderstats = Instance.new("Folder")
+		leaderstats.Name = "leaderstats"
+		local cash = Instance.new("IntValue")
+		cash.Name = "Cash"
+		cash.Parent = leaderstats
+		local stars = Instance.new("NumberValue")
+		stars.Name = "Stars"
+		stars.Parent = leaderstats
+		leaderstats.Parent = player
+	end
+
+	local camp: Camp = {
+		player = player,
+		profile = member.profile,
+		model = campModel,
+		campers = {},
+		nextOrder = 0,
+		arrivalTimer = 0,
+		stars = 3,
+		rng = Random.new(),
+		shownCounselors = -1,
+		lastAction = 0,
+	}
+	running = camp
+	refreshStructures(camp)
+end
+
+-- Tears the director's camp down to a free camp.
+local function stopCamp(camp: Camp)
+	running = nil
+	for i = #camp.campers, 1, -1 do
+		removeCamper(camp, camp.campers[i])
+	end
+	local dynamic = campModel:FindFirstChild("Dynamic")
+	if dynamic then
+		dynamic:ClearAllChildren()
+	end
+	setSign("Free camp")
+end
+
+-- Hands the camp to the next director in join order, skipping anyone who is no longer opened.
+local function promote(userId: number?)
+	while userId do
+		local heir = Players:GetPlayerByUserId(userId)
+		local member = if heir then members[heir] else nil
+		if heir and member then
+			startCamp(heir, member)
+			tell(heir, "The director left: you now run the camp")
+			return
+		end
+		userId = Plots.leave(roles, userId)
+	end
+end
+
+-- Every player spawns (and respawns) at the camp spawn, facing the centre.
+local function sendHome(character: Model)
+	task.defer(function()
+		local at = CampBuilder.ground(Sites.SPAWN, 4)
+		character:PivotTo(CFrame.lookAt(at, Vector3.new(0, at.Y, 0)))
+	end)
+end
+
+-- Public API ---------------------------------------------------------------------------------
+
 function CampService.isReady(player: Player): boolean
-	return camps[player] ~= nil
+	return members[player] ~= nil
 end
 
 function CampService.incomePerMinute(player: Player): number
@@ -779,96 +905,54 @@ function CampService.incomePerMinute(player: Player): number
 end
 
 function CampService.notify(player: Player, text: string)
-	local camp = camps[player]
-	if camp then
-		notify(camp, text)
+	if members[player] then
+		tell(player, text)
 	end
 end
 
-local function sendHome(camp: Camp, character: Model)
-	task.defer(function()
-		local spawnAt = camp.origin * CFrame.new(PlotBuilder.PLAYER_SPAWN)
-		local centre = Vector3.new(camp.origin.Position.X, spawnAt.Position.Y, camp.origin.Position.Z)
-		character:PivotTo(CFrame.lookAt(spawnAt.Position, centre))
-	end)
-end
-
--- Gives the player a plot and starts their camp. Returns false when every plot is taken.
-function CampService.open(player: Player, profile: Profile, persistent: boolean): boolean
-	local plotIndex = Plots.assign(plotState, player.UserId)
-	if not plotIndex then
-		player:Kick("This server's camps are all taken. Please join another server.")
-		return false
-	end
-
-	local leaderstats = Instance.new("Folder")
-	leaderstats.Name = "leaderstats"
-	local cash = Instance.new("IntValue")
-	cash.Name = "Cash"
-	cash.Parent = leaderstats
-	local stars = Instance.new("NumberValue")
-	stars.Name = "Stars"
-	stars.Parent = leaderstats
-	leaderstats.Parent = player
-
-	local camp: Camp = {
-		player = player,
-		profile = profile,
-		plotIndex = plotIndex,
-		plot = plots[plotIndex],
-		origin = PlotBuilder.origin(plotIndex),
-		campers = {},
-		nextOrder = 0,
-		arrivalTimer = 0,
-		stars = 3,
-		rng = Random.new(),
-		shownCounselors = -1,
-		lastAction = 0,
-		notify = remotes:FindFirstChild("Notify") :: RemoteEvent,
-	}
-	camps[player] = camp
-	player:SetAttribute("Plot", plotIndex)
+-- Joins the player to the server's one camp: the first to join directs it, later joiners visit and
+-- keep their profile for a later promotion.
+function CampService.open(player: Player, profile: Profile, persistent: boolean)
+	local member: Member = { profile = profile, persistent = persistent }
+	members[player] = member
 	player:SetAttribute("Saving", persistent)
-	refreshStructures(camp)
+	local role = Plots.join(roles, player.UserId)
+	if role == "director" then
+		startCamp(player, member)
+	end
+	updateRoles()
 
-	player.CharacterAdded:Connect(function(character)
-		sendHome(camp, character)
-	end)
+	player.CharacterAdded:Connect(sendHome)
 	if player.Character then
-		sendHome(camp, player.Character)
+		sendHome(player.Character)
+	end
+	if role == "visitor" then
+		tell(player, `Visiting {directorName()}'s camp`)
 	end
 	if not persistent then
-		notify(camp, "Progress can't be saved right now: this session won't be kept")
+		tell(player, "Progress can't be saved right now: this session won't be kept")
 	end
-	return true
 end
 
+-- A visitor just leaves; a leaving director's camp is torn down and handed to the earliest visitor.
 function CampService.close(player: Player)
-	local camp = camps[player]
-	if not camp then
+	if not members[player] then
 		return
 	end
-	camps[player] = nil
-	for i = #camp.campers, 1, -1 do
-		removeCamper(camp, camp.campers[i])
+	members[player] = nil
+	local camp = running
+	if camp and camp.player == player then
+		stopCamp(camp)
 	end
-	local dynamic = camp.plot:FindFirstChild("Dynamic")
-	if dynamic then
-		dynamic:ClearAllChildren()
-	end
-	local ownerLabel = camp.plot:FindFirstChild("OwnerLabel", true)
-	if ownerLabel and ownerLabel:IsA("TextLabel") then
-		ownerLabel.Text = "Free camp"
-	end
-	Plots.release(plotState, player.UserId)
+	promote(Plots.leave(roles, player.UserId))
+	updateRoles()
 end
 
 function CampService.start()
-	plots = PlotBuilder.build(Plots.COUNT)
-
-	remotes = Instance.new("Folder")
+	-- The remotes exist before the world build yields, so clients joining meanwhile find them.
+	local remotes = Instance.new("Folder")
 	remotes.Name = "Remotes"
-	local notifyEvent = Instance.new("RemoteEvent")
+	notifyEvent = Instance.new("RemoteEvent")
 	notifyEvent.Name = "Notify"
 	notifyEvent.Parent = remotes
 	local buy = Instance.new("RemoteEvent")
@@ -876,10 +960,13 @@ function CampService.start()
 	buy.Parent = remotes
 	remotes.Parent = ReplicatedStorage
 
-	-- The client only asks; every argument is checked here, and spending is rate limited.
+	campModel = CampBuilder.build()
+
+	-- The client only asks; every argument is checked here, and spending is rate limited. Only the
+	-- director buys.
 	buy.OnServerEvent:Connect(function(player: Player, kind: unknown, arg: unknown)
-		local camp = camps[player]
-		if not camp or type(kind) ~= "string" then
+		local camp = running
+		if not camp or camp.player ~= player or not Plots.canBuy(roles, player.UserId) or type(kind) ~= "string" then
 			return
 		end
 		guarded(camp, function()
@@ -900,7 +987,8 @@ function CampService.start()
 	task.spawn(function()
 		while true do
 			local dt = task.wait(TICK)
-			for _, camp in camps do
+			local camp = running
+			if camp then
 				local ok, err = pcall(tickCamp, camp, dt)
 				if not ok then
 					warn(`[CampService] tick failed for {camp.player.UserId}: {err}`)
