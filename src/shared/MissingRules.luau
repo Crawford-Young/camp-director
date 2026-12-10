@@ -34,9 +34,19 @@ function MissingRules.isOutside(dx: number, dz: number, halfSize: number): boole
 	return math.abs(dx) > halfSize or math.abs(dz) > halfSize
 end
 
+-- Seconds a rescued camper cannot wander off by the random roll.
+MissingRules.RESCUE_GRACE = 30
+
 -- Whether an unsupervised camper wanders off this tick; `roll` is uniform in [0, 1).
-function MissingRules.wanders(supervised: boolean, dt: number, roll: number, chancePerSecond: number?): boolean
-	if supervised then
+-- `graceLeft` is the seconds of rescue grace remaining; while positive the camper stays put.
+function MissingRules.wanders(
+	supervised: boolean,
+	dt: number,
+	roll: number,
+	chancePerSecond: number?,
+	graceLeft: number?
+): boolean
+	if supervised or (graceLeft ~= nil and graceLeft > 0) then
 		return false
 	end
 	local p = chancePerSecond or MissingRules.WANDER_CHANCE_PER_SECOND

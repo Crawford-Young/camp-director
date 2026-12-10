@@ -8,8 +8,8 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TweenService = game:GetService("TweenService")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
-local Economy = require(Shared:WaitForChild("Economy") :: ModuleScript)
 local CamperNames = require(Shared:WaitForChild("CamperNames") :: ModuleScript)
+local Economy = require(Shared:WaitForChild("Economy") :: ModuleScript)
 local Format = require(Shared:WaitForChild("Format") :: ModuleScript)
 local MissingRules = require(Shared:WaitForChild("MissingRules") :: ModuleScript)
 local Needs = require(Shared:WaitForChild("Needs") :: ModuleScript)
@@ -28,7 +28,33 @@ local STAY_SECONDS = { 150, 240 }
 local ACTION_COOLDOWN = 0.2
 -- Camper body centre height: half its 2.4 height above the camp ground (top at y 0.55).
 local BODY_Y = 1.75
-local RESCUE_GRACE_SECONDS = 30
+local CAMPER_NAMES = {
+	"Ava",
+	"Ben",
+	"Cleo",
+	"Dev",
+	"Eli",
+	"Fern",
+	"Gus",
+	"Hana",
+	"Ivy",
+	"Jay",
+	"Kai",
+	"Lena",
+	"Milo",
+	"Nia",
+	"Omar",
+	"Pip",
+	"Quinn",
+	"Rosa",
+	"Sam",
+	"Tess",
+	"Uma",
+	"Vic",
+	"Wren",
+	"Yuki",
+	"Zed",
+}
 local SHIRTS = {
 	Color3.fromRGB(231, 76, 60),
 	Color3.fromRGB(52, 152, 219),
@@ -56,11 +82,9 @@ type Camper = {
 	activityId: string?,
 	activityLeft: number,
 	stayLeft: number,
-	-- Seconds after a rescue during which the camper counts as watched, so it can't run off again
-	-- the moment it is back.
-	graceLeft: number,
 	prompt: ProximityPrompt?,
 	marker: BillboardGui?,
+	graceLeft: number,
 }
 
 type Camp = {
@@ -221,9 +245,9 @@ end
 local function rescue(camp: Camp, camper: Camper)
 	clearMissing(camper)
 	camper.needs = Needs.restore(camper.needs, MissingRules.RETURN_FLOOR)
-	camper.graceLeft = RESCUE_GRACE_SECONDS
 	-- "returning" skips the boundary check until the camper is back inside the fence.
 	camper.state = "returning"
+	camper.graceLeft = MissingRules.RESCUE_GRACE
 	setStatus(camper, "Heading back to camp")
 	walkTo(camper, world(camp, Vector3.new(0, 0, -6), BODY_Y))
 	notify(camp, `{camper.name} is back at camp`)
@@ -288,11 +312,11 @@ end
 
 local function spawnCamper(camp: Camp)
 	camp.nextOrder += 1
-	local inUse = {}
+	local used: { [string]: boolean } = {}
 	for _, other in camp.campers do
-		inUse[other.name] = true
+		used[other.name] = true
 	end
-	local name = CamperNames.pick(CamperNames.POOL, inUse, camp.rng:NextNumber())
+	local name = CamperNames.pick(CAMPER_NAMES, used, camp.rng:NextNumber())
 	local model, root = makeBody(camp, name)
 	local camper: Camper = {
 		id = tostring(camp.nextOrder),
@@ -307,9 +331,9 @@ local function spawnCamper(camp: Camp)
 		activityId = nil,
 		activityLeft = 0,
 		stayLeft = camp.rng:NextNumber(STAY_SECONDS[1], STAY_SECONDS[2]),
-		graceLeft = 0,
 		prompt = nil,
 		marker = nil,
+		graceLeft = 0,
 	}
 	model:SetAttribute("Missing", false)
 	setStatus(camper, "Arriving")
@@ -350,7 +374,7 @@ end
 -- Plot structures ----------------------------------------------------------------------------
 
 local function priceText(cost: number): string
-	return Format.cash(cost)
+	return `${cost}`
 end
 
 local refreshStructures: (camp: Camp) -> ()
@@ -646,8 +670,7 @@ local function tickCamp(camp: Camp, dt: number)
 				removeCamper(camp, camper)
 			end
 		else
-			camper.graceLeft = math.max(camper.graceLeft - dt, 0)
-			local supervised = watched[camper.id] == true or camper.graceLeft > 0
+			local supervised = watched[camper.id] == true
 			local activity = if camper.state == "activity" and camper.activityId
 				then Economy.activity(camper.activityId)
 				else nil
@@ -672,8 +695,16 @@ local function tickCamp(camp: Camp, dt: number)
 					dz = offset.Z,
 					supervised = supervised,
 				}, PlotBuilder.CAMP_HALF)
-			if not reason and not returning and MissingRules.wanders(supervised, dt, camp.rng:NextNumber()) then
+			if
+				not reason
+				and not returning
+				and MissingRules.wanders(supervised, dt, camp.rng:NextNumber(), nil, camper.graceLeft)
+			then
 				reason = "wandered"
+			end
+			-- The grace clock starts once the camper is back in camp.
+			if not returning then
+				camper.graceLeft = math.max(camper.graceLeft - dt, 0)
 			end
 
 			camper.stayLeft -= dt
