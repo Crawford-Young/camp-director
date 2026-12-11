@@ -34,16 +34,19 @@ Sites.BOUNDS = table.freeze({ xMin = -260, xMax = 260, zMin = -360, zMax = 360 }
 local DATA: { { any } } = {
 	{ "entrance_arch", "Entrance Arch & Gatehouse", "Mouth", 0, 235, 14, 38, 18, "landmark" },
 	{ "parking_bay", "Staff/Visitor Parking", "Mouth", 42, 212, 15, 22, 28, "road" },
-	{ "welcome_bridge", "Welcome Creek Footbridge", "Mouth", 0, 182, 16, 16, 18, "bridge" },
 	{ "flagpole_green", "Flagpole Green + Bell & Map", "Main St", 0, 150, 18, 46, 34, "hub" },
 	{ "camp_office", "Camp Office & Shop Pads", "Main St", 44, 142, 18.5, 32, 24, "building", NORTH },
 	{ "mess_hall", "Mess Hall (10x10 Doors)", "Main St", 0, 85, 21, 44, 32, "building", NORTH },
 	{ "arts_crafts", "Arts & Crafts Pavilion", "Main St", 48, 88, 21, 28, 22, "activity" },
 	-- The snack shack's door faces the athletics trail: its -X side is the creek.
 	{ "snack_shack", "Snack Shack", "Main St", -40, 98, 19.5, 18, 16, "activity", NORTH },
+	-- The dataset's two creek bridges stood on dry ground (0, 182 and 32, -142): they span the creek where the trails
+	-- from main street to the snack shack and to the athletics cross it, deck along x (w) over the water.
+	{ "creek_bridge_upper", "Snack Shack Footbridge", "Main St", -26.5, 97, 19.5, 7, 10, "bridge" },
 	{ "soccer_pitch", "Soccer Pitch", "Athletic", -168, 118, 18, 92, 62, "court" },
 	{ "basketball_pavilion", "Open Basketball Pavilion", "Athletic", -82, 118, 18, 54, 84, "court" },
 	{ "tennis_court", "Tennis Court", "Athletic", -142, 45, 18, 44, 72, "court" },
+	{ "welcome_bridge", "Athletics Creek Footbridge", "Athletic", -26.5, 112.5, 18, 16, 10, "bridge" },
 	{ "campfire_ring", "Lakeside Campfire Ring", "Waterfront", -38, 2, 18.5, 30, 30, "activity" },
 	{ "waterfront_dock", "H-Dock + Low Dive + Crib", "Waterfront", -52, -55, 17, 28, 40, "water" },
 	{ "high_dive", "High Dive Tower (S2)", "Waterfront", -88, -95, 16, 16, 16, "water" },
@@ -60,7 +63,6 @@ local DATA: { { any } } = {
 	{ "cabin_3", "Cabin 3 (3p)", "Terrace 2A", 158, -24, 40, 22, 20, "cabin", NORTH },
 	{ "hammocks", "Hammock Grove", "Terrace 2A", 142, 68, 38, 26, 22, "activity" },
 	{ "archery", "Archery (Shoots East -> Berm)", "Side Terrace", 88, -105, 32, 34, 54, "activity" },
-	{ "creek_bridge_upper", "Upper Creek Bridge", "Terrace 2B", 32, -142, 28, 16, 14, "bridge" },
 	{ "stair_b", "Staircase B (#8)", "Terrace 2B", 54, -148, 35, 22, 12, "stair" },
 	{ "cabin_4", "Cabin 4 (3p)", "Terrace 2B", 86, -162, 42, 22, 20, "cabin", NORTH },
 	{ "cabin_5", "Cabin 5 (3p)", "Terrace 2B", 118, -172, 42, 22, 20, "cabin", NORTH },
@@ -235,11 +237,11 @@ function Sites.all(): { Site }
 	return table.clone(list)
 end
 
--- The pads the height function flattens: every dataset site except the water ones.
+-- The pads the height function flattens: every dataset site except the water ones and the bridges over the creek.
 function Sites.flats(): { Site }
 	local out: { Site } = {}
 	for _, site in dataset do
-		if not site.water then
+		if not site.water and site.kind ~= "bridge" then
 			table.insert(out, site)
 		end
 	end

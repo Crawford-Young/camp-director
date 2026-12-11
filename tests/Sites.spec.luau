@@ -13,7 +13,7 @@ local describe, it, expect = Harness.describe, Harness.it, Harness.expect
 local SITES: { { any } } = {
 	{ "entrance_arch", "Entrance Arch & Gatehouse", "Mouth", 0, 235, 14, 38, 18, "landmark" },
 	{ "parking_bay", "Staff/Visitor Parking", "Mouth", 42, 212, 15, 22, 28, "road" },
-	{ "welcome_bridge", "Welcome Creek Footbridge", "Mouth", 0, 182, 16, 16, 18, "bridge" },
+	{ "welcome_bridge", "Athletics Creek Footbridge", "Athletic", -26.5, 112.5, 18, 16, 10, "bridge" },
 	{ "flagpole_green", "Flagpole Green + Bell & Map", "Main St", 0, 150, 18, 46, 34, "hub" },
 	{ "camp_office", "Camp Office & Shop Pads", "Main St", 44, 142, 18.5, 32, 24, "building" },
 	{ "mess_hall", "Mess Hall (10x10 Doors)", "Main St", 0, 85, 21, 44, 32, "building" },
@@ -38,7 +38,7 @@ local SITES: { { any } } = {
 	{ "cabin_3", "Cabin 3 (3p)", "Terrace 2A", 158, -24, 40, 22, 20, "cabin" },
 	{ "hammocks", "Hammock Grove", "Terrace 2A", 142, 68, 38, 26, 22, "activity" },
 	{ "archery", "Archery (Shoots East -> Berm)", "Side Terrace", 88, -105, 32, 34, 54, "activity" },
-	{ "creek_bridge_upper", "Upper Creek Bridge", "Terrace 2B", 32, -142, 28, 16, 14, "bridge" },
+	{ "creek_bridge_upper", "Snack Shack Footbridge", "Main St", -26.5, 97, 19.5, 7, 10, "bridge" },
 	{ "stair_b", "Staircase B (#8)", "Terrace 2B", 54, -148, 35, 22, 12, "stair" },
 	{ "cabin_4", "Cabin 4 (3p)", "Terrace 2B", 86, -162, 42, 22, 20, "cabin" },
 	{ "cabin_5", "Cabin 5 (3p)", "Terrace 2B", 118, -172, 42, 22, 20, "cabin" },
@@ -352,7 +352,7 @@ describe("Sites.flats", function()
 			flats[norm(s.id)] = s
 		end
 		for _, r in SITES do
-			if r[9] == "water" then
+			if r[9] == "water" or r[9] == "bridge" then
 				expect(flats[norm(r[1])]).toBe(nil)
 			elseif flats[norm(r[1])] == nil then
 				error(`{r[1]} is not flattened`)

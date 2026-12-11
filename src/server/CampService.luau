@@ -231,7 +231,7 @@ local function cornerOf(site: Site): Point
 	return { x = site.x + hx - OPEN_CORNER[1], z = site.z - hz + OPEN_CORNER[2] }
 end
 
--- The drop-off box CampBuilder paints where the loop passes the welcome footbridge: the drive's -Z apex. Campers
+-- The drop-off box CampBuilder paints at the drive's -Z apex. Campers
 -- arrive here.
 local DROP_OFF: Point = (function()
 	local apex: Point? = nil

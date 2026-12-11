@@ -34,6 +34,7 @@ local CREEK_HEAD_GROUND = 56 -- the waterfall pool at the headwall
 local CREEK_MOUTH_MIN = 12 -- the creek's surface never drops below this on its way out of the mouth
 local CREEK_STEP = 2 -- studs between precomputed creek surface samples
 local GROUND_PULL = 60 -- a free path node weighs its own ground like a neighbour this far along the path
+local APRON_PAST = 1 -- a door apron reaches this far past the door's approach point
 
 local function points(list: { { number } }): { Point }
 	local out: { Point } = {}
@@ -70,14 +71,16 @@ Heightmap.LAKE_BEACH_POLY = points({
 	{ -195, -15 },
 	{ -208, -75 },
 })
--- Downstream order: the headwall, down the cascade into the lake, out past main street and through the mouth.
+-- Downstream order: the headwall, down the cascade into the lake, out past main street and through the mouth. The
+-- dataset's (-46, 5) ran under the campfire ring's pad and dammed it: the creek leaves the lake west of the pad.
 Heightmap.CREEK = points({
 	{ -12, -242 },
 	{ -18, -195 },
 	{ -34, -155 },
 	{ -62, -128 },
 	{ -55, -55 },
-	{ -46, 5 },
+	{ -60, 9 },
+	{ -60, 24 },
 	{ -30, 48 },
 	{ -26, 115 },
 	{ -26, 182 },
@@ -277,6 +280,25 @@ local pads: { Rect } = {}
 for _, site in Sites.flats() do
 	local hx, hz = Sites.halves(site)
 	table.insert(pads, { x = site.x, z = site.z, hx = hx, hz = hz, y = site.y })
+end
+-- Each walk-in's door apron: the pad's width on the door side, flat at the pad's y from the pad's edge out past the
+-- door's approach point by APRON_PAST. After the pads, so a pad overlapping an apron keeps its own y.
+do
+	local byId: { [string]: Rect } = {}
+	for i, site in Sites.flats() do
+		byId[site.id] = pads[i]
+	end
+	for _, door in Paths.DOORS do
+		local r = byId[door.id]
+		local fx, fz = door.approach.x - r.x, door.approach.z - r.z
+		if math.abs(fz) >= math.abs(fx) then
+			local near, far = r.z + math.sign(fz) * r.hz, door.approach.z + math.sign(fz) * APRON_PAST
+			table.insert(pads, { x = r.x, z = (near + far) / 2, hx = r.hx, hz = math.abs(far - near) / 2, y = r.y })
+		else
+			local near, far = r.x + math.sign(fx) * r.hx, door.approach.x + math.sign(fx) * APRON_PAST
+			table.insert(pads, { x = (near + far) / 2, z = r.z, hx = math.abs(far - near) / 2, hz = r.hz, y = r.y })
+		end
+	end
 end
 -- The waterfall pool the creek springs from, at the top of the headwall.
 local creekHead: Rect = { x = Heightmap.CREEK[1].x, z = Heightmap.CREEK[1].z, hx = 0, hz = 0, y = CREEK_HEAD_GROUND }
@@ -488,6 +510,46 @@ local function shaped(x: number, z: number, seed: number): number
 		h = math.min(h, lakeBed(x, z))
 	end
 	return h
+end
+
+-- Door stubs hold the ground like the paths: flat across the apron, then straight to the network's height where
+-- they join it. Every end height is read before any stub is added, so the stubs do not shape each other.
+do
+	local stubs: { Profile } = {}
+	for _, door in Paths.DOORS do
+		for _, l in door.segments do
+			local dx, dz = l.b.x - l.a.x, l.b.z - l.a.z
+			local list: { { number } } = {}
+			for _, r in pads do
+				local t0, t1 = clip(l.a.x, l.a.z, dx, dz, r)
+				if t0 ~= nil then
+					table.insert(list, { t0, r.y })
+					table.insert(list, { t1, r.y })
+				end
+			end
+			for t = 0, 1 do
+				local x, z = l.a.x + dx * t, l.a.z + dz * t
+				if padAt(x, z) == nil then
+					table.insert(list, { t, shaped(x, z, Heightmap.SEED) })
+				end
+			end
+			table.sort(list, function(a: { number }, b: { number })
+				return a[1] < b[1]
+			end)
+			local ts, ys = {}, {}
+			for _, c in list do
+				table.insert(ts, c[1])
+				table.insert(ys, c[2])
+			end
+			table.insert(
+				stubs,
+				{ ax = l.a.x, az = l.a.z, dx = dx, dz = dz, len2 = dx * dx + dz * dz, ts = ts, ys = ys }
+			)
+		end
+	end
+	for _, p in stubs do
+		table.insert(profiles, p)
+	end
 end
 
 -- The creek: surface heights sampled downstream, never rising ------------------------------------------------

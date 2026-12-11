@@ -28,7 +28,7 @@ local FENCE: { { number } } = {
 local SITES: { { any } } = {
 	{ "entrance_arch", 0, 235 },
 	{ "parking_bay", 42, 212 },
-	{ "welcome_bridge", 0, 182 },
+	{ "welcome_bridge", -26.5, 112.5 },
 	{ "flagpole_green", 0, 150 },
 	{ "camp_office", 44, 142 },
 	{ "mess_hall", 0, 85 },
@@ -53,7 +53,7 @@ local SITES: { { any } } = {
 	{ "cabin_3", 158, -24 },
 	{ "hammocks", 142, 68 },
 	{ "archery", 88, -105 },
-	{ "creek_bridge_upper", 32, -142 },
+	{ "creek_bridge_upper", -26.5, 97 },
 	{ "stair_b", 54, -148 },
 	{ "cabin_4", 86, -162 },
 	{ "cabin_5", 118, -172 },

@@ -24,7 +24,17 @@ local CampBuilder = {}
 
 type Box = { name: string, cx: number, cy: number, cz: number, sx: number, sy: number, sz: number }
 type Point = { x: number, z: number }
-type Site = { id: string, label: string, x: number, z: number, y: number, w: number, d: number, yaw: number? }
+type Site = {
+	id: string,
+	label: string,
+	kind: string,
+	x: number,
+	z: number,
+	y: number,
+	w: number,
+	d: number,
+	yaw: number?,
+}
 type Segment = { kind: string, a: Point, b: Point, width: number }
 type Building = { width: number, depth: number, ceiling: number, door: string?, open: boolean? }
 
@@ -320,28 +330,55 @@ local function parkingBay(site: Site, parent: Instance)
 	CampBuilder.label("Parking", bay, 4)
 end
 
--- A plank deck along z over a bridge site, railed on the given sides (-1 west, 1 east); the rails stop `trim`
--- short of the deck's +Z end.
-local function bridgeDeck(site: Site, parent: Instance, width: number, rails: { number }, trim: number)
-	local top = Heightmap.height(site.x, site.z) + DECK_LIFT
+-- A plank footbridge from `from` to `to` (both at their deck top), railed both sides; returns the deck.
+local function footbridge(parent: Instance, from: Vector3, to: Vector3, width: number)
+	local length = (to - from).Magnitude + 1
+	local frame = CFrame.lookAt((from + to) / 2, to)
 	local deck = block(
 		parent,
-		"Deck",
-		Vector3.new(width, 1, site.d),
-		CFrame.new(site.x, top - 0.5, site.z),
+		"Footbridge",
+		Vector3.new(width, 1, length),
+		frame * CFrame.new(0, -0.5, 0),
 		PLANK,
 		Enum.Material.WoodPlanks
 	)
-	for _, side in rails do
+	for _, side in { -1, 1 } do
 		block(
 			parent,
 			"Rail",
-			Vector3.new(0.5, RAIL_HEIGHT, site.d - trim),
-			CFrame.new(site.x + side * (width / 2 + 0.25), top + RAIL_HEIGHT / 2, site.z - trim / 2),
+			Vector3.new(0.5, RAIL_HEIGHT, length),
+			frame * CFrame.new(side * (width / 2 + 0.25), RAIL_HEIGHT / 2, 0),
 			WOOD,
 			Enum.Material.Wood
 		)
 	end
+	return deck
+end
+
+-- The bridge sites over the creek: a path's wet run under one is carried by its deck, not an auto footbridge.
+local BRIDGES: { Site } = {}
+for _, site in Sites.all() do
+	if site.kind == "bridge" then
+		table.insert(BRIDGES, site)
+	end
+end
+
+local function underBridge(x: number, z: number): boolean
+	for _, b in BRIDGES do
+		if math.abs(x - b.x) <= b.w / 2 and math.abs(z - b.z) <= b.d / 2 then
+			return true
+		end
+	end
+	return false
+end
+
+-- A bridge site's footbridge along x across its span (w), site.d wide, each end on the bank above the water.
+local function bridgeDeck(site: Site, parent: Instance)
+	local surface = Heightmap.water(site.x, site.z) or Heightmap.height(site.x, site.z)
+	local function bank(x: number): Vector3
+		return Vector3.new(x, math.max(Heightmap.height(x, site.z), surface + 0.5) + DECK_LIFT, site.z)
+	end
+	local deck = footbridge(parent, bank(site.x - site.w / 2), bank(site.x + site.w / 2), site.d)
 	CampBuilder.label(site.label, deck, 5)
 end
 
@@ -738,14 +775,8 @@ end
 local OPEN_SITES: { [string]: (Site, Instance) -> () } = {
 	entrance_arch = entranceArch,
 	parking_bay = parkingBay,
-	welcome_bridge = function(site: Site, parent: Instance)
-		-- The drop-off drive passes the deck's +Z end, so the rails stop short of it.
-		bridgeDeck(site, parent, Scale.MAIN_STREET_WIDTH, { -1, 1 }, 8)
-	end,
-	creek_bridge_upper = function(site: Site, parent: Instance)
-		-- Staircase B leaves the east side, so only the west is railed.
-		bridgeDeck(site, parent, Scale.FOOTPATH_WIDTH + 2, { -1 }, 0)
-	end,
+	welcome_bridge = bridgeDeck,
+	creek_bridge_upper = bridgeDeck,
 	flagpole_green = flagpoleGreen,
 	campfire_ring = campfireRing,
 	soccer_pitch = soccerPitch,
@@ -782,32 +813,8 @@ end
 
 -- Paths -----------------------------------------------------------------------------------------------------------
 
--- A plank footbridge from `from` to `to` (both at their deck top), railed both sides.
-local function footbridge(parent: Instance, from: Vector3, to: Vector3, width: number)
-	local length = (to - from).Magnitude + 1
-	local frame = CFrame.lookAt((from + to) / 2, to)
-	block(
-		parent,
-		"Footbridge",
-		Vector3.new(width, 1, length),
-		frame * CFrame.new(0, -0.5, 0),
-		PLANK,
-		Enum.Material.WoodPlanks
-	)
-	for _, side in { -1, 1 } do
-		block(
-			parent,
-			"Rail",
-			Vector3.new(0.5, RAIL_HEIGHT, length),
-			frame * CFrame.new(side * (width / 2 + 0.25), RAIL_HEIGHT / 2, 0),
-			WOOD,
-			Enum.Material.Wood
-		)
-	end
-end
-
 -- A walked segment as ground strip pieces tilted with the ground; a run of pieces over water becomes a
--- footbridge whose ends rest on the dry ground either side, above the water.
+-- footbridge whose ends rest on the dry ground either side, above the water, unless a bridge site's deck spans it.
 local function groundStrip(parent: Instance, s: Segment)
 	local style = STRIPS[s.kind] or STRIPS.path
 	local dx, dz = s.b.x - s.a.x, s.b.z - s.a.z
@@ -845,7 +852,9 @@ local function groundStrip(parent: Instance, s: Segment)
 			local x1, z1 = at(j / n)
 			local y0 = math.max(Heightmap.height(x0, z0), surface + 0.5) + DECK_LIFT
 			local y1 = math.max(Heightmap.height(x1, z1), surface + 0.5) + DECK_LIFT
-			footbridge(parent, Vector3.new(x0, y0, z0), Vector3.new(x1, y1, z1), s.width + 2)
+			if not underBridge((x0 + x1) / 2, (z0 + z1) / 2) then
+				footbridge(parent, Vector3.new(x0, y0, z0), Vector3.new(x1, y1, z1), s.width + 2)
+			end
 			k = j + 1
 		else
 			local x0, z0 = at((k - 1) / n)
@@ -927,7 +936,7 @@ local function buildPaths(parent: Instance)
 	folder.Parent = parent
 end
 
--- The drop-off zone where the loop passes the footbridge: arriving cars stop on its painted box.
+-- The drop-off zone at the loop's -Z apex: arriving cars stop on its painted box.
 local function buildDropOff(parent: Instance)
 	local apex: Point? = nil
 	for _, s in Paths.SEGMENTS do
