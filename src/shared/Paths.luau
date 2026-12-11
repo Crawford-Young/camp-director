@@ -76,12 +76,12 @@ local TRAILS: { { pts: { { number } }, stairs: { number }? } } = {
 	{ pts = { { 0, 145 }, { 44, 142 } } },
 	{ pts = { { 0, 110 }, { -82, 118 }, { -168, 118 } } },
 	{ pts = { { -82, 118 }, { -115, 72 }, { -142, 45 } } },
-	{ pts = { { 0, 85 }, { 48, 88 } } },
+	{ pts = { { 0, 85 }, { 54, 88 } } },
 	{ pts = { { 0, 95 }, { -40, 98 } } },
 	{ pts = { { -24, 4 }, { -38, 2 } } },
 	{ pts = { { -38, 2 }, { -44, -55 } } },
 	{ pts = { { -44, -55 }, { -52, -98 }, { -68, -122 } } },
-	{ pts = { { 22, 72 }, { 58, 50 }, { 66, 42 } } },
+	{ pts = { { 40, 62 }, { 58, 50 }, { 66, 42 } } },
 	{ pts = { { 66, 42 }, { 112, 32 } } },
 	{ pts = { { 66, 42 }, { 82, 2 }, { 66, -32 }, { 112, -40 } } },
 	{ pts = { { 82, 2 }, { 122, 12 }, { 148, 12 } } },
@@ -106,8 +106,10 @@ for _, trail in TRAILS do
 	end
 end
 
--- Links the dataset leaves out. The terrace 1 trail starts at the mess hall's corner, short of main street.
-seg("path", 22, 72, 0, 64, FOOT)
+-- Links the dataset leaves out. The terrace 1 trail starts beside the mess hall's east wall, reached from main street
+-- along the hall's back wall and up its east side.
+seg("path", -1, 43, 40, 43, FOOT)
+seg("path", 40, 43, 40, 62, FOOT)
 -- Staircase A's flight from its pad (33) up to cabin 2's pad (40), and across the pad to the terrace 2A trail.
 seg("stairs", 142, 12, 158, 12, FOOT)
 seg("path", 158, 12, 168, 8, FOOT)

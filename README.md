@@ -14,13 +14,14 @@ Nothing is hand-placed: the server builds the world at start (`src/server/CampBu
 
 The layout is the transcribed valley dataset (`valley_sites.json`, embedded as literals in `Sites`, `Heightmap` and `Paths`). The pure modules in `src/shared/`:
 
-- `Scale`: a person's scale in studs: doors, rooms, path widths, steps, the walk grade.
+- `Scale`: a person's scale in studs: doors, rooms, path widths, steps, the walk grade; the full camp (106 people) and what each site must hold, the mess hall sized from it.
 - `Sites`: every site's id, position, pad height and size, and the door's facing.
 - `Heightmap`: the one height function: terraced valley, flat pads and door aprons, path profiles, the lake and the creek. `TerrainBuilder` writes it to Terrain.
 - `Boundary`: the camp fence polygon.
 - `Paths`: the trail network, and what gets built: cut out of the walk-in shells, ended at prop sites, a stub to every door.
 - `Greybox`: part lists for walk-in buildings, open pavilions and stair flights.
 - `Props`: where each site's solid props (logs, stumps, posts, nets) stand.
+- `Furniture`: the furniture inside each walk-in shell, in the building's frame: the mess hall's benched tables and counter, lodge and cabin bunks.
 - `Waterfront`: the H-dock, swim raft and canoe rack, the three-level high dive, the water blob and the waterslide, as boxes, stair flights, landing points and the chute's line.
 - `Lots`: which sites are purchasable, and each empty lot's outline and for-sale sign.
 - `Scatter`, `WorldArt`: where trees and rocks go, and their mesh IDs.
@@ -41,6 +42,7 @@ Two settings live in the place, not the code: **Lighting → Technology** is `Fu
 ## Work on it
 
 - `just serve`, then in Studio open the Rojo plugin and click **Connect**. Edits to `src/` sync live.
+- To see a full camp in Studio, set the workspace attribute `DebugFullCamp` to true before **Play**: the director owns every cabin, counselor and activity with cash to spare. Studio only, never saved.
 - `just check` runs everything CI runs: format check, lint, tests and a place build.
 - No toolchain? Each CI run uploads `place.rbxl` as an artifact. Download it and open it in Studio.
 

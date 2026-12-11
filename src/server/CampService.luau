@@ -7,6 +7,7 @@
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
@@ -152,6 +153,8 @@ CampService.onRebirth = nil :: ((Player) -> ())?
 local roles = Plots.new()
 local campModel: Model
 local running: Camp? = nil
+-- Studio only: workspace attribute DebugFullCamp = true before Play fills the director's camp (read once in start).
+local debugFullCamp = false
 local members: { [Player]: Member } = {}
 local notifyEvent: RemoteEvent
 
@@ -1114,6 +1117,20 @@ local function updateRoles()
 	end
 end
 
+-- DebugFullCamp's camp: a copy of the profile owning every cabin, counselor and activity the game sells, with cash to
+-- spare, so every purchasable site is built and campers fill to capacity. The saved profile is never touched.
+local function fullCamp(profile: Profile): Profile
+	local full = table.clone(profile)
+	full.cash = math.max(profile.cash, 1e9)
+	full.cabins = config.maxCabins
+	full.counselors = config.maxCounselors
+	full.activities = {}
+	for _, activity in Economy.ACTIVITIES do
+		table.insert(full.activities, activity.id)
+	end
+	return full
+end
+
 -- Opens the camp for its director: leaderstats, structures and the sign.
 local function startCamp(player: Player, member: Member)
 	if not player:FindFirstChild("leaderstats") then
@@ -1130,7 +1147,7 @@ local function startCamp(player: Player, member: Member)
 
 	local camp: Camp = {
 		player = player,
-		profile = member.profile,
+		profile = if debugFullCamp then fullCamp(member.profile) else member.profile,
 		model = campModel,
 		campers = {},
 		nextOrder = 0,
@@ -1236,6 +1253,7 @@ function CampService.close(player: Player)
 end
 
 function CampService.start()
+	debugFullCamp = RunService:IsStudio() and workspace:GetAttribute("DebugFullCamp") == true
 	-- The remotes exist before the world build yields, so clients joining meanwhile find them.
 	local remotes = Instance.new("Folder")
 	remotes.Name = "Remotes"
