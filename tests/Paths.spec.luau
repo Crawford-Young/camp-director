@@ -23,10 +23,10 @@ local SITES: { { any } } = {
 	{ "basketball_pavilion", -82, 118, 18, 54, 84, "court" },
 	{ "tennis_court", -142, 45, 18, 44, 72, "court" },
 	{ "campfire_ring", -38, 2, 18.5, 30, 30, "activity" },
-	{ "waterfront_dock", -52, -55, 17, 28, 40, "water" },
-	{ "high_dive", -88, -95, 16, 16, 16, "water" },
-	{ "water_blob", -122, -72, 16, 18, 26, "water" },
-	{ "waterslide", -68, -122, 20, 24, 40, "water" },
+	{ "waterfront_dock", -75.5, -55, 17, 63, 66, "water" },
+	{ "high_dive", -172, -61.25, 16, 28, 22.5, "water" },
+	{ "water_blob", -131.5, -53, 16, 23, 50, "water" },
+	{ "waterslide", -124, -129, 20, 76, 56, "water" },
 	{ "lodge_1", 66, 42, 26, 38, 28, "lodge" },
 	{ "lodge_2", 112, 32, 26, 38, 28, "lodge" },
 	{ "washhouse", 82, 2, 26, 22, 18, "building" },
@@ -104,8 +104,9 @@ local STEEP: { { number } } = {
 	{ 46, -274, 18, -282 },
 }
 
--- The dataset's water_blob sits 72.7 studs from every dataset path (limit for water sites is 40): not asserted.
-local UNREACHED_BY_DATASET = { water_blob = true }
+-- The water blob and the high dive stand out in the lake, reached by swimming to their swim-up decks (Waterfront):
+-- no path serves them, so the 40-stud limit for water sites is not asserted for them.
+local UNREACHED_BY_DATASET = { water_blob = true, high_dive = true }
 
 type Seg = Paths.Segment
 
@@ -265,6 +266,15 @@ describe("Paths.SEGMENTS", function()
 			if not UNREACHED_BY_DATASET[r[1]] then
 				local _, d = Paths.nearest({ x = r[2], z = r[3] })
 				local limit = if r[7] == "water" then 40 else math.max(r[5], r[6]) / 2 + 12
+				if r[7] == "water" then
+					-- a waterfront site spreads over the lake (the slide's L of chute): measured from its footprint
+					for u = -0.5, 0.5, 0.125 do
+						for v = -0.5, 0.5, 0.125 do
+							local _, e = Paths.nearest({ x = r[2] + u * r[5], z = r[3] + v * r[6] })
+							d = math.min(d, e)
+						end
+					end
+				end
 				if d > limit then
 					error(`{r[1]} is {d} from the nearest path, limit {limit}`)
 				end
