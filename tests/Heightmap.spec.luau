@@ -16,7 +16,7 @@ local SITES: { { any } } = {
 	{ "welcome_bridge", -26.5, 112.5, 18, 16, 10, "bridge" },
 	{ "flagpole_green", 0, 150, 18, 46, 34, "hub" },
 	{ "camp_office", 44, 142, 18.5, 32, 24, "building" },
-	{ "mess_hall", 7, 74.5, 21, 58, 53, "building" },
+	{ "mess_hall", 7, 77.1, 21, 61, 47.8, "building" },
 	{ "arts_crafts", 54, 88, 21, 28, 22, "activity" },
 	{ "snack_shack", -40, 98, 19.5, 18, 16, "activity" },
 	{ "soccer_pitch", -168, 118, 18, 92, 62, "court" },

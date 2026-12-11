@@ -7,7 +7,7 @@ export type DoorSize = { width: number, height: number }
 -- Inside dimensions (clear floor). An open kind is a roof on posts and has no door.
 export type Building = { width: number, depth: number, ceiling: number, door: Door?, open: boolean? }
 export type Pad = { width: number, depth: number }
-export type MessHall = { seatsPerSide: number, rows: number, width: number, depth: number }
+export type MessHall = { tablesPerSide: number, rows: number, width: number, depth: number }
 
 local Scale = {}
 
@@ -54,24 +54,29 @@ Scale.CROWD_AISLE = 6 -- an aisle a crowd walks: the centre aisle from a door
 Scale.ROW_AISLE = 4 -- between rows of tables or bunks, a path through a small room
 Scale.WALL_CLEAR = 4 -- kept clear along a room's walls
 Scale.COUNTER_DEPTH = 3
-Scale.BUNK = table.freeze({ width = 3, depth = 7 }) :: Pad -- a bunk's footprint, head to the wall; a double sleeps 2
+-- The log double bunk (WorldArt.FURNITURE.bunk scaled 2.35): its footprint head to the wall, 8.2 long and 5.1 across,
+-- 7 tall; the mattress tops a camper lies on; gap, the floor kept clear along one long side to climb in from.
+Scale.BUNK = table.freeze({ width = 5.1, depth = 8.2, height = 7, lower = 1.5, upper = 4.6, gap = 4 })
+-- The picnic-style mess table (WorldArt.FURNITURE.picnicTable as generated): a bench fixed along each long side,
+-- `length` along the benches, `depth` across both, `seats` to a bench, `bench` the seat top above the floor.
+Scale.PICNIC_TABLE = table.freeze({ length = 7.5, depth = 7.6, height = 3.5, seats = 3, bench = 2 })
 
--- The mess hall for `people`: an entry lane a crowd aisle deep inside the door, then rows of tables across the hall, a table each side of the centre aisle that runs from the
--- door to the serving lane and the counter on the back wall; a bench each side of every table. Of every bench length
--- the one with the least wall (width + depth) wins, the narrower on a tie.
+-- The mess hall for `people`: an entry lane a crowd aisle deep inside the door, then rows of picnic tables across
+-- the hall, tablesPerSide end to end each side of the centre aisle that runs from the door to the serving lane and the
+-- counter on the back wall. Of every row length the one with the least wall (width + depth) wins, the narrower on a tie.
 function Scale.messHall(people: number): MessHall
-	local unit = Scale.TABLE_WIDTH + 2 * Scale.BENCH_DEPTH
+	local t = Scale.PICNIC_TABLE
 	local best: MessHall? = nil
-	for seatsPerSide = 1, 20 do
-		local rows = math.ceil(people / (4 * seatsPerSide))
-		local width = 2 * (Scale.CROWD_AISLE / 2 + seatsPerSide * Scale.SEAT_WIDTH + Scale.WALL_CLEAR)
+	for tablesPerSide = 1, 10 do
+		local rows = math.ceil(people / (2 * tablesPerSide * 2 * t.seats))
+		local width = 2 * (Scale.CROWD_AISLE / 2 + tablesPerSide * t.length + Scale.WALL_CLEAR)
 		local depth = Scale.CROWD_AISLE
-			+ rows * unit
+			+ rows * t.depth
 			+ (rows - 1) * Scale.ROW_AISLE
 			+ Scale.CROWD_AISLE
 			+ Scale.COUNTER_DEPTH
 		if best == nil or width + depth < best.width + best.depth then
-			best = { seatsPerSide = seatsPerSide, rows = rows, width = width, depth = depth }
+			best = { tablesPerSide = tablesPerSide, rows = rows, width = width, depth = depth }
 		end
 	end
 	return table.freeze(best :: MessHall)

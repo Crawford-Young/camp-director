@@ -20,6 +20,7 @@ local Scale = require(Shared:WaitForChild("Scale") :: ModuleScript)
 local Sites = require(Shared:WaitForChild("Sites") :: ModuleScript)
 local Waterfront = require(Shared:WaitForChild("Waterfront") :: ModuleScript)
 
+local Furnishings = require(script.Parent:WaitForChild("Furnishings") :: ModuleScript)
 local Scenery = require(script.Parent:WaitForChild("Scenery") :: ModuleScript)
 local Sky = require(script.Parent:WaitForChild("Sky") :: ModuleScript)
 local TerrainBuilder = require(script.Parent:WaitForChild("TerrainBuilder") :: ModuleScript)
@@ -270,7 +271,7 @@ end
 
 -- A walk-in building (or an open pavilion) centred on (x, z), its door (local -Z) turned by `yaw`, its floor top
 -- on the highest ground under it and a foundation filling down to the lowest, so no slope leaves a gap. Its furniture
--- (Shared.Furniture, in the building's frame) stands on the floor and collides.
+-- (Shared.Furniture, in the building's frame) stands on the floor and collides, its meshes and seats by Furnishings.
 local function building(
 	parent: Instance,
 	label: string,
@@ -311,10 +312,7 @@ local function building(
 			light.Parent = attachment
 		end
 	end
-	for _, p in furniture or {} do
-		local cframe = origin * CFrame.new(p.cx, p.sy / 2, p.cz)
-		block(parent, p.name, Vector3.new(p.sx, p.sy, p.sz), cframe, WOOD, Enum.Material.Wood)
-	end
+	Furnishings.place(parent, origin, furniture or {})
 	if high - low > 0.05 then
 		-- From a stud under the lowest ground up to the floor's underside.
 		local bottom, top = low - 1, high - wall

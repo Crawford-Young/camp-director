@@ -24,7 +24,7 @@ local RULES = {
 -- The dataset's reserved pads per building kind (width, depth) the inside size plus two walls must fit.
 local PADS: { [string]: { number } } = {
 	lodge = { 38, 28 },
-	messHall = { 58, 53 }, -- grown from the dataset's 44 x 32 to seat the full camp (Scale.messHall)
+	messHall = { 61, 47.8 }, -- grown from the dataset's 44 x 32 to seat the full camp at picnic tables (Scale.messHall)
 	office = { 32, 24 },
 	gatehouse = { 38, 18 },
 	washhouse = { 22, 18 },
@@ -179,39 +179,46 @@ end)
 
 describe("Scale.messHall", function()
 	it(
-		"lays out rows of benched tables either side of a 6 wide centre aisle, a serving lane and counter behind",
+		"lays out rows of picnic tables end to end either side of a 6 wide centre aisle, a serving lane and counter behind",
 		function()
 			local m = Scale.messHall(Scale.CAPACITY.messHall)
-			-- each row: a table each side of the aisle, a bench each side of each table, 3 studs a seat
-			local seats = m.rows * 2 * 2 * m.seatsPerSide
+			local t = Scale.PICNIC_TABLE
+			-- each row: tablesPerSide tables each side of the aisle, t.seats on each of a table's two benches
+			local seats = m.rows * 2 * m.tablesPerSide * 2 * t.seats
 			expect(seats >= 106).toBe(true)
-			-- the layout spans: an entry lane + table units + 4 between rows + serving lane + counter; aisle + tables + 4 clear
-			local unit = Scale.TABLE_WIDTH + 2 * Scale.BENCH_DEPTH
-			expect(m.depth).toBe(
+			-- the layout spans: an entry lane + table rows + 4 between rows + serving lane + counter; aisle + tables + 4 clear
+			expect(m.depth).toBeCloseTo(
 				Scale.CROWD_AISLE
-					+ m.rows * unit
+					+ m.rows * t.depth
 					+ (m.rows - 1) * Scale.ROW_AISLE
 					+ Scale.CROWD_AISLE
-					+ Scale.COUNTER_DEPTH
+					+ Scale.COUNTER_DEPTH,
+				1e-9
 			)
-			expect(m.width).toBe(2 * (Scale.CROWD_AISLE / 2 + m.seatsPerSide * Scale.SEAT_WIDTH + Scale.WALL_CLEAR))
+			expect(m.width).toBeCloseTo(
+				2 * (Scale.CROWD_AISLE / 2 + m.tablesPerSide * t.length + Scale.WALL_CLEAR),
+				1e-9
+			)
 		end
 	)
 
-	it("picks the layout with the least wall: 56 x 51 inside, 4 rows of 7 a bench (112 seats) for 106", function()
-		local m = Scale.messHall(106)
-		expect(m.seatsPerSide).toBe(7)
-		expect(m.rows).toBe(4)
-		expect(m.width).toBe(56)
-		expect(m.depth).toBe(51)
-		local b = Scale.BUILDINGS.messHall
-		expect(b.width).toBe(m.width)
-		expect(b.depth).toBe(m.depth)
-	end)
+	it(
+		"picks the layout with the least wall: 59 x 45.8 inside, 3 rows of 3 tables a side (108 seats) for 106",
+		function()
+			local m = Scale.messHall(106)
+			expect(m.tablesPerSide).toBe(3)
+			expect(m.rows).toBe(3)
+			expect(m.width).toBeCloseTo(59, 1e-9)
+			expect(m.depth).toBeCloseTo(45.8, 1e-9)
+			local b = Scale.BUILDINGS.messHall
+			expect(b.width).toBe(m.width)
+			expect(b.depth).toBe(m.depth)
+		end
+	)
 
 	it("shrinks with fewer people", function()
 		local m = Scale.messHall(20)
-		expect(m.rows * 4 * m.seatsPerSide >= 20).toBe(true)
-		expect(m.width * m.depth < 56 * 51).toBe(true)
+		expect(m.rows * 4 * m.tablesPerSide * Scale.PICNIC_TABLE.seats >= 20).toBe(true)
+		expect(m.width * m.depth < 59 * 45.8).toBe(true)
 	end)
 end)

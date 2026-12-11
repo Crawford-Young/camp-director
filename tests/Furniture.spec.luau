@@ -68,6 +68,27 @@ local function seats(pieces: { Piece }): number
 	return n
 end
 
+-- The named spots (seats or sleep spots) every piece carries, with the piece each belongs to.
+local function spots(pieces: { Piece }, name: string?): { { spot: Furniture.Spot, piece: Piece } }
+	local list = {}
+	for _, p in pieces do
+		for _, s in p.spots or {} do
+			if name == nil or s.name == name then
+				table.insert(list, { spot = s, piece = p })
+			end
+		end
+	end
+	return list
+end
+
+-- A spot over its piece's footprint, facing level along a unit vector.
+local function expectOver(label: string, s: Furniture.Spot, p: Piece)
+	if math.abs(s.x - p.cx) > p.sx / 2 + 1e-9 or math.abs(s.z - p.cz) > p.sz / 2 + 1e-9 then
+		error(`{label} {s.name} at ({s.x}, {s.z}) is off its {p.name}`)
+	end
+	expect(s.faceX * s.faceX + s.faceZ * s.faceZ).toBeCloseTo(1, 1e-9)
+end
+
 local function sleepers(pieces: { Piece }): number
 	return 2 * count(pieces, "BunkDouble") + count(pieces, "BunkSingle")
 end
@@ -95,11 +116,44 @@ end
 
 describe("Furniture.messHall", function()
 	local spec = Scale.BUILDINGS.messHall
+	local t = Scale.PICNIC_TABLE
 
-	it("seats the full camp on benches, both sides of every table", function()
-		local pieces, counter = hall()
-		expect(seats(pieces) >= Scale.FULL_CAMP.people).toBe(true)
-		expect(count(pieces, "Bench")).toBe(2 * count(pieces, "Table"))
+	it("seats the full camp at picnic tables, 3 seats a bench side, 6 a table", function()
+		local pieces = hall()
+		local m = Scale.messHall(Scale.CAPACITY.messHall)
+		expect(count(pieces, "PicnicTable")).toBe(2 * m.tablesPerSide * m.rows)
+		expect(count(pieces, "Bench")).toBe(0)
+		expect(count(pieces, "Table")).toBe(0)
+		expect(#spots(pieces, "Seat") >= Scale.FULL_CAMP.people).toBe(true)
+		for _, p in pieces do
+			if p.name == "PicnicTable" then
+				expect(p.sx).toBe(t.length)
+				expect(p.sz).toBe(t.depth)
+				expect(p.sy).toBe(t.height)
+				expect(#(p.spots :: { Furniture.Spot })).toBe(2 * t.seats)
+			end
+		end
+	end)
+
+	it("faces every seat across its table at bench height, 3 to a side", function()
+		local pieces = hall()
+		for _, p in pieces do
+			if p.name == "PicnicTable" then
+				local near, far = 0, 0
+				for _, s in p.spots :: { Furniture.Spot } do
+					expectOver("mess hall", s, p)
+					expect(s.y).toBe(t.bench)
+					expect((p.cx - s.x) * s.faceX + (p.cz - s.z) * s.faceZ > 0).toBe(true)
+					if s.z < p.cz then
+						near += 1
+					else
+						far += 1
+					end
+				end
+				expect(near).toBe(t.seats)
+				expect(far).toBe(t.seats)
+			end
+		end
 	end)
 
 	it("keeps every piece inside the walls, out of the doorway and the centre aisle, apart", function()
@@ -119,35 +173,115 @@ describe("Furniture.messHall", function()
 		end
 	end)
 
-	it("keeps 4 clear along the walls and 4 between table rows", function()
-		local pieces, counter = hall()
+	it("stands tables end to end in a row, 4 clear along the walls and 4 between rows", function()
+		local pieces = hall()
 		for _, p in pieces do
 			if p.name ~= "Counter" then
 				expect(math.abs(p.cx) + p.sx / 2 <= spec.width / 2 - Scale.WALL_CLEAR + 1e-9).toBe(true)
 				expect(p.cz - p.sz / 2 >= -spec.depth / 2 + Scale.WALL_CLEAR - 1e-9).toBe(true)
 			end
 		end
-		-- tables in successive rows on the same side: their benches ROW_AISLE apart
-		local unit = Scale.TABLE_WIDTH + 2 * Scale.BENCH_DEPTH
-		for _, t in pieces do
-			for _, u in pieces do
-				if t.name == "Table" and u.name == "Table" and t.cx == u.cx and t.cz < u.cz then
-					local gap = u.cz - t.cz - unit
-					if gap < Scale.ROW_AISLE - 1e-9 then
-						error(`table rows {gap} apart`)
+		for _, a in pieces do
+			for _, b in pieces do
+				if a.name == "PicnicTable" and b.name == "PicnicTable" and a ~= b then
+					local dx, dz = math.abs(a.cx - b.cx), b.cz - a.cz
+					if math.abs(dz) < 1e-9 and a.cx * b.cx > 0 and dx < t.length + 1e-9 then
+						expect(dx).toBeCloseTo(t.length, 1e-9) -- end to end
+					elseif math.abs(a.cx - b.cx) < 1e-9 and dz > 0 and dz - t.depth < Scale.ROW_AISLE - 1e-9 then
+						error(`table rows {dz - t.depth} apart`)
 					end
 				end
 			end
 		end
 	end)
+
+	it("falls back to a table and two benches inside a picnic table's footprint, a bench under every seat", function()
+		local p = hall()[1]
+		expect(p.name).toBe("PicnicTable")
+		local boxes = Furniture.boxes(p)
+		expect(count(boxes, "Table")).toBe(1)
+		expect(count(boxes, "Bench")).toBe(2)
+		for _, b in boxes do
+			expect(math.abs(b.cx - p.cx) + b.sx / 2 <= p.sx / 2 + 1e-9).toBe(true)
+			expect(math.abs(b.cz - p.cz) + b.sz / 2 <= p.sz / 2 + 1e-9).toBe(true)
+		end
+		for _, s in p.spots :: { Furniture.Spot } do
+			local under = false
+			for _, b in boxes do
+				if b.name == "Bench" and math.abs(s.z - b.cz) <= b.sz / 2 and math.abs(b.sy - s.y) < 1e-9 then
+					under = true
+				end
+			end
+			expect(under).toBe(true)
+		end
+		local bunk = Furniture.cabin(3)[1]
+		expect(#Furniture.boxes(bunk)).toBe(1)
+	end)
 end)
 
+-- Every bunk: Scale.BUNK's footprint, head against a wall, a long side clear BUNK_GAP for climbing in (or on the
+-- aisle), and a sleep spot on each mattress over it.
+local function expectBunks(label: string, pieces: { Piece }, spec: Scale.Building)
+	local b = Scale.BUNK
+	for i, p in pieces do
+		expect(math.max(p.sx, p.sz)).toBe(b.depth)
+		expect(math.min(p.sx, p.sz)).toBe(b.width)
+		local alongX = p.sx > p.sz
+		local headed = if alongX
+			then math.abs(math.abs(p.cx) + p.sx / 2 - spec.width / 2) < 1e-9
+			else math.abs(math.abs(p.cz) + p.sz / 2 - spec.depth / 2) < 1e-9
+		if not headed then
+			error(`{label} bunk {i} has no wall at its head`)
+		end
+		local clear = false
+		for _, side in { -1, 1 } do
+			local lane: Piece = if alongX
+				then { name = "Lane", cx = p.cx, cz = p.cz + side * (p.sz + b.gap) / 2, sx = p.sx, sz = b.gap, sy = 1 }
+				else {
+					name = "Lane",
+					cx = p.cx + side * (p.sx + b.gap) / 2,
+					cz = p.cz,
+					sx = b.gap,
+					sz = p.sz,
+					sy = 1,
+				}
+			local free = math.abs(lane.cx) + lane.sx / 2 <= spec.width / 2 + 1e-9
+				and math.abs(lane.cz) + lane.sz / 2 <= spec.depth / 2 + 1e-9
+			for j, q in pieces do
+				if j ~= i and overlaps(lane, q) then
+					free = false
+				end
+			end
+			clear = clear or free
+		end
+		if not clear then
+			error(`{label} bunk {i} has no clear side to climb in from`)
+		end
+		local names = {}
+		for _, s in p.spots or {} do
+			expectOver(label, s, p)
+			names[s.name] = s.y
+		end
+		expect(names.Lower).toBe(b.lower)
+		if p.name == "BunkDouble" then
+			expect(names.Upper).toBe(b.upper)
+			expect(#(p.spots :: { Furniture.Spot })).toBe(2)
+			expect(p.sy).toBe(b.height)
+		else
+			expect(#(p.spots :: { Furniture.Spot })).toBe(1)
+		end
+	end
+	expect(#spots(pieces)).toBe(sleepers(pieces))
+end
+
 describe("Furniture bunk rooms", function()
-	it("sleeps 16 in a lodge as 8 double bunks either side of a 6 wide aisle", function()
+	it("sleeps 16 in a lodge as 8 log double bunks either side of a 6 wide aisle", function()
+		local spec = Scale.BUILDINGS.lodge
 		local pieces = Furniture.lodge(Scale.CAPACITY.lodge)
 		expect(count(pieces, "BunkDouble")).toBe(8)
 		expect(sleepers(pieces)).toBe(16)
-		expectPlaced("lodge", pieces, Scale.BUILDINGS.lodge, Scale.CROWD_AISLE, Scale.BUILDINGS.lodge.depth / 2)
+		expectPlaced("lodge", pieces, spec, Scale.CROWD_AISLE, spec.depth / 2)
+		expectBunks("lodge", pieces, spec)
 	end)
 
 	it("shows a lodge's first level as 2 double bunks, and grows with the camper count", function()
@@ -155,6 +289,7 @@ describe("Furniture bunk rooms", function()
 		expect(count(pieces, "BunkDouble")).toBe(2)
 		expect(sleepers(pieces)).toBe(4)
 		expect(sleepers(Furniture.lodge(10))).toBe(10)
+		expectBunks("lodge of 10", Furniture.lodge(10), Scale.BUILDINGS.lodge)
 	end)
 
 	it("keeps every lodge bunk on the lodge's 38 x 28 pad", function()
@@ -164,23 +299,28 @@ describe("Furniture bunk rooms", function()
 	end)
 
 	it("sleeps 3 in a small cabin: a double and a single, a 4 wide path clear from the door", function()
+		local spec = Scale.BUILDINGS.cabin
 		local pieces = Furniture.cabin(Scale.CAPACITY.cabin)
 		expect(count(pieces, "BunkDouble")).toBe(1)
 		expect(count(pieces, "BunkSingle")).toBe(1)
 		expect(sleepers(pieces)).toBe(3)
-		expectPlaced("cabin", pieces, Scale.BUILDINGS.cabin, Scale.ROW_AISLE, Scale.BUILDINGS.cabin.depth / 2)
+		expectPlaced("cabin", pieces, spec, Scale.ROW_AISLE, spec.depth / 2)
+		expectBunks("cabin", pieces, spec)
 	end)
 
 	it("refuses more campers than the room holds", function()
 		expect(function()
 			Furniture.lodge(40)
 		end).toThrow("does not fit")
+		expect(function()
+			Furniture.lodge(18)
+		end).toThrow("does not fit")
 	end)
 end)
 
 describe("Furniture.forSite", function()
 	it("furnishes the mess hall, every lodge at its first level and every small cabin", function()
-		expect(seats(Furniture.forSite("mess_hall"))).toBe(seats(Furniture.messHall(Scale.CAPACITY.messHall)))
+		expect(#spots(Furniture.forSite("mess_hall"), "Seat")).toBe(#spots(hall(), "Seat"))
 		expect(sleepers(Furniture.forSite("lodge_3"))).toBe(Scale.CAPACITY.lodgeStart)
 		expect(sleepers(Furniture.forSite("cabin_8"))).toBe(Scale.CAPACITY.cabin)
 		expect(#Furniture.forSite("flagpole_green")).toBe(0)

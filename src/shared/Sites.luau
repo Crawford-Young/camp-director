@@ -33,9 +33,10 @@ local DATA: { { any } } = {
 	{ "parking_bay", "Staff/Visitor Parking", "Mouth", 42, 212, 15, 22, 28, "road" },
 	{ "flagpole_green", "Flagpole Green + Bell & Map", "Main St", 0, 150, 18, 46, 34, "hub" },
 	{ "camp_office", "Camp Office & Shop Pads", "Main St", 44, 142, 18.5, 32, 24, "building", NORTH },
-	-- The mess hall grew from 44 x 32 to seat the full camp (Scale.messHall): its door stays on the athletics trail, its
-	-- west wall clear of the creek; it reaches 14 further east and 21 further south, and the arts & crafts pavilion moved 6 east.
-	{ "mess_hall", "Mess Hall (10x10 Doors)", "Main St", 7, 74.5, 21, 58, 53, "building", NORTH },
+	-- The mess hall grew from 44 x 32 to seat the full camp at picnic tables (Scale.messHall): its door wall stays on the
+	-- athletics trail at z 101; x -23.5 to 37.5 is all the room there is between the creek channel and the trail
+	-- corner at (40, 62) (x 6.5 or 7.5 fails Heightmap/Paths specs); the arts & crafts pavilion moved 6 east.
+	{ "mess_hall", "Mess Hall (10x10 Doors)", "Main St", 7, 77.1, 21, 61, 47.8, "building", NORTH },
 	{ "arts_crafts", "Arts & Crafts Pavilion", "Main St", 54, 88, 21, 28, 22, "activity" },
 	-- The snack shack's door faces the athletics trail: its -X side is the creek.
 	{ "snack_shack", "Snack Shack", "Main St", -40, 98, 19.5, 18, 16, "activity", NORTH },

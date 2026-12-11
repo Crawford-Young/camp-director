@@ -44,3 +44,29 @@ describe("WorldArt asset ids", function()
 		end
 	end)
 end)
+
+describe("WorldArt furniture meshes", function()
+	local Scale = require("../src/shared/Scale")
+
+	it("names a picnic table and a double bunk with their subjects and as-generated sizes", function()
+		for _, key in { "picnicTable", "bunk" } do
+			local id = WorldArt.FURNITURE[key]
+			expect(id > 0 and id % 1 == 0).toBe(true)
+			expect(type(WorldArt.SUBJECTS.furniture[key])).toBe("string")
+			expect(WorldArt.GENERATED_SIZE[key].y > 0).toBe(true)
+		end
+		expect(WorldArt.FURNITURE.picnicTable).toBe(101554328321403)
+		expect(WorldArt.FURNITURE.bunk).toBe(120296142314589)
+	end)
+
+	it("matches the picnic table as generated and the bunk scaled up to Scale.BUNK", function()
+		local t, g = Scale.PICNIC_TABLE, WorldArt.GENERATED_SIZE.picnicTable
+		expect(g.x).toBe(t.length)
+		expect(g.y).toBe(t.height)
+		expect(g.z).toBe(t.depth)
+		local b = WorldArt.GENERATED_SIZE.bunk
+		local k = Scale.BUNK.depth / b.x -- its long side
+		expect(math.abs(b.z * k - Scale.BUNK.width) < 0.1).toBe(true)
+		expect(math.abs(b.y * k - Scale.BUNK.height) < 0.1).toBe(true)
+	end)
+end)
