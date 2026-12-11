@@ -39,7 +39,8 @@ local DATA: { { any } } = {
 	{ "camp_office", "Camp Office & Shop Pads", "Main St", 44, 142, 18.5, 32, 24, "building", NORTH },
 	{ "mess_hall", "Mess Hall (10x10 Doors)", "Main St", 0, 85, 21, 44, 32, "building", NORTH },
 	{ "arts_crafts", "Arts & Crafts Pavilion", "Main St", 48, 88, 21, 28, 22, "activity" },
-	{ "snack_shack", "Snack Shack", "Main St", -40, 98, 19.5, 18, 16, "activity" },
+	-- The snack shack's door faces the athletics trail: its -X side is the creek.
+	{ "snack_shack", "Snack Shack", "Main St", -40, 98, 19.5, 18, 16, "activity", NORTH },
 	{ "soccer_pitch", "Soccer Pitch", "Athletic", -168, 118, 18, 92, 62, "court" },
 	{ "basketball_pavilion", "Open Basketball Pavilion", "Athletic", -82, 118, 18, 54, 84, "court" },
 	{ "tennis_court", "Tennis Court", "Athletic", -142, 45, 18, 44, 72, "court" },
@@ -209,6 +210,24 @@ function Sites.halves(site: Site): (number, number)
 		return site.d / 2, site.w / 2
 	end
 	return site.w / 2, site.d / 2
+end
+
+-- Dataset sites that are walk-in shells, by Scale.BUILDINGS kind (lodges and cabins by their id prefix).
+local SHELL_KINDS: { [string]: string } = {
+	mess_hall = "messHall",
+	camp_office = "office",
+	washhouse = "washhouse",
+	snack_shack = "snackShack",
+}
+
+-- The Scale.BUILDINGS kind of the walk-in shell CampBuilder builds on a site, if any.
+function Sites.shellKind(id: string): string?
+	if string.match(id, "^lodge_") then
+		return "lodge"
+	elseif string.match(id, "^cabin_") then
+		return "cabin"
+	end
+	return SHELL_KINDS[id]
 end
 
 -- Every dataset site plus the spawn and the buy pads, each with a unique id and zone = its stretch.

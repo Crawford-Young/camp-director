@@ -199,20 +199,9 @@ for slot, point in Sites.CABINS do
 	CABIN_SITES[slot] = siteAt(point)
 end
 
--- CampBuilder's walk-in greybox shells by Scale.BUILDINGS kind (lodges and cabins by their id prefix).
-local SHELL_KINDS: { [string]: string } = {
-	mess_hall = "messHall",
-	camp_office = "office",
-	washhouse = "washhouse",
-	snack_shack = "snackShack",
-}
-
 -- The walk-in shell CampBuilder builds on a site, if any.
 local function shellOf(site: Site): Scale.Building?
-	local kind = if string.match(site.id, "^lodge_")
-		then "lodge"
-		elseif string.match(site.id, "^cabin_") then "cabin"
-		else SHELL_KINDS[site.id]
+	local kind = Sites.shellKind(site.id)
 	return if kind then Scale.BUILDINGS[kind] else nil
 end
 

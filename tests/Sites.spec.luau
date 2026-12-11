@@ -390,23 +390,28 @@ describe("Sites yaw", function()
 		end
 	end)
 
-	it("turns each door side toward the path network, not away from it", function()
+	it("faces every walk-in door onto dry ground inside the boundary, clear of every walk-in pad", function()
+		-- Walk-in shells: every lodge, cabin and building, plus the snack shack.
+		local walkIns: { { any } } = {}
 		for _, r in SITES do
-			if r[9] == "lodge" or r[9] == "cabin" or r[9] == "building" then
-				local s = site(r[1])
-				local yaw = (s :: any).yaw or 0
-				local _, centreDistance = Paths.nearest({ x = s.x, z = s.z })
-				if centreDistance >= 4 then
-					-- door local -Z turned by yaw: CFrame.Angles(0, yaw, 0) maps it to (-sin, -cos)
-					local fx, fz = -math.sin(yaw), -math.cos(yaw)
-					local reach = r[8] / 2 + 3
-					local _, front = Paths.nearest({ x = s.x + fx * reach, z = s.z + fz * reach })
-					local _, back = Paths.nearest({ x = s.x - fx * reach, z = s.z - fz * reach })
-					if front > back + 1 then
-						error(`{r[1]} door faces away from the paths: front {front} studs, back {back}`)
-					end
-				end
+			if r[9] == "lodge" or r[9] == "cabin" or r[9] == "building" or r[1] == "snack_shack" then
+				table.insert(walkIns, r)
 			end
 		end
+		local checked = 0
+		for _, door in Paths.DOORS do
+			local a = door.approach
+			expect(Heightmap.water(a.x, a.z)).toBe(nil)
+			expect(Boundary.inside(a.x, a.z)).toBe(true)
+			for _, r in walkIns do
+				if math.abs(a.x - r[4]) < r[7] / 2 + 1 and math.abs(a.z - r[5]) < r[8] / 2 + 1 then
+					error(`{door.id}'s door approach ({a.x}, {a.z}) stands on {r[1]}`)
+				end
+			end
+			checked += 1
+		end
+		expect(checked).toBe(#walkIns)
+		-- Its -X side is the creek: the door faces +Z onto the athletics trail.
+		expect((site("snack_shack") :: any).yaw).toBe(math.pi)
 	end)
 end)

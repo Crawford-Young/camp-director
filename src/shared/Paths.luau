@@ -163,4 +163,221 @@ function Paths.reachable(): { [number]: boolean }
 	return seen
 end
 
+-- What CampBuilder builds -------------------------------------------------------------------------------------------
+-- The dataset ends trails at building centres and runs some through buildings. The built network is SEGMENTS with
+-- every part inside a walk-in shell's footprint cut away (the terrain is walkable everywhere, so people walk round)
+-- and one door stub per walk-in shell.
+
+export type Rect = { xMin: number, xMax: number, zMin: number, zMax: number }
+export type Door = { id: string, start: Point, approach: Point, segments: { Segment } }
+
+local MARGIN = 1 -- a footprint's margin round a shell's outer walls
+local DOOR_OUT = 2 -- a door stub starts this far out of the door
+local APPROACH_OUT = 8 -- a door's approach point, straight out of the door
+local MIN_PIECE = 0.5 -- a cut piece shorter than this is dropped
+local SAMPLE = 0.5 -- spacing of the points a door stub may join the network at
+
+local function point(x: number, z: number): Point
+	return table.freeze({ x = x, z = z })
+end
+
+local function piece(s: Segment, a: Point, b: Point): Segment
+	return table.freeze({ kind = s.kind, a = a, b = b, width = s.width })
+end
+
+-- A door stub leg: footpath width.
+local function leg(a: Point, b: Point): Segment
+	return table.freeze({ kind = "path" :: Kind, a = a, b = b, width = FOOT })
+end
+
+-- The parameter interval of a -> b inside the closed rectangle, if any (Liang-Barsky).
+local function span(a: Point, b: Point, r: Rect): (number?, number)
+	local dx, dz = b.x - a.x, b.z - a.z
+	local t0, t1 = 0, 1
+	for _, pq in
+		{
+			{ -dx, a.x - r.xMin },
+			{ dx, r.xMax - a.x },
+			{ -dz, a.z - r.zMin },
+			{ dz, r.zMax - a.z },
+		}
+	do
+		local p, q = pq[1], pq[2]
+		if p == 0 then
+			if q < 0 then
+				return nil, 0
+			end
+		elseif p < 0 then
+			t0 = math.max(t0, q / p)
+		else
+			t1 = math.min(t1, q / p)
+		end
+	end
+	if t0 > t1 then
+		return nil, 0
+	end
+	return t0, t1
+end
+
+-- Whether the straight line a -> b stays out of every rectangle, touching allowed.
+local function clear(a: Point, b: Point, rects: { Rect }): boolean
+	for _, r in rects do
+		local t0, t1 = span(a, b, r)
+		if t0 ~= nil and t1 - t0 > 1e-9 then
+			return false
+		end
+	end
+	return true
+end
+
+-- The pieces of s outside every rectangle.
+local function cut(s: Segment, rects: { Rect }): { Segment }
+	local spans: { { number } } = {}
+	for _, r in rects do
+		local t0, t1 = span(s.a, s.b, r)
+		if t0 ~= nil and t1 - t0 > 1e-9 then
+			table.insert(spans, { t0, t1 })
+		end
+	end
+	table.sort(spans, function(p, q)
+		return p[1] < q[1]
+	end)
+	local len = math.sqrt((s.b.x - s.a.x) ^ 2 + (s.b.z - s.a.z) ^ 2)
+	local function at(t: number): Point
+		return if t == 0
+			then s.a
+			elseif t == 1 then s.b
+			else point(s.a.x + (s.b.x - s.a.x) * t, s.a.z + (s.b.z - s.a.z) * t)
+	end
+	local out: { Segment } = {}
+	local function keep(t0: number, t1: number)
+		if (t1 - t0) * len >= MIN_PIECE then
+			table.insert(out, if t0 == 0 and t1 == 1 then s else piece(s, at(t0), at(t1)))
+		end
+	end
+	local t = 0
+	for _, p in spans do
+		if p[1] > t then
+			keep(t, p[1])
+		end
+		t = math.max(t, p[2])
+	end
+	if t < 1 then
+		keep(t, 1)
+	end
+	return out
+end
+
+-- The segments with every part inside a footprint cut away: one crossing a footprint becomes two pieces, one
+-- ending inside is shortened, one wholly inside is dropped.
+function Paths.clip(list: { Segment }, rects: { Rect }): { Segment }
+	local out: { Segment } = {}
+	for _, s in list do
+		for _, p in cut(s, rects) do
+			table.insert(out, p)
+		end
+	end
+	return out
+end
+
+-- Every walk-in shell's site and footprint: its outer walls grown by MARGIN, axis-aligned (every yaw is 0 or pi).
+type WalkIn = { site: Sites.Site, shell: Scale.Building, footprint: Rect }
+local walkIns: { WalkIn } = {}
+local footprints: { Rect } = {}
+for _, site in Sites.all() do
+	local kind = Sites.shellKind(site.id)
+	if kind then
+		local shell = Scale.BUILDINGS[kind]
+		local hx, hz = shell.width / 2 + Scale.WALL + MARGIN, shell.depth / 2 + Scale.WALL + MARGIN
+		if math.abs(math.sin(site.yaw or 0)) > 0.7 then
+			hx, hz = hz, hx
+		end
+		local footprint =
+			table.freeze({ xMin = site.x - hx, xMax = site.x + hx, zMin = site.z - hz, zMax = site.z + hz })
+		table.insert(walkIns, { site = site, shell = shell, footprint = footprint })
+		table.insert(footprints, footprint)
+	end
+end
+
+-- The point `out` studs straight out of a walk-in shell's door (local -Z turned by its yaw).
+local function outOfDoor(w: WalkIn, out: number): Point
+	local yaw = w.site.yaw or 0
+	local reach = w.shell.depth / 2 + Scale.WALL + out
+	return point(w.site.x - math.sin(yaw) * reach, w.site.z - math.cos(yaw) * reach)
+end
+
+-- A flight ending at a walk-in centre ends at that building's door approach instead when it reaches it without
+-- crossing the footprint; then every segment, flights included, is clipped out of the footprints.
+local retargeted: { Segment } = {}
+for _, s in segments do
+	local a, b = s.a, s.b
+	if s.kind == "stairs" then
+		for _, w in walkIns do
+			local approach = outOfDoor(w, APPROACH_OUT)
+			if a.x == w.site.x and a.z == w.site.z and clear(b, approach, { w.footprint }) then
+				a = approach
+			elseif b.x == w.site.x and b.z == w.site.z and clear(a, approach, { w.footprint }) then
+				b = approach
+			end
+		end
+	end
+	table.insert(retargeted, piece(s, a, b))
+end
+local built = Paths.clip(retargeted, footprints)
+
+-- Points a door stub may join: along every strip, and a flight's two ends.
+local joins: { Point } = {}
+for _, s in built do
+	if s.kind == "stairs" then
+		table.insert(joins, s.a)
+		table.insert(joins, s.b)
+	else
+		local len = math.sqrt((s.b.x - s.a.x) ^ 2 + (s.b.z - s.a.z) ^ 2)
+		local n = math.max(1, math.ceil(len / SAMPLE))
+		for k = 0, n do
+			table.insert(joins, point(s.a.x + (s.b.x - s.a.x) * k / n, s.a.z + (s.b.z - s.a.z) * k / n))
+		end
+	end
+end
+
+-- The join point nearest p, if `reachable`, only among those the straight line from p reaches clear of every
+-- footprint. A stub is at least MIN_PIECE long, even from a door that opens onto the network.
+local function nearestJoin(p: Point, reachable: boolean): Point?
+	local best: Point?, bestDistance = nil, math.huge
+	for _, q in joins do
+		local d = math.sqrt((q.x - p.x) ^ 2 + (q.z - p.z) ^ 2)
+		if d >= MIN_PIECE and d < bestDistance and (not reachable or clear(p, q, footprints)) then
+			best, bestDistance = q, d
+		end
+	end
+	return best
+end
+
+-- Each door stub runs from just outside the door straight to the nearest join, or, when that line would cross a
+-- footprint, out to the approach point first and on to the nearest join reached from there.
+local doors: { Door } = {}
+for _, w in walkIns do
+	local start, approach = outOfDoor(w, DOOR_OUT), outOfDoor(w, APPROACH_OUT)
+	local legs: { Segment } = {}
+	local near = nearestJoin(start, false) :: Point
+	if clear(start, near, footprints) then
+		table.insert(legs, leg(start, near))
+	else
+		local onward = nearestJoin(approach, true)
+		assert(onward, `{w.site.id}'s door approach reaches no path`)
+		table.insert(legs, leg(start, approach))
+		table.insert(legs, leg(approach, onward))
+	end
+	for _, l in legs do
+		table.insert(built, l)
+	end
+	table.insert(
+		doors,
+		table.freeze({ id = w.site.id, start = start, approach = approach, segments = table.freeze(legs) })
+	)
+end
+
+Paths.BUILT = table.freeze(built)
+Paths.DOORS = table.freeze(doors)
+
 return table.freeze(Paths)
