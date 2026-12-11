@@ -1,14 +1,17 @@
 --!strict
--- Deterministic tree and rock scatter for the mountain: rejection-sampled, avoids water, bench and sites.
+-- Deterministic tree and rock scatter: rejection-sampled over the terrain, kept dry, off every flat and path.
 
 local Heightmap = require("./Heightmap")
+local Paths = require("./Paths")
 local Sites = require("./Sites")
 
 export type Point = { x: number, z: number, kind: "tree" | "rock", scale: number, yaw: number }
 
 local Scatter = {}
 
-local SITE_CLEARANCE = 20
+local EDGE_MARGIN = 10
+local FLAT_CLEARANCE = 6
+local PATH_CLEARANCE = 4
 local ROCK_LINE = 85
 local LOW_ROCK_CHANCE = 0.12
 local ATTEMPTS_PER_POINT = 20
@@ -25,31 +28,39 @@ local function stream(seed: number): () -> number
 	end
 end
 
+local function clear(x: number, z: number, flats: { Sites.Site }): boolean
+	if Heightmap.water(x, z) ~= nil then
+		return false
+	end
+	for _, s in flats do
+		local hx, hz = Sites.halves(s)
+		if math.abs(x - s.x) < hx + FLAT_CLEARANCE and math.abs(z - s.z) < hz + FLAT_CLEARANCE then
+			return false
+		end
+	end
+	for _, s in Paths.SEGMENTS do
+		if Paths.pointToSegment(x, z, s.a, s.b) <= s.width / 2 + PATH_CLEARANCE then
+			return false
+		end
+	end
+	return true
+end
+
 function Scatter.points(seed: number, count: number): { Point }
 	local points: { Point } = {}
 	local next = stream(seed)
-	local sites = Sites.all()
-	local limit = Heightmap.HALF_EXTENT - 10
-	local minRadius = Heightmap.BENCH_RADIUS + 5
-	local attempts = count * ATTEMPTS_PER_POINT
-	for _ = 1, attempts do
+	local flats = Sites.flats()
+	local xLimit = Heightmap.X_HALF - EDGE_MARGIN
+	local zMin, zMax = Heightmap.Z_MIN + EDGE_MARGIN, Heightmap.Z_MAX - EDGE_MARGIN
+	for _ = 1, count * ATTEMPTS_PER_POINT do
 		if #points >= count then
 			break
 		end
-		local x = (next() * 2 - 1) * limit
-		local z = (next() * 2 - 1) * limit
+		local x = (next() * 2 - 1) * xLimit
+		local z = zMin + next() * (zMax - zMin)
 		local roll, scale, yaw = next(), next(), next()
-		local h = Heightmap.height(x, z, Heightmap.SEED)
-		local ok = h > Heightmap.WATER_LEVEL + 3 and math.sqrt(x * x + z * z) >= minRadius
-		if ok then
-			for _, s in sites do
-				if math.sqrt((x - s.x) ^ 2 + (z - s.z) ^ 2) < SITE_CLEARANCE then
-					ok = false
-					break
-				end
-			end
-		end
-		if ok then
+		if clear(x, z, flats) then
+			local h = Heightmap.height(x, z, Heightmap.SEED)
 			table.insert(points, {
 				x = x,
 				z = z,

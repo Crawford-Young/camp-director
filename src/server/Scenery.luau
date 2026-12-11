@@ -1,6 +1,7 @@
 --!strict
--- Scatters the mountain's trees and rocks into Workspace.Scenery: Scatter.points over the Heightmap,
--- one mesh per point from WorldArt.TREES / WorldArt.ROCKS, cycled by index; empty tables place nothing.
+-- Scatters the valley's trees and rocks into Workspace.Scenery: Scatter.points over the whole Heightmap world
+-- (x within X_HALF, z from Z_MIN to Z_MAX, kept dry and off every pad and path), one mesh per point from
+-- WorldArt.TREES / WorldArt.ROCKS, cycled by index; empty tables place nothing.
 -- The ids are what Studio's generate_mesh returns, assumed to be published assets the experience's
 -- creator owns, loaded with InsertService:LoadAsset (yields, may fail, and only loads assets the creator
 -- owns or Roblox owns). Each id loads once; a failed load warns once and that id is skipped.

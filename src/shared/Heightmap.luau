@@ -1,21 +1,171 @@
 --!strict
--- The camp's height function: flat bench at the centre, a bowl rising to a rim, a lake towards -Z.
--- Pure and seeded (own value noise, no math.noise), so Lune tests the same terrain Studio builds.
+-- The camp's height function, built from the layout dataset (valley_sites.json): each contour band is a terrace
+-- level eased into its neighbours, the lake sinks inside its water polygon behind a sand beach, the creek cuts a
+-- channel from the headwall through the lake and out of the mouth, every flat site sits exactly at its dataset y,
+-- and every path keeps a walkable profile between them (banks of at most BANK beside them). Pure and seeded (own
+-- value noise, only outside the boundary fence), so Lune tests the terrain Studio builds.
+
+local Boundary = require("./Boundary")
+local Paths = require("./Paths")
+local Scale = require("./Scale")
+local Sites = require("./Sites")
+
+export type Point = Sites.Point
+export type Contour = { label: string, lo: number, hi: number, level: number, poly: { Point } }
 
 local Heightmap = {}
 
 Heightmap.SEED = 9
-Heightmap.BENCH_HEIGHT = 20
-Heightmap.BENCH_RADIUS = 70
-Heightmap.WATER_LEVEL = 14
-Heightmap.LAKE_BED = 3
-Heightmap.LAKE_X = 40
-Heightmap.LAKE_Z = -175
-Heightmap.HALF_EXTENT = 300
 Heightmap.GRID = 4
+Heightmap.X_HALF = 260
+Heightmap.Z_MIN = -360
+Heightmap.Z_MAX = 360
+Heightmap.LAKE_WATER_Y = 16
+Heightmap.LAKE_BED_Y = 4
 
-local LAKE_FADE = 115 -- distance from the lake centre where the lake stops shaping the ground
-local LAKE_FLAT = 60 -- distance from the lake centre inside which the bed is exactly LAKE_BED
+local BLUR = 3 -- grid cells each side: a band edge eases over 2 * BLUR * GRID studs
+local NOISE_AMP, NOISE_SCALE, NOISE_RAMP = 10, 60, 30 -- the ramp: studs outside the fence to full noise
+local BANK = 1 -- steepest cut or fill (rise per run) beside a pad or a path
+local BEACH_Y0, BEACH_Y1, BEACH_RUN = 16.5, 17.5, 12 -- the beach rises from the water's edge over BEACH_RUN
+local SHORE = 20 -- beyond the beach the ground eases from beach height to the band over SHORE studs
+local BED_RUN = 24 -- the lake bed reaches LAKE_BED_Y this far inside the water's edge
+local CREEK_HALF, CREEK_BANK, CREEK_DEPTH = 3, 6, 1.5
+local CREEK_HEAD_GROUND = 56 -- the waterfall pool at the headwall
+local CREEK_MOUTH_MIN = 12 -- the creek's surface never drops below this on its way out of the mouth
+local CREEK_STEP = 2 -- studs between precomputed creek surface samples
+local GROUND_PULL = 60 -- a free path node weighs its own ground like a neighbour this far along the path
+
+local function points(list: { { number } }): { Point }
+	local out: { Point } = {}
+	for _, p in list do
+		table.insert(out, table.freeze({ x = p[1], z = p[2] }))
+	end
+	return table.freeze(out)
+end
+
+-- hydrology, transcribed.
+Heightmap.LAKE_WATER_POLY = points({
+	{ -186, -125 },
+	{ -145, -142 },
+	{ -90, -138 },
+	{ -55, -110 },
+	{ -45, -60 },
+	{ -45, -15 },
+	{ -54, 6 },
+	{ -85, 8 },
+	{ -140, 4 },
+	{ -182, -22 },
+	{ -194, -75 },
+})
+Heightmap.LAKE_BEACH_POLY = points({
+	{ -196, -135 },
+	{ -150, -154 },
+	{ -85, -152 },
+	{ -42, -120 },
+	{ -28, -65 },
+	{ -30, -10 },
+	{ -42, 18 },
+	{ -82, 20 },
+	{ -145, 16 },
+	{ -195, -15 },
+	{ -208, -75 },
+})
+-- Downstream order: the headwall, down the cascade into the lake, out past main street and through the mouth.
+Heightmap.CREEK = points({
+	{ -12, -242 },
+	{ -18, -195 },
+	{ -34, -155 },
+	{ -62, -128 },
+	{ -55, -55 },
+	{ -46, 5 },
+	{ -30, 48 },
+	{ -26, 115 },
+	{ -26, 182 },
+	{ -28, 240 },
+	{ -36, 358 },
+})
+Heightmap.WATERFALL = points({ { -16, -245 }, { -6, -245 }, { -18, -145 }, { -55, -130 } })
+
+-- contours, outermost first; `level` is the terrace height chosen inside each band's labelled range.
+local function contour(label: string, lo: number, hi: number, level: number, poly: { { number } }): Contour
+	return table.freeze({ label = label, lo = lo, hi = hi, level = level, poly = points(poly) })
+end
+Heightmap.CONTOURS = table.freeze({
+	contour("Outer Peaks (Y=90+)", 90, math.huge, 95, { { -260, -360 }, { 260, -360 }, { 260, 360 }, { -260, 360 } }),
+	contour(
+		"Ridges & Forest (Y=60-85)",
+		60,
+		85,
+		72,
+		{ { -238, -338 }, { 238, -338 }, { 238, 300 }, { 160, 355 }, { -160, 355 }, { -238, 300 } }
+	),
+	contour(
+		"Upper Terraces (Y=40-58)",
+		40,
+		58,
+		50,
+		{ { -215, -305 }, { 215, -305 }, { 215, 225 }, { 125, 345 }, { -125, 345 }, { -215, 225 } }
+	),
+	contour(
+		"Terrace 1 & Mid Slopes (Y=25-35)",
+		25,
+		35,
+		31,
+		{ { -195, -245 }, { 165, -245 }, { 165, 190 }, { 95, 340 }, { -95, 340 }, { -195, 190 } }
+	),
+	contour(
+		"Valley Floor & Meadow (Y=17-22)",
+		17,
+		22,
+		20,
+		{ { -190, -145 }, { 82, -145 }, { 82, 185 }, { 65, 355 }, { -65, 355 }, { -190, 185 } }
+	),
+	contour("Valley Mouth Apron (Y=14-16)", 14, 16, 15, { { -58, 185 }, { 58, 185 }, { 58, 360 }, { -58, 360 } }),
+}) :: { Contour }
+
+-- Geometry ------------------------------------------------------------------------------------------------------
+
+local function inPoly(poly: { Point }, x: number, z: number): boolean
+	local inside = false
+	local j = #poly
+	for i = 1, #poly do
+		local a, b = poly[i], poly[j]
+		if (a.z > z) ~= (b.z > z) and x < (b.x - a.x) * (z - a.z) / (b.z - a.z) + a.x then
+			inside = not inside
+		end
+		j = i
+	end
+	return inside
+end
+
+-- Distance from p to the segment a-b and the parameter of the nearest point.
+local function toSegment(px: number, pz: number, ax: number, az: number, bx: number, bz: number): (number, number)
+	local dx, dz = bx - ax, bz - az
+	local len2 = dx * dx + dz * dz
+	local t = if len2 == 0 then 0 else math.clamp(((px - ax) * dx + (pz - az) * dz) / len2, 0, 1)
+	return math.sqrt((px - ax - t * dx) ^ 2 + (pz - az - t * dz) ^ 2), t
+end
+
+-- Distance to a closed polygon's outline.
+local function toOutline(poly: { Point }, x: number, z: number): number
+	local best = math.huge
+	local j = #poly
+	for i = 1, #poly do
+		best = math.min(best, (toSegment(x, z, poly[j].x, poly[j].z, poly[i].x, poly[i].z)))
+		j = i
+	end
+	return best
+end
+
+local function smooth(t: number): number
+	return t * t * (3 - 2 * t)
+end
+
+local function smoothstep(t: number): number
+	return smooth(math.clamp(t, 0, 1))
+end
+
+-- Noise ---------------------------------------------------------------------------------------------------------
 
 -- Integer hash of a seed and lattice cell to a value in [-1, 1].
 local function lattice(ix: number, iz: number, seed: number): number
@@ -23,10 +173,6 @@ local function lattice(ix: number, iz: number, seed: number): number
 	h = (bit32.bxor(h, bit32.rshift(h, 13)) * 1103515245) % 4294967296
 	h = bit32.bxor(h, bit32.rshift(h, 16))
 	return h / 2147483647.5 - 1
-end
-
-local function smooth(t: number): number
-	return t * t * (3 - 2 * t)
 end
 
 -- Smooth value noise in [-1, 1]; deterministic per seed.
@@ -42,22 +188,409 @@ function Heightmap.noise(x: number, z: number, seed: number): number
 	return top + (bottom - top) * fz
 end
 
-function Heightmap.height(x: number, z: number, seed: number?): number
-	local r = math.sqrt(x * x + z * z)
-	local h = Heightmap.BENCH_HEIGHT
-	if r > 100 then
-		local t = (r - 100) / 200
-		h += t * t * 150
+-- Bands: each grid node takes its innermost contour's level, then a box blur eases the edges -------------------
+
+local GRID = Heightmap.GRID
+local NX = (2 * Heightmap.X_HALF) // GRID + 1
+local NZ = (Heightmap.Z_MAX - Heightmap.Z_MIN) // GRID + 1
+
+local function blurred(src: { number }, stride: number, count: number, lines: number, step: number): { number }
+	local out = table.create(#src, 0)
+	for line = 0, lines - 1 do
+		local base = line * step
+		for i = 0, count - 1 do
+			local sum = 0
+			for k = -BLUR, BLUR do
+				sum += src[base + math.clamp(i + k, 0, count - 1) * stride + 1]
+			end
+			out[base + i * stride + 1] = sum / (2 * BLUR + 1)
+		end
 	end
-	h += Heightmap.noise(x / 80, z / 80, seed or Heightmap.SEED) * 14 * math.clamp(
-		(r - Heightmap.BENCH_RADIUS) / 80,
-		0,
-		1
-	)
-	local d = math.sqrt((x - Heightmap.LAKE_X) ^ 2 + (z - Heightmap.LAKE_Z) ^ 2)
-	local k = math.clamp((LAKE_FADE - d) / (LAKE_FADE - LAKE_FLAT), 0, 1)
-	k = k * k * (3 - 2 * k)
-	return h * (1 - k) + Heightmap.LAKE_BED * k
+	return out
+end
+
+local levels = table.create(NX * NZ, 0)
+for iz = 0, NZ - 1 do
+	local z = Heightmap.Z_MIN + iz * GRID
+	for ix = 0, NX - 1 do
+		local x = -Heightmap.X_HALF + ix * GRID
+		local level = Heightmap.CONTOURS[1].level
+		for _, c in Heightmap.CONTOURS do
+			if inPoly(c.poly, x, z) then
+				level = c.level
+			end
+		end
+		levels[iz * NX + ix + 1] = level
+	end
+end
+-- Rows along x (stride 1, NZ rows of NX), then columns along z (stride NX, NX columns of NZ).
+local bands = blurred(blurred(levels, 1, NX, NZ, NX), NX, NZ, NX, 1)
+
+local function band(x: number, z: number): number
+	local gx = math.clamp((x + Heightmap.X_HALF) / GRID, 0, NX - 1)
+	local gz = math.clamp((z - Heightmap.Z_MIN) / GRID, 0, NZ - 1)
+	local ix, iz = math.min(math.floor(gx), NX - 2), math.min(math.floor(gz), NZ - 2)
+	local fx, fz = gx - ix, gz - iz
+	local i = iz * NX + ix + 1
+	local top = bands[i] + (bands[i + 1] - bands[i]) * fx
+	local bottom = bands[i + NX] + (bands[i + NX + 1] - bands[i + NX]) * fx
+	return top + (bottom - top) * fz
+end
+
+-- Natural ground: bands, noise beyond the fence, the lake bed and the beach -----------------------------------
+
+local WATER, BEACH = Heightmap.LAKE_WATER_POLY, Heightmap.LAKE_BEACH_POLY
+
+local function lakeBed(x: number, z: number): number
+	local top = Heightmap.LAKE_WATER_Y - 0.5
+	return top - (top - Heightmap.LAKE_BED_Y) * smoothstep(toOutline(WATER, x, z) / BED_RUN)
+end
+
+local function beachHeight(x: number, z: number): number
+	return BEACH_Y0 + (BEACH_Y1 - BEACH_Y0) * smoothstep(toOutline(WATER, x, z) / BEACH_RUN)
+end
+
+local function natural(x: number, z: number, seed: number): number
+	if inPoly(WATER, x, z) then
+		return lakeBed(x, z)
+	elseif inPoly(BEACH, x, z) then
+		return beachHeight(x, z)
+	end
+	local h = band(x, z)
+	if not Boundary.inside(x, z) then
+		local weight = smoothstep(toOutline(Boundary.POLYGON, x, z) / NOISE_RAMP)
+		h += Heightmap.noise(x / NOISE_SCALE, z / NOISE_SCALE, seed) * NOISE_AMP * weight
+	end
+	local shore = toOutline(BEACH, x, z)
+	if shore < SHORE then
+		local beach = beachHeight(x, z)
+		h = beach + (h - beach) * smoothstep(shore / SHORE)
+	end
+	return h
+end
+
+-- Anchors: flat pads and path profiles hold the ground; between them it banks at most BANK --------------------
+
+type Rect = { x: number, z: number, hx: number, hz: number, y: number }
+
+local pads: { Rect } = {}
+for _, site in Sites.flats() do
+	local hx, hz = Sites.halves(site)
+	table.insert(pads, { x = site.x, z = site.z, hx = hx, hz = hz, y = site.y })
+end
+-- The waterfall pool the creek springs from, at the top of the headwall.
+local creekHead: Rect = { x = Heightmap.CREEK[1].x, z = Heightmap.CREEK[1].z, hx = 0, hz = 0, y = CREEK_HEAD_GROUND }
+
+local function padAt(x: number, z: number): Rect?
+	for _, r in pads do
+		if math.abs(x - r.x) <= r.hx and math.abs(z - r.z) <= r.hz then
+			return r
+		end
+	end
+	return nil
+end
+
+-- The parameter interval of the segment a + t * (dx, dz) inside the closed rectangle, if any (Liang-Barsky).
+local function clip(ax: number, az: number, dx: number, dz: number, r: Rect): (number?, number)
+	local t0, t1 = 0, 1
+	for _, pq in
+		{ { -dx, ax - (r.x - r.hx) }, { dx, r.x + r.hx - ax }, { -dz, az - (r.z - r.hz) }, { dz, r.z + r.hz - az } }
+	do
+		local p, q = pq[1], pq[2]
+		if p == 0 then
+			if q < 0 then
+				return nil, 0
+			end
+		elseif p < 0 then
+			t0 = math.max(t0, q / p)
+		else
+			t1 = math.min(t1, q / p)
+		end
+	end
+	if t0 > t1 then
+		return nil, 0
+	end
+	return t0, t1
+end
+
+-- A path's profile: heights at increasing parameters along it, linear between. A control point is held by a pad
+-- (`fixed`) or is a free network node solved below.
+type Node = {
+	x: number,
+	z: number,
+	ground: number,
+	value: number,
+	links: { { node: Node?, fixed: number, run: number } },
+}
+type Control = { t: number, fixed: number?, node: Node? }
+type Profile = { ax: number, az: number, dx: number, dz: number, len2: number, ts: { number }, ys: { number } }
+
+local nodes: { Node } = {}
+local nodeAt: { [string]: Node } = {}
+
+local function node(x: number, z: number): Node
+	local key = string.format("%.3f,%.3f", x, z)
+	local n = nodeAt[key]
+	if n == nil then
+		local ground = natural(x, z, Heightmap.SEED)
+		n = { x = x, z = z, ground = ground, value = ground, links = {} }
+		nodeAt[key] = n
+		table.insert(nodes, n)
+	end
+	return n :: Node
+end
+
+local controls: { { Control } } = {}
+local walked: { Paths.Segment } = {}
+for _, s in Paths.SEGMENTS do
+	if s.kind ~= "stairs" then
+		local dx, dz = s.b.x - s.a.x, s.b.z - s.a.z
+		local list: { Control } = {}
+		for _, r in pads do
+			local t0, t1 = clip(s.a.x, s.a.z, dx, dz, r)
+			if t0 ~= nil then
+				table.insert(list, { t = t0, fixed = r.y })
+				table.insert(list, { t = t1, fixed = r.y })
+			end
+		end
+		-- Its own ends and every other segment's end that lands on it, unless a pad holds the point.
+		for _, other in Paths.SEGMENTS do
+			for _, p in { other.a, other.b } do
+				local d, t = toSegment(p.x, p.z, s.a.x, s.a.z, s.b.x, s.b.z)
+				if d < 1e-6 and padAt(p.x, p.z) == nil then
+					local n = node(p.x, p.z)
+					local dup = false
+					for _, c in list do
+						dup = dup or c.node == n
+					end
+					if not dup then
+						table.insert(list, { t = t, node = n })
+					end
+				end
+			end
+		end
+		table.sort(list, function(a: Control, b: Control)
+			return a.t < b.t
+		end)
+		local len = math.sqrt(dx * dx + dz * dz)
+		for i = 1, #list - 1 do
+			local c1, c2 = list[i], list[i + 1]
+			local run = (c2.t - c1.t) * len
+			if c1.node then
+				table.insert(c1.node.links, { node = c2.node, fixed = c2.fixed or 0, run = run })
+			end
+			if c2.node then
+				table.insert(c2.node.links, { node = c1.node, fixed = c1.fixed or 0, run = run })
+			end
+		end
+		table.insert(controls, list)
+		table.insert(walked, s)
+	end
+end
+
+-- The height minimising the steepest grade to every neighbour (value, run): the classic weighted minimax.
+local function minimax(values: { number }, runs: { number }): number
+	local function worst(v: number): number
+		local w = 0
+		for i, y in values do
+			w = math.max(w, math.abs(v - y) / runs[i])
+		end
+		return w
+	end
+	local best, bestWorst = values[1], math.huge
+	for i, yi in values do
+		for j = i, #values do
+			local yj = values[j]
+			local v = if i == j then yi else (yi * runs[j] + yj * runs[i]) / (runs[i] + runs[j])
+			local w = worst(v)
+			if w < bestWorst then
+				best, bestWorst = v, w
+			end
+		end
+	end
+	return best
+end
+
+-- Free nodes settle between their neighbours and their own ground (Gauss-Seidel sweeps).
+for _ = 1, 200 do
+	for _, n in nodes do
+		local values, runs = { n.ground }, { GROUND_PULL }
+		for _, link in n.links do
+			table.insert(values, if link.node then link.node.value else link.fixed)
+			table.insert(runs, math.max(link.run, 1e-6))
+		end
+		n.value = minimax(values, runs)
+	end
+end
+
+-- Each walkable profile becomes an anchor; a profile steeper than the walk grade (a dataset scramble that a stairs
+-- flight carries) holds nothing.
+local profiles: { Profile } = {}
+for i, s in walked do
+	local list = controls[i]
+	local ts, ys = {}, {}
+	for _, c in list do
+		table.insert(ts, c.t)
+		table.insert(ys, if c.node then c.node.value else c.fixed :: number)
+	end
+	local dx, dz = s.b.x - s.a.x, s.b.z - s.a.z
+	local len = math.sqrt(dx * dx + dz * dz)
+	local steep = false
+	for k = 1, #ts - 1 do
+		local run = (ts[k + 1] - ts[k]) * len
+		steep = steep or (run > 1e-6 and math.abs(ys[k + 1] - ys[k]) / run > Scale.WALK_GRADE_MAX)
+	end
+	if not steep then
+		table.insert(profiles, { ax = s.a.x, az = s.a.z, dx = dx, dz = dz, len2 = dx * dx + dz * dz, ts = ts, ys = ys })
+	end
+end
+
+local function profileAt(p: Profile, t: number): number
+	local ts, ys = p.ts, p.ys
+	if t <= ts[1] then
+		return ys[1]
+	end
+	for k = 2, #ts do
+		if t <= ts[k] then
+			local span = ts[k] - ts[k - 1]
+			return if span <= 0 then ys[k] else ys[k - 1] + (ys[k] - ys[k - 1]) * (t - ts[k - 1]) / span
+		end
+	end
+	return ys[#ys]
+end
+
+-- The band every anchor allows at (x, z): no lower than any anchor minus BANK * distance, no higher than plus.
+local function envelope(x: number, z: number): (number, number)
+	local lo, hi = -math.huge, math.huge
+	local function hold(y: number, d: number)
+		lo = math.max(lo, y - BANK * d)
+		hi = math.min(hi, y + BANK * d)
+	end
+	for _, r in pads do
+		local dx = math.max(math.abs(x - r.x) - r.hx, 0)
+		local dz = math.max(math.abs(z - r.z) - r.hz, 0)
+		hold(r.y, math.sqrt(dx * dx + dz * dz))
+	end
+	hold(creekHead.y, math.sqrt((x - creekHead.x) ^ 2 + (z - creekHead.z) ^ 2))
+	for _, p in profiles do
+		local t = if p.len2 == 0 then 0 else math.clamp(((x - p.ax) * p.dx + (z - p.az) * p.dz) / p.len2, 0, 1)
+		hold(profileAt(p, t), math.sqrt((x - p.ax - t * p.dx) ^ 2 + (z - p.az - t * p.dz) ^ 2))
+	end
+	return lo, hi
+end
+
+-- The ground before the creek cuts it: natural ground held by the anchors, the lake bed below the water.
+local function shaped(x: number, z: number, seed: number): number
+	local n = natural(x, z, seed)
+	local lo, hi = envelope(x, z)
+	local h = if lo > hi then (lo + hi) / 2 else math.clamp(n, lo, hi)
+	if inPoly(WATER, x, z) then
+		h = math.min(h, lakeBed(x, z))
+	end
+	return h
+end
+
+-- The creek: surface heights sampled downstream, never rising ------------------------------------------------
+
+local CREEK = Heightmap.CREEK
+local creekStart: { number } = {} -- distance along the creek at each point
+do
+	local s = 0
+	for i, p in CREEK do
+		creekStart[i] = s
+		if i < #CREEK then
+			s += math.sqrt((CREEK[i + 1].x - p.x) ^ 2 + (CREEK[i + 1].z - p.z) ^ 2)
+		end
+	end
+end
+local creekLength = creekStart[#CREEK]
+
+local function creekPoint(s: number): (number, number)
+	for i = 1, #CREEK - 1 do
+		local s0, s1 = creekStart[i], creekStart[i + 1]
+		if s <= s1 or i == #CREEK - 1 then
+			local t = if s1 > s0 then math.clamp((s - s0) / (s1 - s0), 0, 1) else 0
+			return CREEK[i].x + (CREEK[i + 1].x - CREEK[i].x) * t, CREEK[i].z + (CREEK[i + 1].z - CREEK[i].z) * t
+		end
+	end
+	return CREEK[#CREEK].x, CREEK[#CREEK].z
+end
+
+local surfaces: { number } = {}
+do
+	local count = math.ceil(creekLength / CREEK_STEP)
+	local ground, inLake = {}, {}
+	local first, last = math.huge, -math.huge
+	for k = 0, count do
+		local x, z = creekPoint(math.min(k * CREEK_STEP, creekLength))
+		ground[k] = shaped(x, z, Heightmap.SEED) - CREEK_DEPTH
+		inLake[k] = inPoly(WATER, x, z)
+		if inLake[k] then
+			first, last = math.min(first, k), math.max(last, k)
+		end
+	end
+	local run = math.huge
+	for k = 0, count do
+		if k >= first and k <= last then
+			surfaces[k + 1] = Heightmap.LAKE_WATER_Y
+			run = Heightmap.LAKE_WATER_Y
+		else
+			run = math.min(run, ground[k])
+			surfaces[k + 1] = if k < first
+				then math.max(Heightmap.LAKE_WATER_Y, run)
+				else math.max(CREEK_MOUTH_MIN, math.min(Heightmap.LAKE_WATER_Y, run))
+		end
+	end
+end
+
+local function surfaceAt(s: number): number
+	local f = math.clamp(s / CREEK_STEP, 0, #surfaces - 1)
+	local i = math.min(math.floor(f), #surfaces - 2)
+	return surfaces[i + 1] + (surfaces[i + 2] - surfaces[i + 1]) * (f - i)
+end
+
+-- Distance to the creek's centreline and the distance downstream of the nearest point.
+local function nearestCreek(x: number, z: number): (number, number)
+	local best, along = math.huge, 0
+	for i = 1, #CREEK - 1 do
+		local a, b = CREEK[i], CREEK[i + 1]
+		local d, t = toSegment(x, z, a.x, a.z, b.x, b.z)
+		if d < best then
+			best, along = d, creekStart[i] + t * (creekStart[i + 1] - creekStart[i])
+		end
+	end
+	return best, along
+end
+
+-- Public -----------------------------------------------------------------------------------------------------
+
+function Heightmap.height(x: number, z: number, seed: number?): number
+	local pad = padAt(x, z)
+	if pad then
+		return pad.y
+	end
+	local h = shaped(x, z, seed or Heightmap.SEED)
+	local d, along = nearestCreek(x, z)
+	if d < CREEK_HALF + CREEK_BANK and not inPoly(WATER, x, z) then
+		local bed = surfaceAt(along) - CREEK_DEPTH
+		h = math.min(h, bed + (h - bed) * smoothstep((d - CREEK_HALF) / CREEK_BANK))
+	end
+	return h
+end
+
+-- The water surface y over a column, or nil when it is dry.
+function Heightmap.water(x: number, z: number): number?
+	if inPoly(WATER, x, z) then
+		return Heightmap.LAKE_WATER_Y
+	end
+	local d, along = nearestCreek(x, z)
+	if d < CREEK_HALF then
+		local surface = surfaceAt(along)
+		if Heightmap.height(x, z) < surface then
+			return surface
+		end
+	end
+	return nil
 end
 
 -- Enum.Material name for the ground at a given height.

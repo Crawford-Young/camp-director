@@ -1,6 +1,8 @@
 --!strict
 -- Rules for campers going missing, counselor supervision and rescue. Pure; callers pass values in.
 
+local Boundary = require("./Boundary")
+
 export type Reason = "unhappy" | "wandered"
 
 local MissingRules = {}
@@ -30,8 +32,9 @@ function MissingRules.supervised(order: { string }, slots: number): { [string]: 
 	return out
 end
 
-function MissingRules.isOutside(dx: number, dz: number, halfSize: number): boolean
-	return math.abs(dx) > halfSize or math.abs(dz) > halfSize
+-- Outside the camp's boundary polygon.
+function MissingRules.isOutside(x: number, z: number): boolean
+	return not Boundary.inside(x, z)
 end
 
 -- Seconds a rescued camper cannot wander off by the random roll.
@@ -54,11 +57,8 @@ function MissingRules.wanders(
 end
 
 -- Why a camper counts as missing, if at all. A supervised depleted camper is topped up by the caller.
-function MissingRules.check(
-	camper: { depleted: boolean, dx: number, dz: number, supervised: boolean },
-	halfSize: number
-): Reason?
-	if MissingRules.isOutside(camper.dx, camper.dz, halfSize) then
+function MissingRules.check(camper: { depleted: boolean, x: number, z: number, supervised: boolean }): Reason?
+	if MissingRules.isOutside(camper.x, camper.z) then
 		return "wandered"
 	end
 	if camper.depleted and not camper.supervised then

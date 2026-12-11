@@ -1,6 +1,8 @@
 --!strict
 local Harness = require("./harness")
+local Boundary = require("../src/shared/Boundary")
 local MissingRules = require("../src/shared/MissingRules")
+local Sites = require("../src/shared/Sites")
 
 local describe, it, expect = Harness.describe, Harness.it, Harness.expect
 
@@ -42,15 +44,28 @@ describe("MissingRules.supervised", function()
 end)
 
 describe("MissingRules.isOutside", function()
-	it("is true past the half size on either axis", function()
-		expect(MissingRules.isOutside(11, 0, 10)).toBe(true)
-		expect(MissingRules.isOutside(0, -11, 10)).toBe(true)
-		expect(MissingRules.isOutside(-10.5, 0, 10)).toBe(true)
+	it("is true beyond the camp boundary", function()
+		expect(MissingRules.isOutside(230, 0)).toBe(true)
+		expect(MissingRules.isOutside(-230, 100)).toBe(true)
+		expect(MissingRules.isOutside(250, 0)).toBe(true)
+		expect(MissingRules.isOutside(0, 300)).toBe(true)
+		expect(MissingRules.isOutside(Sites.GATE.x, Sites.GATE.z)).toBe(true)
+		for _, slot in Sites.CAR_QUEUE do
+			expect(MissingRules.isOutside(slot.x, slot.z)).toBe(true)
+		end
 	end)
-	it("is false inside and exactly on the edge", function()
-		expect(MissingRules.isOutside(3, -4, 10)).toBe(false)
-		expect(MissingRules.isOutside(10, 10, 10)).toBe(false)
-		expect(MissingRules.isOutside(-10, 0, 10)).toBe(false)
+	it("is false inside the camp", function()
+		expect(MissingRules.isOutside(0, 0)).toBe(false)
+		expect(MissingRules.isOutside(Sites.SPAWN.x, Sites.SPAWN.z)).toBe(false)
+		expect(MissingRules.isOutside(Sites.CABINS[12].x, Sites.CABINS[12].z)).toBe(false)
+		expect(MissingRules.isOutside(-200, 0)).toBe(false)
+	end)
+	it("is exactly the negation of Boundary.inside", function()
+		for x = -260, 260, 20 do
+			for z = -360, 360, 20 do
+				expect(MissingRules.isOutside(x, z)).toBe(not Boundary.inside(x, z))
+			end
+		end
 	end)
 end)
 
@@ -91,34 +106,34 @@ describe("MissingRules grace period", function()
 		expect(MissingRules.wanders(false, 1, 0, nil, nil)).toBe(true)
 	end)
 	it("does not affect the outside or depleted checks", function()
-		local outside = { depleted = false, dx = 20, dz = 0, supervised = false }
-		local depleted = { depleted = true, dx = 0, dz = 0, supervised = false }
+		local outside = { depleted = false, x = 230, z = 0, supervised = false }
+		local depleted = { depleted = true, x = 0, z = 0, supervised = false }
 		-- check takes no grace input, so a rescued camper still goes missing for these
-		expect(MissingRules.check(outside, 10)).toBe("wandered")
-		expect(MissingRules.check(depleted, 10)).toBe("unhappy")
+		expect(MissingRules.check(outside)).toBe("wandered")
+		expect(MissingRules.check(depleted)).toBe("unhappy")
 	end)
 end)
 
 describe("MissingRules.check", function()
-	local function camper(depleted: boolean, dx: number, dz: number, supervised: boolean)
-		return { depleted = depleted, dx = dx, dz = dz, supervised = supervised }
+	local function camper(depleted: boolean, x: number, z: number, supervised: boolean)
+		return { depleted = depleted, x = x, z = z, supervised = supervised }
 	end
 
 	it("reports wandered when outside, supervised or not", function()
-		expect(MissingRules.check(camper(false, 20, 0, true), 10)).toBe("wandered")
-		expect(MissingRules.check(camper(false, 0, -20, false), 10)).toBe("wandered")
+		expect(MissingRules.check(camper(false, 230, 0, true))).toBe("wandered")
+		expect(MissingRules.check(camper(false, 0, 300, false))).toBe("wandered")
 	end)
 	it("checks outside before depleted", function()
-		expect(MissingRules.check(camper(true, 20, 0, false), 10)).toBe("wandered")
+		expect(MissingRules.check(camper(true, 230, 0, false))).toBe("wandered")
 	end)
 	it("reports unhappy for an unsupervised depleted camper inside", function()
-		expect(MissingRules.check(camper(true, 1, 1, false), 10)).toBe("unhappy")
+		expect(MissingRules.check(camper(true, 0, 0, false))).toBe("unhappy")
 	end)
 	it("reports nothing for a supervised depleted camper inside", function()
-		expect(MissingRules.check(camper(true, 1, 1, true), 10)).toBe(nil)
+		expect(MissingRules.check(camper(true, 0, 0, true))).toBe(nil)
 	end)
 	it("reports nothing for a healthy camper inside", function()
-		expect(MissingRules.check(camper(false, 1, 1, false), 10)).toBe(nil)
+		expect(MissingRules.check(camper(false, 0, 0, false))).toBe(nil)
 	end)
 end)
 
