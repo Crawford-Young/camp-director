@@ -1,152 +1,412 @@
 --!strict
+-- Sites transcribe Gemini's reviewed layout dataset (valley_sites.json). The dataset values are embedded below as
+-- literals, generated from the JSON by a script: CI has no docs folder, so this spec never reads the JSON.
+local Boundary = require("../src/shared/Boundary")
 local Harness = require("./harness")
 local Heightmap = require("../src/shared/Heightmap")
+local Paths = require("../src/shared/Paths")
 local Sites = require("../src/shared/Sites")
 
 local describe, it, expect = Harness.describe, Harness.it, Harness.expect
 
-local function radius(p: { x: number, z: number }): number
-	return math.sqrt(p.x * p.x + p.z * p.z)
+-- sites[]: id, label, stretch, x, z, y, w, d, kind.
+local SITES: { { any } } = {
+	{ "entrance_arch", "Entrance Arch & Gatehouse", "Mouth", 0, 235, 14, 38, 18, "landmark" },
+	{ "parking_bay", "Staff/Visitor Parking", "Mouth", 42, 212, 15, 22, 28, "road" },
+	{ "welcome_bridge", "Welcome Creek Footbridge", "Mouth", 0, 182, 16, 16, 18, "bridge" },
+	{ "flagpole_green", "Flagpole Green + Bell & Map", "Main St", 0, 150, 18, 46, 34, "hub" },
+	{ "camp_office", "Camp Office & Shop Pads", "Main St", 44, 142, 18.5, 32, 24, "building" },
+	{ "mess_hall", "Mess Hall (10x10 Doors)", "Main St", 0, 85, 21, 44, 32, "building" },
+	{ "arts_crafts", "Arts & Crafts Pavilion", "Main St", 48, 88, 21, 28, 22, "activity" },
+	{ "snack_shack", "Snack Shack", "Main St", -40, 98, 19.5, 18, 16, "activity" },
+	{ "soccer_pitch", "Soccer Pitch", "Athletic", -168, 118, 18, 92, 62, "court" },
+	{ "basketball_pavilion", "Open Basketball Pavilion", "Athletic", -82, 118, 18, 54, 84, "court" },
+	{ "tennis_court", "Tennis Court", "Athletic", -142, 45, 18, 44, 72, "court" },
+	{ "campfire_ring", "Lakeside Campfire Ring", "Waterfront", -38, 2, 18.5, 30, 30, "activity" },
+	{ "waterfront_dock", "H-Dock + Low Dive + Crib", "Waterfront", -52, -55, 17, 28, 40, "water" },
+	{ "high_dive", "High Dive Tower (S2)", "Waterfront", -88, -95, 16, 16, 16, "water" },
+	{ "water_blob", "Water Blob (S2)", "Waterfront", -122, -72, 16, 18, 26, "water" },
+	{ "waterslide", "Waterslide (S3)", "Waterfront", -68, -122, 20, 24, 40, "water" },
+	{ "lodge_1", "Lodge 1 (38x28)", "Terrace 1", 66, 42, 26, 38, 28, "lodge" },
+	{ "lodge_2", "Lodge 2 (38x28)", "Terrace 1", 112, 32, 26, 38, 28, "lodge" },
+	{ "washhouse", "Timber Washhouse", "Terrace 1", 82, 2, 26, 22, 18, "building" },
+	{ "lodge_3", "Lodge 3 (38x28)", "Terrace 1", 66, -32, 26, 38, 28, "lodge" },
+	{ "lodge_4", "Lodge 4 (38x28)", "Terrace 1", 112, -40, 26, 38, 28, "lodge" },
+	{ "stair_a", "Staircase A (#8)", "Terrace 2A", 132, 12, 33, 24, 12, "stair" },
+	{ "cabin_1", "Cabin 1 (3p)", "Terrace 2A", 156, 40, 40, 22, 20, "cabin" },
+	{ "cabin_2", "Cabin 2 (3p)", "Terrace 2A", 168, 8, 40, 22, 20, "cabin" },
+	{ "cabin_3", "Cabin 3 (3p)", "Terrace 2A", 158, -24, 40, 22, 20, "cabin" },
+	{ "hammocks", "Hammock Grove", "Terrace 2A", 142, 68, 38, 26, 22, "activity" },
+	{ "archery", "Archery (Shoots East -> Berm)", "Side Terrace", 88, -105, 32, 34, 54, "activity" },
+	{ "creek_bridge_upper", "Upper Creek Bridge", "Terrace 2B", 32, -142, 28, 16, 14, "bridge" },
+	{ "stair_b", "Staircase B (#8)", "Terrace 2B", 54, -148, 35, 22, 12, "stair" },
+	{ "cabin_4", "Cabin 4 (3p)", "Terrace 2B", 86, -162, 42, 22, 20, "cabin" },
+	{ "cabin_5", "Cabin 5 (3p)", "Terrace 2B", 118, -172, 42, 22, 20, "cabin" },
+	{ "cabin_6", "Cabin 6 (3p)", "Terrace 2B", 94, -196, 42, 22, 20, "cabin" },
+	{ "guitar_clearing", "Guitar Clearing (S2)", "Terrace 2B", 52, -182, 40, 24, 22, "activity" },
+	{ "stair_c", "Switchback Stairs C (#8)", "Terrace 3", 92, -220, 50, 16, 22, "stair" },
+	{ "cabin_7", "Cabin 7 (3p)", "Terrace 3", 116, -236, 58, 22, 20, "cabin" },
+	{ "cabin_8", "Cabin 8 (3p)", "Terrace 3", 82, -252, 58, 22, 20, "cabin" },
+	{ "stargazing", "Summit Stargazing Deck (S3)", "Lookout", 18, -282, 76, 30, 30, "activity" },
+}
+
+-- meta.world_bounds, car_queue_slots, backcountry_landmarks (id, label, x, z, y).
+local BOUNDS = { xMin = -260, xMax = 260, zMin = -360, zMax = 360 }
+local CAR_QUEUE: { { number } } = {
+	{ 5, 250 },
+	{ 5, 272 },
+	{ 5, 294 },
+	{ 5, 316 },
+	{ 5, 338 },
+}
+local LANDMARKS: { { any } } = {
+	{ "waterfall_pool", "Upper Waterfall Pool", -34, -275, 58 },
+	{ "boulder_field", "Mossy Boulder Field", -212, -235, 64 },
+	{ "fire_tower", "Old Fire Tower Ridge", 195, -295, 88 },
+	{ "pine_hollow", "West Pine Hollow", -232, -60, 52 },
+}
+
+local STRETCHES = {
+	"Mouth",
+	"Main St",
+	"Athletic",
+	"Waterfront",
+	"Terrace 1",
+	"Terrace 2A",
+	"Side Terrace",
+	"Terrace 2B",
+	"Terrace 3",
+	"Lookout",
+}
+
+-- Dataset ids map to Luau ids by dropping case, underscores and dots: stair_a, stairA and STAIR_A all match.
+local function norm(id: string): string
+	return (string.gsub(string.lower(id), "[_%.%s]", ""))
 end
 
-local function expectAt(p: { x: number, z: number }, x: number, z: number)
-	expect(p.x).toBeCloseTo(x, 0.1)
-	expect(p.z).toBeCloseTo(z, 0.1)
+local function byId(): { [string]: Sites.Site }
+	local out: { [string]: Sites.Site } = {}
+	for _, s in Sites.all() do
+		out[norm(s.id)] = s
+	end
+	return out
 end
 
-describe("Sites coordinates", function()
-	it("gate and spawn", function()
-		expectAt(Sites.GATE, -40, -95)
-		expectAt(Sites.SPAWN, -20, -75)
-	end)
-	it("pads", function()
-		expectAt(Sites.PADS.cabin, -34, -60)
-		expectAt(Sites.PADS.counselor, -22, -60)
-		expectAt(Sites.PADS.rebirth, -10, -60)
-	end)
-	it("activities use today's Economy ids", function()
-		expectAt(Sites.ACTIVITIES.messHall, 0, 0)
-		expectAt(Sites.ACTIVITIES.campfire, 0, -40)
-		expectAt(Sites.ACTIVITIES.craftHut, -50, 45)
-		expectAt(Sites.ACTIVITIES.hammocks, 55, 10)
-		expectAt(Sites.ACTIVITIES.snackShack, -55, 10)
-		expectAt(Sites.ACTIVITIES.stargazing, 0, 50)
-	end)
-	it("fields", function()
-		expectAt(Sites.FIELDS.soccer, -95, -20)
-		expectAt(Sites.FIELDS.basketball, 95, -10)
-		expectAt(Sites.FIELDS.tennis, -85, -75)
-		expectAt(Sites.FIELDS.archery, 120, 55)
-		expectAt(Sites.FIELDS.workout, 70, -55)
-		expectAt(Sites.FIELDS.guitar, -125, 50)
-	end)
-	it("waterfront", function()
-		expectAt(Sites.WATERFRONT.dock, 20, -108)
-		expectAt(Sites.WATERFRONT.highDive, 70, -150)
-		expectAt(Sites.WATERFRONT.blob, 20, -175)
-		expectAt(Sites.WATERFRONT.waterslide, 95, -120)
-	end)
-	it("has 12 ordered cabin slots: 4 lodges by bearing, then 8 small cabins", function()
-		expect(#Sites.CABINS).toBe(12)
-		for i, deg in { 40, 140, 220, 320 } do
-			local a = math.rad(deg)
-			expectAt(Sites.CABINS[i], 55 * math.sin(a), 10 + 55 * math.cos(a))
+local function row(id: string): { any }
+	for _, r in SITES do
+		if r[1] == id then
+			return r
 		end
-		local small = {
-			{ 150, 95 },
-			{ 165, 135 },
-			{ 150, 175 },
-			{ 30, 95 },
-			{ 15, 135 },
-			{ 30, 175 },
-			{ 90, 120 },
-			{ 90, 165 },
-		}
-		for i, spec in small do
-			local a = math.rad(spec[1])
-			expectAt(Sites.CABINS[4 + i], spec[2] * math.cos(a), spec[2] * math.sin(a))
-		end
-	end)
-end)
+	end
+	error(`no dataset site {id}`)
+end
 
-describe("Sites.all", function()
-	it("flattens every site into 33 entries with unique ids", function()
-		local all = Sites.all()
-		expect(#all).toBe(33)
+local function site(id: string): Sites.Site
+	local s = byId()[norm(id)]
+	if s == nil then
+		error(`Sites.all() has no site for dataset id {id}`)
+	end
+	return s
+end
+
+local function halves(s: any): (number, number)
+	local w, d = s.w or 0, s.d or 0
+	if math.abs(math.sin(s.yaw or 0)) > 0.7 then
+		return d / 2, w / 2
+	end
+	return w / 2, d / 2
+end
+
+-- A bound field may be snake_case (x_min) or camelCase (xMin).
+local function bound(b: any, snake: string, camel: string): number
+	return b[snake] or b[camel]
+end
+
+local function expectAt(p: { x: number, z: number }, id: string)
+	local r = row(id)
+	if p.x ~= r[4] or p.z ~= r[5] then
+		error(`expected ({r[4]}, {r[5]}) for {id}, got ({p.x}, {p.z})`)
+	end
+end
+
+describe("Sites.all transcribes the dataset", function()
+	it("holds every dataset site with its x, z, y, w, d, kind, label and stretch exactly", function()
+		local ids = byId()
+		for _, r in SITES do
+			local s: any = ids[norm(r[1])]
+			if s == nil then
+				error(`missing dataset site {r[1]}`)
+			end
+			expect(s.label).toBe(r[2])
+			expect(s.stretch).toBe(r[3])
+			expect(s.x).toBe(r[4])
+			expect(s.z).toBe(r[5])
+			expect(s.y).toBe(r[6])
+			expect(s.w).toBe(r[7])
+			expect(s.d).toBe(r[8])
+			expect(s.kind).toBe(r[9])
+		end
+	end)
+
+	it("gives every site a unique id and a zone equal to its stretch", function()
 		local seen: { [string]: boolean } = {}
-		for _, s in all do
+		local stretchSet: { [string]: boolean } = {}
+		for _, name in STRETCHES do
+			stretchSet[name] = true
+		end
+		for _, s in Sites.all() do
 			expect(type(s.id)).toBe("string")
-			expect(seen[s.id]).toBe(nil)
-			seen[s.id] = true
+			expect(seen[norm(s.id)]).toBe(nil)
+			seen[norm(s.id)] = true
+			expect(stretchSet[s.zone] == true).toBe(true)
+			expect(s.zone).toBe((s :: any).stretch or s.zone)
 		end
-	end)
-	it("marks only the waterfront as water", function()
-		local water = 0
-		for _, s in Sites.all() do
-			if s.water then
-				water += 1
-			end
+		for _, r in SITES do
+			expect(site(r[1]).zone).toBe(r[3])
 		end
-		expect(water).toBe(4)
+		expect(#Sites.all() >= #SITES + 4).toBe(true) -- the dataset plus the spawn and the three buy pads
 	end)
-	it("keeps every pair at least 12 studs apart", function()
-		local all = Sites.all()
-		for i = 1, #all do
-			for j = i + 1, #all do
-				local d = math.sqrt((all[i].x - all[j].x) ^ 2 + (all[i].z - all[j].z) ^ 2)
-				if d < 12 then
-					error(`{all[i].id} and {all[j].id} are only {d} apart`)
-				end
+
+	it("keeps pad, spawn and activity entries beside the dataset ones", function()
+		local ids = byId()
+		for _, id in { "spawn", "pad.cabin", "pad.counselor", "pad.rebirth" } do
+			if ids[norm(id)] == nil then
+				error(`missing site {id}`)
 			end
 		end
 	end)
-	it("puts land sites on dry ground and waterfront sites in the water", function()
-		for _, s in Sites.all() do
-			local h = Heightmap.height(s.x, s.z, Heightmap.SEED)
-			if s.water then
-				if not (h < Heightmap.WATER_LEVEL) then
-					error(`{s.id} height {h} is not below water`)
+
+	it("is the camp the dataset describes: mouth at +Z, headwall and summit at -Z", function()
+		local mouthMin, otherMax = math.huge, -math.huge
+		local summit = math.huge
+		for _, r in SITES do
+			if r[3] == "Mouth" then
+				mouthMin = math.min(mouthMin, r[5])
+			else
+				otherMax = math.max(otherMax, r[5])
+			end
+			summit = math.min(summit, r[5])
+		end
+		for _, r in SITES do
+			local s = site(r[1])
+			if s.zone == "Mouth" then
+				expect(s.z > otherMax).toBe(true)
+			else
+				expect(s.z < mouthMin).toBe(true)
+			end
+		end
+		expect(site("stargazing").z).toBe(summit)
+	end)
+
+	it("climbs in elevation along the route: mouth, main street, terraces 1, 2, 3, lookout", function()
+		local function span(zones: { string }, skip: { string }?): (number, number)
+			local lo, hi = math.huge, -math.huge
+			for _, r in SITES do
+				local s: any = site(r[1])
+				local keep = table.find(zones, s.zone) ~= nil and not (skip and table.find(skip, s.kind))
+				if keep then
+					lo, hi = math.min(lo, s.y), math.max(hi, s.y)
 				end
-			elseif not (h > Heightmap.WATER_LEVEL + 1) then
-				error(`{s.id} height {h} is not dry ground`)
+			end
+			return lo, hi
+		end
+		local _, mouthHi = span({ "Mouth" })
+		local mainLo, mainHi = span({ "Main St" })
+		local t1Lo, t1Hi = span({ "Terrace 1" })
+		local t2Lo, t2Hi = span({ "Terrace 2A", "Terrace 2B" }, { "stair", "bridge" })
+		local t3Lo, t3Hi = span({ "Terrace 3" }, { "stair", "bridge" })
+		local lookLo = span({ "Lookout" })
+		expect(mouthHi <= mainLo).toBe(true)
+		expect(mainHi < t1Lo).toBe(true)
+		expect(t1Hi < t2Lo).toBe(true)
+		expect(t2Hi < t3Lo).toBe(true)
+		expect(t3Hi < lookLo).toBe(true)
+	end)
+end)
+
+describe("Sites extras", function()
+	it("transcribes BOUNDS from meta.world_bounds", function()
+		expect(bound(Sites.BOUNDS, "x_min", "xMin")).toBe(BOUNDS.xMin)
+		expect(bound(Sites.BOUNDS, "x_max", "xMax")).toBe(BOUNDS.xMax)
+		expect(bound(Sites.BOUNDS, "z_min", "zMin")).toBe(BOUNDS.zMin)
+		expect(bound(Sites.BOUNDS, "z_max", "zMax")).toBe(BOUNDS.zMax)
+	end)
+
+	it("transcribes CAR_QUEUE, five slots in order", function()
+		expect(#Sites.CAR_QUEUE).toBe(#CAR_QUEUE)
+		for i, p in CAR_QUEUE do
+			expect(Sites.CAR_QUEUE[i].x).toBe(p[1])
+			expect(Sites.CAR_QUEUE[i].z).toBe(p[2])
+		end
+	end)
+
+	it("transcribes LANDMARKS from backcountry_landmarks", function()
+		expect(#Sites.LANDMARKS).toBe(#LANDMARKS)
+		for _, l in LANDMARKS do
+			local found: any = nil
+			for _, got in Sites.LANDMARKS do
+				if norm(got.id) == norm(l[1]) then
+					found = got
+				end
+			end
+			if found == nil then
+				error(`missing landmark {l[1]}`)
+			end
+			expect(found.label).toBe(l[2])
+			expect(found.x).toBe(l[3])
+			expect(found.z).toBe(l[4])
+			expect(found.y).toBe(l[5])
+		end
+	end)
+end)
+
+describe("Sites named tables", function()
+	it("puts the gate at the entrance arch", function()
+		expectAt(Sites.GATE, "entrance_arch")
+	end)
+
+	it("spawns the player beside the camp office or the flagpole green, inside the camp", function()
+		local function near(id: string): boolean
+			local r = row(id)
+			return math.abs(Sites.SPAWN.x - r[4]) <= r[7] / 2 + 6 and math.abs(Sites.SPAWN.z - r[5]) <= r[8] / 2 + 6
+		end
+		expect(near("camp_office") or near("flagpole_green")).toBe(true)
+		expect(Boundary.inside(Sites.SPAWN.x, Sites.SPAWN.z)).toBe(true)
+	end)
+
+	it("keeps the buy pads inside the camp office footprint", function()
+		local r = row("camp_office")
+		for _, name in { "cabin", "counselor", "rebirth" } do
+			local p = Sites.PADS[name]
+			if p == nil then
+				error(`missing pad {name}`)
+			end
+			expect(math.abs(p.x - r[4]) <= r[7] / 2).toBe(true)
+			expect(math.abs(p.z - r[5]) <= r[8] / 2).toBe(true)
+		end
+	end)
+
+	it("maps the activities onto dataset sites", function()
+		expectAt(Sites.ACTIVITIES.messHall, "mess_hall")
+		expectAt(Sites.ACTIVITIES.campfire, "campfire_ring")
+		expectAt(Sites.ACTIVITIES.craftHut, "arts_crafts")
+		expectAt(Sites.ACTIVITIES.hammocks, "hammocks")
+		expectAt(Sites.ACTIVITIES.snackShack, "snack_shack")
+		expectAt(Sites.ACTIVITIES.stargazing, "stargazing")
+	end)
+
+	it("maps the fields onto dataset sites", function()
+		expectAt(Sites.FIELDS.soccer, "soccer_pitch")
+		expectAt(Sites.FIELDS.basketball, "basketball_pavilion")
+		expectAt(Sites.FIELDS.tennis, "tennis_court")
+		expectAt(Sites.FIELDS.archery, "archery")
+		expectAt(Sites.FIELDS.guitar, "guitar_clearing")
+	end)
+
+	it("maps the waterfront onto the dataset's water sites", function()
+		expectAt(Sites.WATERFRONT.dock, "waterfront_dock")
+		expectAt(Sites.WATERFRONT.highDive, "high_dive")
+		expectAt(Sites.WATERFRONT.blob, "water_blob")
+		expectAt(Sites.WATERFRONT.waterslide, "waterslide")
+	end)
+
+	it("lists 12 cabin slots: lodges 1-4 then cabins 1-8", function()
+		expect(#Sites.CABINS).toBe(12)
+		for i = 1, 4 do
+			expectAt(Sites.CABINS[i], `lodge_{i}`)
+		end
+		for i = 1, 8 do
+			expectAt(Sites.CABINS[4 + i], `cabin_{i}`)
+		end
+	end)
+
+	it("places the workout field inside the camp, dry, and with the athletic pads", function()
+		local w = Sites.FIELDS.workout
+		expect(Boundary.inside(w.x, w.z)).toBe(true)
+		expect(Heightmap.water(w.x, w.z)).toBe(nil)
+		-- not on top of another dataset pad, except the open basketball pavilion
+		for _, r in SITES do
+			if r[1] ~= "basketball_pavilion" and r[9] ~= "water" then
+				local hx, hz = r[7] / 2, r[8] / 2
+				if math.abs(w.x - r[4]) < hx and math.abs(w.z - r[5]) < hz then
+					error(`the workout field sits inside {r[1]}`)
+				end
+			end
+		end
+		-- within 30 studs of an athletic pad's rectangle
+		local best = math.huge
+		for _, id in { "basketball_pavilion", "soccer_pitch", "tennis_court" } do
+			local r = row(id)
+			local dx = math.max(math.abs(w.x - r[4]) - r[7] / 2, 0)
+			local dz = math.max(math.abs(w.z - r[5]) - r[8] / 2, 0)
+			best = math.min(best, math.sqrt(dx * dx + dz * dz))
+		end
+		expect(best <= 30).toBe(true)
+	end)
+end)
+
+describe("Sites.flats", function()
+	it("is every non-water dataset site and no water site", function()
+		local flats: { [string]: Sites.Site } = {}
+		for _, s in Sites.flats() do
+			flats[norm(s.id)] = s
+		end
+		for _, r in SITES do
+			if r[9] == "water" then
+				expect(flats[norm(r[1])]).toBe(nil)
+			elseif flats[norm(r[1])] == nil then
+				error(`{r[1]} is not flattened`)
+			end
+		end
+	end)
+
+	it("keeps the flattened pads from overlapping, with a quarter-turn swapping width and depth", function()
+		local list = {}
+		for _, s in Sites.flats() do
+			for _, r in SITES do
+				if norm(r[1]) == norm(s.id) then
+					table.insert(list, s)
+				end
+			end
+		end
+		for i = 1, #list do
+			for j = i + 1, #list do
+				local a, b = list[i], list[j]
+				local ahx, ahz = halves(a)
+				local bhx, bhz = halves(b)
+				if math.abs(a.x - b.x) < ahx + bhx and math.abs(a.z - b.z) < ahz + bhz then
+					error(`pads {a.id} and {b.id} overlap`)
+				end
 			end
 		end
 	end)
 end)
 
-describe("Sites placement", function()
-	it("keeps activities near the centre", function()
-		for id, p in Sites.ACTIVITIES do
-			local limit = if id == "craftHut"
-					or id == "hammocks"
-					or id == "snackShack"
-					or id == "stargazing"
-				then 75
-				else Heightmap.BENCH_RADIUS
-			expect(radius(p) <= limit).toBe(true)
+describe("Sites yaw", function()
+	it("keeps yaw a number when present", function()
+		for _, s in Sites.all() do
+			local yaw = (s :: any).yaw
+			expect(yaw == nil or type(yaw) == "number").toBe(true)
 		end
 	end)
-	it("keeps the pads within the bench radius", function()
-		for _, p in Sites.PADS do
-			expect(radius(p) <= Heightmap.BENCH_RADIUS).toBe(true)
-		end
-	end)
-	-- Brief said SPAWN within 70, but (-20, -75) is 77.6 out; the gate is the lake-side edge.
-	it("keeps the spawn inside the gate and near the bench", function()
-		expect(radius(Sites.SPAWN) <= 80).toBe(true)
-		expect(radius(Sites.SPAWN) < radius(Sites.GATE)).toBe(true)
-	end)
-	-- Brief said first 4 within 60; the 40 and 320 degree lodges are 63.0 out.
-	it("keeps the 4 lodges close to the centre", function()
-		for i = 1, 4 do
-			expect(radius(Sites.CABINS[i]) <= 65).toBe(true)
-		end
-	end)
-	it("puts the 8 small cabins uphill, at least 90 out and no lower than the bench", function()
-		for i = 5, 12 do
-			local p = Sites.CABINS[i]
-			expect(radius(p) >= 90).toBe(true)
-			expect(Heightmap.height(p.x, p.z, Heightmap.SEED) >= Heightmap.BENCH_HEIGHT).toBe(true)
+
+	it("turns each door side toward the path network, not away from it", function()
+		for _, r in SITES do
+			if r[9] == "lodge" or r[9] == "cabin" or r[9] == "building" then
+				local s = site(r[1])
+				local yaw = (s :: any).yaw or 0
+				local _, centreDistance = Paths.nearest({ x = s.x, z = s.z })
+				if centreDistance >= 4 then
+					-- door local -Z turned by yaw: CFrame.Angles(0, yaw, 0) maps it to (-sin, -cos)
+					local fx, fz = -math.sin(yaw), -math.cos(yaw)
+					local reach = r[8] / 2 + 3
+					local _, front = Paths.nearest({ x = s.x + fx * reach, z = s.z + fz * reach })
+					local _, back = Paths.nearest({ x = s.x - fx * reach, z = s.z - fz * reach })
+					if front > back + 1 then
+						error(`{r[1]} door faces away from the paths: front {front} studs, back {back}`)
+					end
+				end
+			end
 		end
 	end)
 end)

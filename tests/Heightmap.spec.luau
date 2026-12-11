@@ -1,169 +1,461 @@
 --!strict
+-- Terrain follows Gemini's reviewed layout dataset (valley_sites.json), embedded as literals (no JSON read: CI has no
+-- docs folder). Cross-site properties the dataset itself violates are not asserted: see the skip rules inline.
 local Harness = require("./harness")
 local Heightmap = require("../src/shared/Heightmap")
+local Sites = require("../src/shared/Sites")
 
 local describe, it, expect = Harness.describe, Harness.it, Harness.expect
 
-local SEEDS = { Heightmap.SEED, 1, 2, 3 }
+-- sites[]: id, x, z, y, w, d, kind.
+local SITES: { { any } } = {
+	{ "entrance_arch", 0, 235, 14, 38, 18, "landmark" },
+	{ "parking_bay", 42, 212, 15, 22, 28, "road" },
+	{ "welcome_bridge", 0, 182, 16, 16, 18, "bridge" },
+	{ "flagpole_green", 0, 150, 18, 46, 34, "hub" },
+	{ "camp_office", 44, 142, 18.5, 32, 24, "building" },
+	{ "mess_hall", 0, 85, 21, 44, 32, "building" },
+	{ "arts_crafts", 48, 88, 21, 28, 22, "activity" },
+	{ "snack_shack", -40, 98, 19.5, 18, 16, "activity" },
+	{ "soccer_pitch", -168, 118, 18, 92, 62, "court" },
+	{ "basketball_pavilion", -82, 118, 18, 54, 84, "court" },
+	{ "tennis_court", -142, 45, 18, 44, 72, "court" },
+	{ "campfire_ring", -38, 2, 18.5, 30, 30, "activity" },
+	{ "waterfront_dock", -52, -55, 17, 28, 40, "water" },
+	{ "high_dive", -88, -95, 16, 16, 16, "water" },
+	{ "water_blob", -122, -72, 16, 18, 26, "water" },
+	{ "waterslide", -68, -122, 20, 24, 40, "water" },
+	{ "lodge_1", 66, 42, 26, 38, 28, "lodge" },
+	{ "lodge_2", 112, 32, 26, 38, 28, "lodge" },
+	{ "washhouse", 82, 2, 26, 22, 18, "building" },
+	{ "lodge_3", 66, -32, 26, 38, 28, "lodge" },
+	{ "lodge_4", 112, -40, 26, 38, 28, "lodge" },
+	{ "stair_a", 132, 12, 33, 24, 12, "stair" },
+	{ "cabin_1", 156, 40, 40, 22, 20, "cabin" },
+	{ "cabin_2", 168, 8, 40, 22, 20, "cabin" },
+	{ "cabin_3", 158, -24, 40, 22, 20, "cabin" },
+	{ "hammocks", 142, 68, 38, 26, 22, "activity" },
+	{ "archery", 88, -105, 32, 34, 54, "activity" },
+	{ "creek_bridge_upper", 32, -142, 28, 16, 14, "bridge" },
+	{ "stair_b", 54, -148, 35, 22, 12, "stair" },
+	{ "cabin_4", 86, -162, 42, 22, 20, "cabin" },
+	{ "cabin_5", 118, -172, 42, 22, 20, "cabin" },
+	{ "cabin_6", 94, -196, 42, 22, 20, "cabin" },
+	{ "guitar_clearing", 52, -182, 40, 24, 22, "activity" },
+	{ "stair_c", 92, -220, 50, 16, 22, "stair" },
+	{ "cabin_7", 116, -236, 58, 22, 20, "cabin" },
+	{ "cabin_8", 82, -252, 58, 22, 20, "cabin" },
+	{ "stargazing", 18, -282, 76, 30, 30, "activity" },
+}
+
+local FENCE: { { number } } = {
+	{ -218, 175 },
+	{ -218, -185 },
+	{ -145, -278 },
+	{ 0, -312 },
+	{ 145, -288 },
+	{ 202, -210 },
+	{ 202, 145 },
+	{ 140, 212 },
+	{ 38, 224 },
+	{ 16, 224 },
+	{ -16, 224 },
+	{ -42, 220 },
+	{ -145, 200 },
+}
+
+local LAKE_WATER_Y, LAKE_BED_Y = 16, 4
+local LAKE_WATER_POLY: { { number } } = {
+	{ -186, -125 },
+	{ -145, -142 },
+	{ -90, -138 },
+	{ -55, -110 },
+	{ -45, -60 },
+	{ -45, -15 },
+	{ -54, 6 },
+	{ -85, 8 },
+	{ -140, 4 },
+	{ -182, -22 },
+	{ -194, -75 },
+}
+local LAKE_BEACH_POLY: { { number } } = {
+	{ -196, -135 },
+	{ -150, -154 },
+	{ -85, -152 },
+	{ -42, -120 },
+	{ -28, -65 },
+	{ -30, -10 },
+	{ -42, 18 },
+	{ -82, 20 },
+	{ -145, 16 },
+	{ -195, -15 },
+	{ -208, -75 },
+}
+local CREEK: { { number } } = {
+	{ -12, -242 },
+	{ -18, -195 },
+	{ -34, -155 },
+	{ -62, -128 },
+	{ -55, -55 },
+	{ -46, 5 },
+	{ -30, 48 },
+	{ -26, 115 },
+	{ -26, 182 },
+	{ -28, 240 },
+	{ -36, 358 },
+}
+local WATERFALL: { { number } } = {
+	{ -16, -245 },
+	{ -6, -245 },
+	{ -18, -145 },
+	{ -55, -130 },
+}
+
+-- contours: label, y, lo, hi (from the label), polygon.
+local CONTOURS: { { any } } = {
+	{ "Outer Peaks (Y=90+)", 90, 999, { { -260, -360 }, { 260, -360 }, { 260, 360 }, { -260, 360 } } },
+	{
+		"Ridges & Forest (Y=60-85)",
+		60,
+		85,
+		{ { -238, -338 }, { 238, -338 }, { 238, 300 }, { 160, 355 }, { -160, 355 }, { -238, 300 } },
+	},
+	{
+		"Upper Terraces (Y=40-58)",
+		40,
+		58,
+		{ { -215, -305 }, { 215, -305 }, { 215, 225 }, { 125, 345 }, { -125, 345 }, { -215, 225 } },
+	},
+	{
+		"Terrace 1 & Mid Slopes (Y=25-35)",
+		25,
+		35,
+		{ { -195, -245 }, { 165, -245 }, { 165, 190 }, { 95, 340 }, { -95, 340 }, { -195, 190 } },
+	},
+	{
+		"Valley Floor & Meadow (Y=17-22)",
+		17,
+		22,
+		{ { -190, -145 }, { 82, -145 }, { 82, 185 }, { 65, 355 }, { -65, 355 }, { -190, 185 } },
+	},
+	{ "Valley Mouth Apron (Y=14-16)", 14, 16, { { -58, 185 }, { 58, 185 }, { 58, 360 }, { -58, 360 } } },
+}
+
+type Poly = { { number } }
+
+local function norm(id: string): string
+	return (string.gsub(string.lower(id), "[_%.%s]", ""))
+end
+
+local function inPoly(poly: Poly, x: number, z: number): boolean
+	local inside = false
+	local j = #poly
+	for i = 1, #poly do
+		local a, b = poly[i], poly[j]
+		if (a[2] > z) ~= (b[2] > z) and x < (b[1] - a[1]) * (z - a[2]) / (b[2] - a[2]) + a[1] then
+			inside = not inside
+		end
+		j = i
+	end
+	return inside
+end
+
+local function distSeg(px: number, pz: number, a: { number }, b: { number }): number
+	local dx, dz = b[1] - a[1], b[2] - a[2]
+	local len2 = dx * dx + dz * dz
+	local t = if len2 == 0 then 0 else math.clamp(((px - a[1]) * dx + (pz - a[2]) * dz) / len2, 0, 1)
+	return math.sqrt((px - a[1] - t * dx) ^ 2 + (pz - a[2] - t * dz) ^ 2)
+end
+
+-- Distance to a polyline, or to a closed polygon's edge when closed.
+local function distLine(pts: Poly, x: number, z: number, closed: boolean): number
+	local best = math.huge
+	for i = 1, #pts - 1 do
+		best = math.min(best, distSeg(x, z, pts[i], pts[i + 1]))
+	end
+	if closed then
+		best = math.min(best, distSeg(x, z, pts[#pts], pts[1]))
+	end
+	return best
+end
+
+-- Distance from a point to a site's pad, measured with the larger half extent so a quarter turn cannot matter.
+local function padDistance(x: number, z: number): number
+	local best = math.huge
+	for _, r in SITES do
+		if r[7] ~= "water" then
+			local half = math.max(r[5], r[6]) / 2
+			local dx = math.max(math.abs(x - r[2]) - half, 0)
+			local dz = math.max(math.abs(z - r[3]) - half, 0)
+			best = math.min(best, math.sqrt(dx * dx + dz * dz))
+		end
+	end
+	return best
+end
+
+local function samePoly(got: { { x: number, z: number } }, want: Poly)
+	expect(#got).toBe(#want)
+	for i, p in want do
+		expect(got[i].x).toBe(p[1])
+		expect(got[i].z).toBe(p[2])
+	end
+end
 
 describe("Heightmap constants", function()
-	it("exposes the camp constants", function()
-		expect(Heightmap.BENCH_HEIGHT).toBe(20)
-		expect(Heightmap.BENCH_RADIUS).toBe(70)
-		expect(Heightmap.WATER_LEVEL).toBe(14)
-		expect(Heightmap.LAKE_BED).toBe(3)
-		expect(Heightmap.LAKE_X).toBe(40)
-		expect(Heightmap.LAKE_Z).toBe(-175)
-		expect(Heightmap.HALF_EXTENT).toBe(300)
+	it("covers the dataset's world bounds on the grid", function()
 		expect(Heightmap.GRID).toBe(4)
-		expect(Heightmap.SEED % 1).toBe(0)
+		expect(Heightmap.X_HALF).toBe(260)
+		expect(Heightmap.Z_MIN).toBe(-360)
+		expect(Heightmap.Z_MAX).toBe(360)
+		expect(Heightmap.X_HALF % Heightmap.GRID).toBe(0)
+		expect(Heightmap.Z_MIN % Heightmap.GRID).toBe(0)
+		expect(Heightmap.Z_MAX % Heightmap.GRID).toBe(0)
+	end)
+
+	it("transcribes the lake, the creek and the waterfall", function()
+		expect(Heightmap.LAKE_WATER_Y).toBe(LAKE_WATER_Y)
+		expect(Heightmap.LAKE_BED_Y).toBe(LAKE_BED_Y)
+		samePoly(Heightmap.LAKE_WATER_POLY, LAKE_WATER_POLY)
+		samePoly(Heightmap.LAKE_BEACH_POLY, LAKE_BEACH_POLY)
+		samePoly(Heightmap.CREEK, CREEK)
+		samePoly(Heightmap.WATERFALL, WATERFALL)
 	end)
 end)
 
 describe("Heightmap.noise", function()
-	it("is deterministic", function()
-		expect(Heightmap.noise(1.37, -2.91, 5)).toBe(Heightmap.noise(1.37, -2.91, 5))
-	end)
-	it("stays within [-1, 1] on a sample grid", function()
-		for i = -20, 20 do
-			for j = -20, 20 do
-				local n = Heightmap.noise(i * 0.73 + 0.11, j * 0.61 - 0.29, Heightmap.SEED)
+	it("is deterministic, within [-1, 1] and differs between seeds", function()
+		expect(Heightmap.noise(10.5, -3.25, 9)).toBe(Heightmap.noise(10.5, -3.25, 9))
+		local differs = false
+		for x = -200, 200, 40 do
+			for z = -300, 300, 40 do
+				local n = Heightmap.noise(x, z, 9)
 				expect(n >= -1 and n <= 1).toBe(true)
+				if n ~= Heightmap.noise(x, z, 10) then
+					differs = true
+				end
 			end
 		end
-	end)
-	it("is continuous", function()
-		for i = -15, 15 do
-			for j = -15, 15 do
-				local x, z = i * 0.83 + 0.2, j * 0.77 - 0.3
-				local a = Heightmap.noise(x, z, 7)
-				local b = Heightmap.noise(x + 0.01, z, 7)
-				local c = Heightmap.noise(x, z + 0.01, 7)
-				expect(math.abs(a - b) <= 0.1).toBe(true)
-				expect(math.abs(a - c) <= 0.1).toBe(true)
-			end
-		end
-	end)
-	it("varies (not constant) across the plane", function()
-		local lo, hi = math.huge, -math.huge
-		for i = -20, 20 do
-			for j = -20, 20 do
-				local n = Heightmap.noise(i * 0.73 + 0.11, j * 0.61 - 0.29, 9)
-				lo, hi = math.min(lo, n), math.max(hi, n)
-			end
-		end
-		expect(hi - lo > 0.5).toBe(true)
-	end)
-	it("differs between seeds", function()
-		local differs = 0
-		for i = 1, 30 do
-			local x, z = i * 0.91 + 0.13, i * 0.57 + 0.41
-			if Heightmap.noise(x, z, 1) ~= Heightmap.noise(x, z, 2) then
-				differs += 1
-			end
-		end
-		expect(differs > 20).toBe(true)
+		expect(differs).toBe(true)
 	end)
 end)
 
 describe("Heightmap.height", function()
+	it("is flat at each non-water site's dataset y across its pad", function()
+		local flats: { [string]: Sites.Site } = {}
+		for _, s in Sites.flats() do
+			flats[norm(s.id)] = s
+		end
+		for _, r in SITES do
+			if r[7] ~= "water" then
+				local s: any = flats[norm(r[1])]
+				if s == nil then
+					error(`{r[1]} is not a flat`)
+				end
+				local hx, hz = s.w / 2, s.d / 2
+				if math.abs(math.sin(s.yaw or 0)) > 0.7 then
+					hx, hz = hz, hx
+				end
+				-- Open interior only: pads of different heights may share an edge,
+				-- where a closed-rectangle sample would have to be both heights.
+				local inset = 0.5
+				local function samples(centre: number, half: number): { number }
+					local lo, hi = centre - half + inset, centre + half - inset
+					local out = {}
+					local v = lo
+					while v < hi do
+						table.insert(out, v)
+						v += 6
+					end
+					table.insert(out, hi)
+					return out
+				end
+				local zs = samples(s.z, hz)
+				for _, x in samples(s.x, hx) do
+					for _, z in zs do
+						local h = Heightmap.height(x, z)
+						if math.abs(h - r[4]) > 0.1 then
+							error(`{r[1]} height {h} at ({x}, {z}), dataset y {r[4]}`)
+						end
+					end
+				end
+			end
+		end
+	end)
+
 	it("is deterministic", function()
-		expect(Heightmap.height(123.4, -56.7)).toBe(Heightmap.height(123.4, -56.7))
-		expect(Heightmap.height(123.4, -56.7)).toBe(Heightmap.height(123.4, -56.7, Heightmap.SEED))
+		expect(Heightmap.height(-77.5, 31.25, 3)).toBe(Heightmap.height(-77.5, 31.25, 3))
 	end)
 
-	it("centre bench is flat: exact within 60, within 0.5 to the bench radius", function()
-		for deg = 0, 355, 15 do
-			local a = math.rad(deg)
-			for _, r in { 0, 10, 30, 45, 60 } do
-				expect(Heightmap.height(r * math.cos(a), r * math.sin(a))).toBe(Heightmap.BENCH_HEIGHT)
+	it("follows the contour bands away from pads, water and band edges, inside the fence", function()
+		local checked = 0
+		for x = -250, 250, 8 do
+			for z = -350, 350, 8 do
+				local innermost: { any }? = nil
+				for _, c in CONTOURS do
+					if inPoly(c[4], x, z) then
+						innermost = c
+					end
+				end
+				local skip = innermost == nil or not inPoly(FENCE, x, z) or padDistance(x, z) < 32
+				if not skip then
+					local c = innermost :: { any }
+					-- the lake and beach have their own specs
+					skip = inPoly(LAKE_BEACH_POLY, x, z)
+						or distLine(LAKE_BEACH_POLY, x, z, true) < 24
+						or distLine(CREEK, x, z, false) < 24
+					for _, other in CONTOURS do
+						if distLine(other[4], x, z, true) < 24 then
+							skip = true
+						end
+					end
+					if not skip then
+						checked += 1
+						local h = Heightmap.height(x, z)
+						if h < c[2] - 1 or h > c[3] + 1 then
+							error(`height {h} at ({x}, {z}) is outside {c[1]}`)
+						end
+					end
+				end
 			end
-			for _, r in { 62, 66, 70 } do
-				local h = Heightmap.height(r * math.cos(a), r * math.sin(a))
-				expect(math.abs(h - Heightmap.BENCH_HEIGHT) <= 0.5).toBe(true)
+		end
+		expect(checked > 200).toBe(true)
+	end)
+
+	it("puts noise only outside the boundary fence", function()
+		local insideSame, outsideDiffers = true, 0
+		for x = -250, 250, 10 do
+			for z = -350, 350, 10 do
+				if padDistance(x, z) > 24 then
+					local d = distLine(FENCE, x, z, true)
+					if d > 12 then
+						local a, b = Heightmap.height(x, z, 1), Heightmap.height(x, z, 2)
+						if inPoly(FENCE, x, z) then
+							if a ~= b then
+								insideSame = false
+							end
+						elseif a ~= b then
+							outsideDiffers += 1
+						end
+					end
+				end
+			end
+		end
+		expect(insideSame).toBe(true)
+		expect(outsideDiffers >= 20).toBe(true)
+	end)
+end)
+
+describe("Heightmap lake", function()
+	it("sinks below the water level inside the water polygon, reaching the bed depth in the middle", function()
+		local lowest = math.huge
+		local count = 0
+		for x = -200, -40, 4 do
+			for z = -145, 10, 4 do
+				if
+					inPoly(LAKE_WATER_POLY, x, z)
+					and distLine(LAKE_WATER_POLY, x, z, true) >= 4
+					and padDistance(x, z) > 2
+				then
+					count += 1
+					local h = Heightmap.height(x, z)
+					if not (h < LAKE_WATER_Y) then
+						error(`lake bed {h} at ({x}, {z}) is not below {LAKE_WATER_Y}`)
+					end
+					lowest = math.min(lowest, h)
+					expect(Heightmap.water(x, z)).toBe(LAKE_WATER_Y)
+				end
+			end
+		end
+		expect(count > 100).toBe(true)
+		expect(lowest <= LAKE_BED_Y + 0.5).toBe(true)
+		expect(lowest >= LAKE_BED_Y - 0.5).toBe(true)
+	end)
+
+	it("holds the beach between the polygons at 16 to 18, dry", function()
+		local count = 0
+		for x = -210, -26, 4 do
+			for z = -156, 22, 4 do
+				if
+					inPoly(LAKE_BEACH_POLY, x, z)
+					and not inPoly(LAKE_WATER_POLY, x, z)
+					and distLine(LAKE_WATER_POLY, x, z, true) >= 3
+					and padDistance(x, z) > 6
+					and distLine(CREEK, x, z, false) > 14
+				then
+					count += 1
+					local h = Heightmap.height(x, z)
+					if h < LAKE_WATER_Y - 1 or h > 19 then
+						error(`beach height {h} at ({x}, {z})`)
+					end
+					expect(Heightmap.water(x, z)).toBe(nil)
+				end
+			end
+		end
+		expect(count > 50).toBe(true)
+	end)
+end)
+
+describe("Heightmap.water", function()
+	it("keeps every non-water site's centre dry", function()
+		for _, r in SITES do
+			if r[7] ~= "water" and Heightmap.water(r[2], r[3]) ~= nil then
+				error(`{r[1]} is wet at its centre`)
 			end
 		end
 	end)
 
-	it("lake bed is exactly LAKE_BED within 60 of the lake centre", function()
-		for deg = 0, 355, 30 do
-			local a = math.rad(deg)
-			for _, d in { 0, 20, 40, 60 } do
-				local h = Heightmap.height(Heightmap.LAKE_X + d * math.cos(a), Heightmap.LAKE_Z + d * math.sin(a))
-				expect(h).toBeCloseTo(Heightmap.LAKE_BED, 1e-9)
+	it("runs a channel along the creek, never rising downstream, from about 60 down to about 12", function()
+		local prev = math.huge
+		local wet, total = 0, 0
+		for i = 1, #CREEK - 1 do
+			local a, b = CREEK[i], CREEK[i + 1]
+			local len = math.sqrt((b[1] - a[1]) ^ 2 + (b[2] - a[2]) ^ 2)
+			local steps = math.ceil(len / 6)
+			for k = 0, steps - 1 do
+				local x, z = a[1] + (b[1] - a[1]) * k / steps, a[2] + (b[2] - a[2]) * k / steps
+				if padDistance(x, z) > 2 then
+					total += 1
+					local w = Heightmap.water(x, z)
+					if w ~= nil then
+						wet += 1
+						if w > prev + 0.05 then
+							error(`creek rises to {w} from {prev} at ({x}, {z})`)
+						end
+						prev = w
+					end
+				end
 			end
 		end
+		expect(wet >= total * 0.9).toBe(true)
+		local head = Heightmap.water(CREEK[1][1], CREEK[1][2])
+		local mouth = Heightmap.water(CREEK[#CREEK][1], CREEK[#CREEK][2])
+		expect(head ~= nil and head >= 45 and head <= 75).toBe(true)
+		expect(mouth ~= nil and mouth >= 8 and mouth <= 16).toBe(true)
 	end)
 
-	it("lake is below the water level within 55 of the lake centre", function()
-		for deg = 0, 355, 15 do
-			local a = math.rad(deg)
-			for _, d in { 0, 25, 45, 55 } do
-				local h = Heightmap.height(Heightmap.LAKE_X + d * math.cos(a), Heightmap.LAKE_Z + d * math.sin(a))
-				expect(h < Heightmap.WATER_LEVEL).toBe(true)
-			end
-		end
-	end)
-
-	it("rim is above the bench: ring r = 280 exceeds 60 for every seed", function()
-		for _, seed in SEEDS do
-			for deg = 0, 355, 5 do
-				local a = math.rad(deg)
-				expect(Heightmap.height(280 * math.cos(a), 280 * math.sin(a), seed) > 60).toBe(true)
-			end
-		end
-	end)
-
-	it("rises from the bench to the rim", function()
-		expect(Heightmap.height(0, 280) > Heightmap.height(0, 150)).toBe(true)
-	end)
-
-	it("is seed-sensitive off the bench", function()
-		local differs = 0
-		for i = 1, 20 do
-			local x, z = 150.3 + i * 7.13, 120.7 - i * 3.91
-			if Heightmap.height(x, z, 1) ~= Heightmap.height(x, z, 2) then
-				differs += 1
-			end
-		end
-		expect(differs > 10).toBe(true)
-	end)
-
-	it("is continuous along sample lines", function()
-		for z = -300, 300, 25 do
-			for x = -300, 299, 7 do
-				local a = Heightmap.height(x, z)
-				local b = Heightmap.height(x + 1, z)
-				expect(math.abs(a - b) <= 5).toBe(true)
-			end
-		end
-		for x = -300, 300, 25 do
-			for z = -300, 299, 7 do
-				expect(math.abs(Heightmap.height(x, z) - Heightmap.height(x, z + 1)) <= 5).toBe(true)
+	it("is dry away from the lake and the creek", function()
+		for x = -250, 250, 10 do
+			for z = -350, 350, 10 do
+				if
+					not inPoly(LAKE_BEACH_POLY, x, z)
+					and distLine(CREEK, x, z, false) > 30
+					and distLine(LAKE_BEACH_POLY, x, z, true) > 8
+				then
+					if Heightmap.water(x, z) ~= nil then
+						error(`unexpected water at ({x}, {z})`)
+					end
+				end
 			end
 		end
 	end)
 end)
 
 describe("Heightmap.material", function()
-	it("snow above 135", function()
-		expect(Heightmap.material(136)).toBe("Snow")
-	end)
-	it("rock above 85 up to 135", function()
-		expect(Heightmap.material(135)).toBe("Rock")
-		expect(Heightmap.material(86)).toBe("Rock")
-	end)
-	it("leafy grass above 45 up to 85", function()
-		expect(Heightmap.material(85)).toBe("LeafyGrass")
-		expect(Heightmap.material(46)).toBe("LeafyGrass")
-	end)
-	it("grass from 17 up to 45", function()
-		expect(Heightmap.material(45)).toBe("Grass")
+	it("is sand at the lake bed and the mouth, grass on the meadow, rock on the peaks", function()
+		expect(Heightmap.material(4)).toBe("Sand")
+		expect(Heightmap.material(14)).toBe("Sand")
 		expect(Heightmap.material(20)).toBe("Grass")
-		expect(Heightmap.material(17)).toBe("Grass")
-	end)
-	it("sand below 17", function()
-		expect(Heightmap.material(16.9)).toBe("Sand")
-		expect(Heightmap.material(3)).toBe("Sand")
+		expect(Heightmap.material(30)).toBe("Grass")
+		expect(Heightmap.material(95)).toBe("Rock")
 	end)
 end)

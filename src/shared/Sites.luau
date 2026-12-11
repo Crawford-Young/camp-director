@@ -1,112 +1,230 @@
 --!strict
--- The one table of every position in the camp (studs, camp centre at the origin, lake towards -Z).
+-- Every position in the camp, transcribed from the layout dataset (valley_sites.json beside the concept art in
+-- docs/games/camp-director); the game never reads the JSON. +Z is the valley mouth and the entrance, -Z the
+-- headwall and the summit; -X holds the meadow, athletics and lake, +X the cabin terraces and archery.
+-- y is a site's pad height. yaw turns a building's door (local -Z) like CFrame.Angles(0, yaw, 0): 0 faces -Z,
+-- pi faces +Z. Every yaw is 0 or pi, so each footprint stays the dataset's w x d rectangle.
 
 export type Point = { x: number, z: number }
-export type Site = { id: string, x: number, z: number, water: boolean }
+export type Site = {
+	id: string,
+	label: string,
+	stretch: string,
+	zone: string,
+	kind: string,
+	x: number,
+	z: number,
+	y: number,
+	w: number,
+	d: number,
+	yaw: number?,
+	water: boolean,
+}
+export type Landmark = { id: string, label: string, x: number, z: number, y: number }
 
 local Sites = {}
 
-Sites.GATE = { x = -40, z = -95 } :: Point
-Sites.SPAWN = { x = -20, z = -75 } :: Point
+local NORTH = math.pi -- the door faces +Z
+local SOUTH = 0 -- the door faces -Z
 
-Sites.PADS = {
-	cabin = { x = -34, z = -60 },
-	counselor = { x = -22, z = -60 },
-	rebirth = { x = -10, z = -60 },
-} :: { [string]: Point }
+Sites.BOUNDS = table.freeze({ xMin = -260, xMax = 260, zMin = -360, zMax = 360 })
+
+-- sites[]: id, label, stretch, x, z, y, w, d, kind, then the door's yaw for buildings: each door faces the trail
+-- that reaches the building from the camp side.
+local DATA: { { any } } = {
+	{ "entrance_arch", "Entrance Arch & Gatehouse", "Mouth", 0, 235, 14, 38, 18, "landmark" },
+	{ "parking_bay", "Staff/Visitor Parking", "Mouth", 42, 212, 15, 22, 28, "road" },
+	{ "welcome_bridge", "Welcome Creek Footbridge", "Mouth", 0, 182, 16, 16, 18, "bridge" },
+	{ "flagpole_green", "Flagpole Green + Bell & Map", "Main St", 0, 150, 18, 46, 34, "hub" },
+	{ "camp_office", "Camp Office & Shop Pads", "Main St", 44, 142, 18.5, 32, 24, "building", NORTH },
+	{ "mess_hall", "Mess Hall (10x10 Doors)", "Main St", 0, 85, 21, 44, 32, "building", NORTH },
+	{ "arts_crafts", "Arts & Crafts Pavilion", "Main St", 48, 88, 21, 28, 22, "activity" },
+	{ "snack_shack", "Snack Shack", "Main St", -40, 98, 19.5, 18, 16, "activity" },
+	{ "soccer_pitch", "Soccer Pitch", "Athletic", -168, 118, 18, 92, 62, "court" },
+	{ "basketball_pavilion", "Open Basketball Pavilion", "Athletic", -82, 118, 18, 54, 84, "court" },
+	{ "tennis_court", "Tennis Court", "Athletic", -142, 45, 18, 44, 72, "court" },
+	{ "campfire_ring", "Lakeside Campfire Ring", "Waterfront", -38, 2, 18.5, 30, 30, "activity" },
+	{ "waterfront_dock", "H-Dock + Low Dive + Crib", "Waterfront", -52, -55, 17, 28, 40, "water" },
+	{ "high_dive", "High Dive Tower (S2)", "Waterfront", -88, -95, 16, 16, 16, "water" },
+	{ "water_blob", "Water Blob (S2)", "Waterfront", -122, -72, 16, 18, 26, "water" },
+	{ "waterslide", "Waterslide (S3)", "Waterfront", -68, -122, 20, 24, 40, "water" },
+	{ "lodge_1", "Lodge 1 (38x28)", "Terrace 1", 66, 42, 26, 38, 28, "lodge", NORTH },
+	{ "lodge_2", "Lodge 2 (38x28)", "Terrace 1", 112, 32, 26, 38, 28, "lodge", NORTH },
+	{ "washhouse", "Timber Washhouse", "Terrace 1", 82, 2, 26, 22, 18, "building", NORTH },
+	{ "lodge_3", "Lodge 3 (38x28)", "Terrace 1", 66, -32, 26, 38, 28, "lodge", NORTH },
+	{ "lodge_4", "Lodge 4 (38x28)", "Terrace 1", 112, -40, 26, 38, 28, "lodge", NORTH },
+	{ "stair_a", "Staircase A (#8)", "Terrace 2A", 132, 12, 33, 24, 12, "stair" },
+	{ "cabin_1", "Cabin 1 (3p)", "Terrace 2A", 156, 40, 40, 22, 20, "cabin", SOUTH },
+	{ "cabin_2", "Cabin 2 (3p)", "Terrace 2A", 168, 8, 40, 22, 20, "cabin", NORTH },
+	{ "cabin_3", "Cabin 3 (3p)", "Terrace 2A", 158, -24, 40, 22, 20, "cabin", NORTH },
+	{ "hammocks", "Hammock Grove", "Terrace 2A", 142, 68, 38, 26, 22, "activity" },
+	{ "archery", "Archery (Shoots East -> Berm)", "Side Terrace", 88, -105, 32, 34, 54, "activity" },
+	{ "creek_bridge_upper", "Upper Creek Bridge", "Terrace 2B", 32, -142, 28, 16, 14, "bridge" },
+	{ "stair_b", "Staircase B (#8)", "Terrace 2B", 54, -148, 35, 22, 12, "stair" },
+	{ "cabin_4", "Cabin 4 (3p)", "Terrace 2B", 86, -162, 42, 22, 20, "cabin", NORTH },
+	{ "cabin_5", "Cabin 5 (3p)", "Terrace 2B", 118, -172, 42, 22, 20, "cabin", NORTH },
+	{ "cabin_6", "Cabin 6 (3p)", "Terrace 2B", 94, -196, 42, 22, 20, "cabin", NORTH },
+	{ "guitar_clearing", "Guitar Clearing (S2)", "Terrace 2B", 52, -182, 40, 24, 22, "activity" },
+	{ "stair_c", "Switchback Stairs C (#8)", "Terrace 3", 92, -220, 50, 16, 22, "stair" },
+	{ "cabin_7", "Cabin 7 (3p)", "Terrace 3", 116, -236, 58, 22, 20, "cabin", NORTH },
+	{ "cabin_8", "Cabin 8 (3p)", "Terrace 3", 82, -252, 58, 22, 20, "cabin", NORTH },
+	{ "stargazing", "Summit Stargazing Deck (S3)", "Lookout", 18, -282, 76, 30, 30, "activity" },
+}
+
+local dataset: { Site } = {}
+local list: { Site } = {}
+local byId: { [string]: Site } = {}
+
+local function add(site: Site): Site
+	table.freeze(site)
+	table.insert(list, site)
+	byId[site.id] = site
+	return site
+end
+
+for _, r in DATA do
+	local site: Site = {
+		id = r[1],
+		label = r[2],
+		stretch = r[3],
+		zone = r[3],
+		x = r[4],
+		z = r[5],
+		y = r[6],
+		w = r[7],
+		d = r[8],
+		kind = r[9],
+		yaw = r[10],
+		water = r[9] == "water",
+	}
+	table.insert(dataset, add(site))
+end
+
+-- A spot beside the dataset sites: no pad of its own, standing on the ground of the site it sits in.
+local function spot(id: string, label: string, x: number, z: number, y: number, kind: string): Site
+	return add({
+		id = id,
+		label = label,
+		stretch = "Main St",
+		zone = "Main St",
+		kind = kind,
+		x = x,
+		z = z,
+		y = y,
+		w = 0,
+		d = 0,
+		water = false,
+	})
+end
+
+-- The player spawns on the flagpole green's east side, a few studs from the camp office and its trail.
+local spawn = spot("spawn", "Spawn", 20, 150, byId.flagpole_green.y, "spawn")
+-- Buy pads stand in a row just inside the office's north door.
+local office = byId.camp_office
+local padCabin = spot("pad.cabin", "Cabin Pad", office.x - 8, office.z + 6, office.y, "pad")
+local padCounselor = spot("pad.counselor", "Counselor Pad", office.x, office.z + 6, office.y, "pad")
+local padRebirth = spot("pad.rebirth", "Rebirth Pad", office.x + 8, office.z + 6, office.y, "pad")
+
+local function point(site: Site): Point
+	return table.freeze({ x = site.x, z = site.z })
+end
+
+local function at(id: string): Point
+	return point(byId[id])
+end
+
+Sites.GATE = at("entrance_arch")
+Sites.SPAWN = point(spawn)
+
+Sites.PADS = table.freeze({
+	cabin = point(padCabin),
+	counselor = point(padCounselor),
+	rebirth = point(padRebirth),
+}) :: { [string]: Point }
 
 -- Ids match src/shared/Economy.luau ACTIVITIES.
-Sites.ACTIVITIES = {
-	messHall = { x = 0, z = 0 },
-	campfire = { x = 0, z = -40 },
-	craftHut = { x = -50, z = 45 },
-	hammocks = { x = 55, z = 10 },
-	snackShack = { x = -55, z = 10 },
-	stargazing = { x = 0, z = 50 },
-} :: { [string]: Point }
+Sites.ACTIVITIES = table.freeze({
+	messHall = at("mess_hall"),
+	campfire = at("campfire_ring"),
+	craftHut = at("arts_crafts"),
+	hammocks = at("hammocks"),
+	snackShack = at("snack_shack"),
+	stargazing = at("stargazing"),
+}) :: { [string]: Point }
 
--- Future activities, kept for a later issue.
-Sites.FIELDS = {
-	soccer = { x = -95, z = -20 },
-	basketball = { x = 95, z = -10 },
-	tennis = { x = -85, z = -75 },
-	archery = { x = 120, z = 55 },
-	workout = { x = 70, z = -55 },
-	guitar = { x = -125, z = 50 },
-} :: { [string]: Point }
+-- The dataset has no workout site: the open-air workout station stands on the meadow just south of the
+-- basketball pavilion, with the athletics, off every pad and away from the creek and the lake.
+Sites.FIELDS = table.freeze({
+	soccer = at("soccer_pitch"),
+	basketball = at("basketball_pavilion"),
+	tennis = at("tennis_court"),
+	archery = at("archery"),
+	guitar = at("guitar_clearing"),
+	workout = table.freeze({ x = -82, z = 64 }),
+}) :: { [string]: Point }
 
-Sites.WATERFRONT = {
-	dock = { x = 20, z = -108 },
-	highDive = { x = 70, z = -150 },
-	blob = { x = 20, z = -175 },
-	waterslide = { x = 95, z = -120 },
-} :: { [string]: Point }
+Sites.WATERFRONT = table.freeze({
+	dock = at("waterfront_dock"),
+	highDive = at("high_dive"),
+	blob = at("water_blob"),
+	waterslide = at("waterslide"),
+}) :: { [string]: Point }
 
-local function round(n: number): number
-	return math.floor(n * 10 + 0.5) / 10
+-- 12 ordered cabin slots: lodges 1-4 on terrace 1, then small cabins 1-8 up terraces 2 and 3.
+Sites.CABINS = table.freeze({
+	at("lodge_1"),
+	at("lodge_2"),
+	at("lodge_3"),
+	at("lodge_4"),
+	at("cabin_1"),
+	at("cabin_2"),
+	at("cabin_3"),
+	at("cabin_4"),
+	at("cabin_5"),
+	at("cabin_6"),
+	at("cabin_7"),
+	at("cabin_8"),
+}) :: { Point }
+
+-- car_queue_slots: where arriving cars wait on the county road, first slot nearest the arch.
+Sites.CAR_QUEUE = table.freeze({
+	table.freeze({ x = 5, z = 250 }),
+	table.freeze({ x = 5, z = 272 }),
+	table.freeze({ x = 5, z = 294 }),
+	table.freeze({ x = 5, z = 316 }),
+	table.freeze({ x = 5, z = 338 }),
+}) :: { Point }
+
+-- backcountry_landmarks: points of interest outside the camp.
+Sites.LANDMARKS = table.freeze({
+	table.freeze({ id = "waterfall_pool", label = "Upper Waterfall Pool", x = -34, z = -275, y = 58 }),
+	table.freeze({ id = "boulder_field", label = "Mossy Boulder Field", x = -212, z = -235, y = 64 }),
+	table.freeze({ id = "fire_tower", label = "Old Fire Tower Ridge", x = 195, z = -295, y = 88 }),
+	table.freeze({ id = "pine_hollow", label = "West Pine Hollow", x = -232, z = -60, y = 52 }),
+}) :: { Landmark }
+
+-- Axis-aligned half extents of a site's footprint; a quarter-turned site swaps width and depth.
+function Sites.halves(site: Site): (number, number)
+	if math.abs(math.sin(site.yaw or 0)) > 0.7 then
+		return site.d / 2, site.w / 2
+	end
+	return site.w / 2, site.d / 2
 end
 
--- 12 ordered cabin slots. The 4 lodges use a bearing convention (x = sin, z = cos) around (0, 10):
--- the cos/sin convention would put the 140-degree lodge 7.9 studs from Arts and Crafts.
--- The 8 small cabins use (angle, radius) with x = r*cos, z = r*sin, uphill and away from the lake.
-local function buildCabins(): { Point }
-	local cabins: { Point } = {}
-	for _, deg in { 40, 140, 220, 320 } do
-		local a = math.rad(deg)
-		table.insert(cabins, { x = round(55 * math.sin(a)), z = round(10 + 55 * math.cos(a)) })
-	end
-	local small = {
-		{ 150, 95 },
-		{ 165, 135 },
-		{ 150, 175 },
-		{ 30, 95 },
-		{ 15, 135 },
-		{ 30, 175 },
-		{ 90, 120 },
-		{ 90, 165 },
-	}
-	for _, spec in small do
-		local a = math.rad(spec[1])
-		table.insert(cabins, { x = round(spec[2] * math.cos(a)), z = round(spec[2] * math.sin(a)) })
-	end
-	return cabins
-end
-
-Sites.CABINS = buildCabins()
-
-local function sorted(map: { [string]: Point }): { string }
-	local keys = {}
-	for key in map do
-		table.insert(keys, key)
-	end
-	table.sort(keys)
-	return keys
-end
-
--- Every site flattened with a unique id; water = true only for the waterfront.
+-- Every dataset site plus the spawn and the buy pads, each with a unique id and zone = its stretch.
 function Sites.all(): { Site }
-	local list: { Site } = {}
-	local function add(id: string, p: Point, water: boolean)
-		table.insert(list, { id = id, x = p.x, z = p.z, water = water })
+	return table.clone(list)
+end
+
+-- The pads the height function flattens: every dataset site except the water ones.
+function Sites.flats(): { Site }
+	local out: { Site } = {}
+	for _, site in dataset do
+		if not site.water then
+			table.insert(out, site)
+		end
 	end
-	add("gate", Sites.GATE, false)
-	add("spawn", Sites.SPAWN, false)
-	for _, key in sorted(Sites.PADS) do
-		add(`pad.{key}`, Sites.PADS[key], false)
-	end
-	for _, key in sorted(Sites.ACTIVITIES) do
-		add(`activity.{key}`, Sites.ACTIVITIES[key], false)
-	end
-	for i, p in Sites.CABINS do
-		add(`cabin{i}`, p, false)
-	end
-	for _, key in sorted(Sites.FIELDS) do
-		add(`field.{key}`, Sites.FIELDS[key], false)
-	end
-	for _, key in sorted(Sites.WATERFRONT) do
-		add(`water.{key}`, Sites.WATERFRONT[key], true)
-	end
-	return list
+	return out
 end
 
 return table.freeze(Sites)

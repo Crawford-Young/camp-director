@@ -1,0 +1,358 @@
+--!strict
+-- Paths follow Gemini's reviewed layout dataset (valley_sites.json), embedded as literals (CI has no docs folder).
+local Harness = require("./harness")
+local Heightmap = require("../src/shared/Heightmap")
+local Paths = require("../src/shared/Paths")
+local Scale = require("../src/shared/Scale")
+local Sites = require("../src/shared/Sites")
+
+local describe, it, expect = Harness.describe, Harness.it, Harness.expect
+
+-- sites[]: id, x, z, y, w, d, kind.
+local SITES: { { any } } = {
+	{ "entrance_arch", 0, 235, 14, 38, 18, "landmark" },
+	{ "parking_bay", 42, 212, 15, 22, 28, "road" },
+	{ "welcome_bridge", 0, 182, 16, 16, 18, "bridge" },
+	{ "flagpole_green", 0, 150, 18, 46, 34, "hub" },
+	{ "camp_office", 44, 142, 18.5, 32, 24, "building" },
+	{ "mess_hall", 0, 85, 21, 44, 32, "building" },
+	{ "arts_crafts", 48, 88, 21, 28, 22, "activity" },
+	{ "snack_shack", -40, 98, 19.5, 18, 16, "activity" },
+	{ "soccer_pitch", -168, 118, 18, 92, 62, "court" },
+	{ "basketball_pavilion", -82, 118, 18, 54, 84, "court" },
+	{ "tennis_court", -142, 45, 18, 44, 72, "court" },
+	{ "campfire_ring", -38, 2, 18.5, 30, 30, "activity" },
+	{ "waterfront_dock", -52, -55, 17, 28, 40, "water" },
+	{ "high_dive", -88, -95, 16, 16, 16, "water" },
+	{ "water_blob", -122, -72, 16, 18, 26, "water" },
+	{ "waterslide", -68, -122, 20, 24, 40, "water" },
+	{ "lodge_1", 66, 42, 26, 38, 28, "lodge" },
+	{ "lodge_2", 112, 32, 26, 38, 28, "lodge" },
+	{ "washhouse", 82, 2, 26, 22, 18, "building" },
+	{ "lodge_3", 66, -32, 26, 38, 28, "lodge" },
+	{ "lodge_4", 112, -40, 26, 38, 28, "lodge" },
+	{ "stair_a", 132, 12, 33, 24, 12, "stair" },
+	{ "cabin_1", 156, 40, 40, 22, 20, "cabin" },
+	{ "cabin_2", 168, 8, 40, 22, 20, "cabin" },
+	{ "cabin_3", 158, -24, 40, 22, 20, "cabin" },
+	{ "hammocks", 142, 68, 38, 26, 22, "activity" },
+	{ "archery", 88, -105, 32, 34, 54, "activity" },
+	{ "creek_bridge_upper", 32, -142, 28, 16, 14, "bridge" },
+	{ "stair_b", 54, -148, 35, 22, 12, "stair" },
+	{ "cabin_4", 86, -162, 42, 22, 20, "cabin" },
+	{ "cabin_5", 118, -172, 42, 22, 20, "cabin" },
+	{ "cabin_6", 94, -196, 42, 22, 20, "cabin" },
+	{ "guitar_clearing", 52, -182, 40, 24, 22, "activity" },
+	{ "stair_c", 92, -220, 50, 16, 22, "stair" },
+	{ "cabin_7", 116, -236, 58, 22, 20, "cabin" },
+	{ "cabin_8", 82, -252, 58, 22, 20, "cabin" },
+	{ "stargazing", 18, -282, 76, 30, 30, "activity" },
+}
+
+local CREEK: { { number } } = {
+	{ -12, -242 },
+	{ -18, -195 },
+	{ -34, -155 },
+	{ -62, -128 },
+	{ -55, -55 },
+	{ -46, 5 },
+	{ -30, 48 },
+	{ -26, 115 },
+	{ -26, 182 },
+	{ -28, 240 },
+	{ -36, 358 },
+}
+
+local COUNTY_ROAD = { zMin = 232, zMax = 360, width = 24 }
+local LOOP_OUTER = { cx = 0, cz = 208, rx = 32, rz = 24 }
+local MAIN_STREET: { { any } } = {
+	{ 14, { { 0, 188 }, { 0, 85 } } },
+	{ 10, { { 0, 85 }, { -2, 15 }, { -24, 4 } } },
+}
+local TRAILS: { { any } } = {
+	{ 8, { { 0, 145 }, { 44, 142 } } },
+	{ 8, { { 0, 110 }, { -82, 118 }, { -168, 118 } } },
+	{ 8, { { -82, 118 }, { -115, 72 }, { -142, 45 } } },
+	{ 8, { { 0, 85 }, { 48, 88 } } },
+	{ 8, { { 0, 95 }, { -40, 98 } } },
+	{ 8, { { -24, 4 }, { -38, 2 } } },
+	{ 8, { { -38, 2 }, { -44, -55 } } },
+	{ 8, { { -44, -55 }, { -52, -98 }, { -68, -122 } } },
+	{ 8, { { 22, 72 }, { 58, 50 }, { 66, 42 } } },
+	{ 8, { { 66, 42 }, { 112, 32 } } },
+	{ 8, { { 66, 42 }, { 82, 2 }, { 66, -32 }, { 112, -40 } } },
+	{ 8, { { 82, 2 }, { 122, 12 }, { 148, 12 } } },
+	{ 8, { { 156, 40 }, { 168, 8 }, { 158, -24 } } },
+	{ 8, { { 142, 68 }, { 156, 40 } } },
+	{ 8, { { 66, -32 }, { 68, -72 }, { 82, -105 } } },
+	{ 8, { { 68, -72 }, { 32, -112 }, { 32, -142 }, { 52, -148 } } },
+	{ 8, { { 58, -152 }, { 86, -162 }, { 118, -172 } } },
+	{ 8, { { 86, -162 }, { 94, -196 } } },
+	{ 8, { { 86, -162 }, { 52, -182 } } },
+	{ 8, { { 94, -196 }, { 92, -220 }, { 116, -236 }, { 82, -252 }, { 46, -274 }, { 18, -282 } } },
+}
+
+-- Dataset trail segments whose pad-to-pad ground run is shorter than rise / 0.35: no path on bare ground can hold
+-- WALK_GRADE_MAX there, so the grade rule is not asserted on them (a stairs flight must carry the climb). ax, az, bx, bz.
+local STEEP: { { number } } = {
+	{ 32, -142, 52, -148 }, -- creek_bridge_upper (28) to stair_b (35): run 3.5, needs 20
+	{ 58, -152, 86, -162 }, -- stair_b (35) to cabin_4 (42): run 13, needs 20
+	{ 94, -196, 92, -220 }, -- cabin_6 (42) to stair_c (50): run 3.5, needs 22.9
+	{ 92, -220, 116, -236 }, -- stair_c (50) to cabin_7 (58): run 6.5, needs 22.9
+	{ 82, -252, 46, -274 }, -- cabin_8 (58) to stargazing (76): run 43.7, needs 51.4
+	{ 46, -274, 18, -282 },
+}
+
+-- The dataset's water_blob sits 72.7 studs from every dataset path (limit for water sites is 40): not asserted.
+local UNREACHED_BY_DATASET = { water_blob = true }
+
+type Seg = Paths.Segment
+
+local function length(s: Seg): number
+	return math.sqrt((s.b.x - s.a.x) ^ 2 + (s.b.z - s.a.z) ^ 2)
+end
+
+local function hasPair(ax: number, az: number, bx: number, bz: number, width: number): Seg?
+	for _, s in Paths.SEGMENTS do
+		local fwd = s.a.x == ax and s.a.z == az and s.b.x == bx and s.b.z == bz
+		local back = s.a.x == bx and s.a.z == bz and s.b.x == ax and s.b.z == az
+		if (fwd or back) and s.width == width then
+			return s
+		end
+	end
+	return nil
+end
+
+local function isSteep(s: Seg): boolean
+	for _, p in STEEP do
+		local fwd = s.a.x == p[1] and s.a.z == p[2] and s.b.x == p[3] and s.b.z == p[4]
+		local back = s.a.x == p[3] and s.a.z == p[4] and s.b.x == p[1] and s.b.z == p[2]
+		if fwd or back then
+			return true
+		end
+	end
+	return false
+end
+
+local function creekDistance(x: number, z: number): number
+	local best = math.huge
+	for i = 1, #CREEK - 1 do
+		local a, b = CREEK[i], CREEK[i + 1]
+		local dx, dz = b[1] - a[1], b[2] - a[2]
+		local t = math.clamp(((x - a[1]) * dx + (z - a[2]) * dz) / (dx * dx + dz * dz), 0, 1)
+		best = math.min(best, math.sqrt((x - a[1] - t * dx) ^ 2 + (z - a[2] - t * dz) ^ 2))
+	end
+	return best
+end
+
+-- Ground grade every 4 studs, skipping samples in water or beside the creek (crossed by a ford or footbridge).
+local function gradePasses(s: Seg): boolean
+	local len = length(s)
+	local steps = math.max(1, math.ceil(len / 4))
+	local prevH, prevT, prevSkip = nil :: number?, 0, true
+	for k = 0, steps do
+		local t = k / steps
+		local x, z = s.a.x + (s.b.x - s.a.x) * t, s.a.z + (s.b.z - s.a.z) * t
+		local skip = Heightmap.water(x, z) ~= nil or creekDistance(x, z) <= 12
+		local h = Heightmap.height(x, z)
+		if prevH ~= nil and not skip and not prevSkip then
+			local run = (t - prevT) * len
+			if math.abs(h - prevH) / run > Scale.WALK_GRADE_MAX + 1e-9 then
+				return false
+			end
+		end
+		prevH, prevT, prevSkip = h, t, skip
+	end
+	return true
+end
+
+local function stairsPass(s: Seg): boolean
+	local rise = math.abs(Heightmap.height(s.b.x, s.b.z) - Heightmap.height(s.a.x, s.a.z))
+	return rise / length(s) <= 0.5 + 1e-9
+end
+
+local function walkable(s: Seg): boolean
+	if s.kind == "stairs" then
+		return stairsPass(s)
+	end
+	return gradePasses(s)
+end
+
+describe("Paths transcribe the dataset", function()
+	it("has the county road, 24 wide from z 232 to 360", function()
+		local found = false
+		for _, s in Paths.SEGMENTS do
+			local zs = { s.a.z, s.b.z }
+			if
+				s.kind == "road"
+				and s.width == COUNTY_ROAD.width
+				and math.min(zs[1], zs[2]) == COUNTY_ROAD.zMin
+				and math.max(zs[1], zs[2]) == COUNTY_ROAD.zMax
+				and s.a.x == 0
+				and s.b.x == 0
+			then
+				found = true
+			end
+		end
+		expect(found).toBe(true)
+	end)
+
+	it("rings the drop-off loop with at least 8 drive segments about 16 wide", function()
+		local count = 0
+		local quadrants = { false, false, false, false }
+		for _, s in Paths.SEGMENTS do
+			if s.kind == "drive" and s.width >= 14 and s.width <= 18 then
+				local inRing = true
+				for _, p in { s.a, s.b } do
+					local u, v = (p.x - LOOP_OUTER.cx) / LOOP_OUTER.rx, (p.z - LOOP_OUTER.cz) / LOOP_OUTER.rz
+					local r = math.sqrt(u * u + v * v)
+					if r < 0.35 or r > 1.05 then
+						inRing = false
+					end
+					quadrants[(if p.x < LOOP_OUTER.cx then 1 else 2) + (if p.z < LOOP_OUTER.cz then 0 else 2)] = true
+				end
+				if inRing then
+					count += 1
+				end
+			end
+		end
+		expect(count >= 8).toBe(true)
+		for _, q in quadrants do
+			expect(q).toBe(true)
+		end
+	end)
+
+	it("has every main street pair as a street segment of its width", function()
+		for _, m in MAIN_STREET do
+			for i = 1, #m[2] - 1 do
+				local a, b = m[2][i], m[2][i + 1]
+				local s = hasPair(a[1], a[2], b[1], b[2], m[1])
+				if s == nil then
+					error(`no street segment ({a[1]}, {a[2]}) to ({b[1]}, {b[2]}) width {m[1]}`)
+				end
+				expect(s.kind).toBe("street")
+			end
+		end
+	end)
+
+	it("has every trail point pair as a segment 8 wide", function()
+		for ti, tr in TRAILS do
+			for i = 1, #tr[2] - 1 do
+				local a, b = tr[2][i], tr[2][i + 1]
+				local s = hasPair(a[1], a[2], b[1], b[2], Scale.FOOTPATH_WIDTH)
+				if s == nil then
+					error(`trail {ti}: no segment ({a[1]}, {a[2]}) to ({b[1]}, {b[2]})`)
+				end
+				expect(s.kind ~= "road" and s.kind ~= "drive").toBe(true)
+			end
+		end
+	end)
+end)
+
+describe("Paths.SEGMENTS", function()
+	it("is one connected network reachable from the spawn", function()
+		local reach = Paths.reachable()
+		for i, s in Paths.SEGMENTS do
+			if not reach[i] then
+				error(`segment {i} ({s.kind}, ({s.a.x}, {s.a.z}) to ({s.b.x}, {s.b.z})) is unreachable`)
+			end
+		end
+	end)
+
+	it("serves every non-water site centre within max(w, d) / 2 + 12 of a segment, water sites within 40", function()
+		for _, r in SITES do
+			if not UNREACHED_BY_DATASET[r[1]] then
+				local _, d = Paths.nearest({ x = r[2], z = r[3] })
+				local limit = if r[7] == "water" then 40 else math.max(r[5], r[6]) / 2 + 12
+				if d > limit then
+					error(`{r[1]} is {d} from the nearest path, limit {limit}`)
+				end
+			end
+		end
+	end)
+
+	it("keeps bare-ground segments walkable: grade <= WALK_GRADE_MAX sampled every 4 studs", function()
+		for i, s in Paths.SEGMENTS do
+			if s.kind ~= "stairs" and not isSteep(s) and not gradePasses(s) then
+				error(`segment {i} ({s.kind}, ({s.a.x}, {s.a.z}) to ({s.b.x}, {s.b.z})) is steeper than the walk grade`)
+			end
+		end
+	end)
+
+	it("keeps every stairs segment within the 1:2 step slope", function()
+		for i, s in Paths.SEGMENTS do
+			if s.kind == "stairs" and not stairsPass(s) then
+				error(`stairs {i} rises more than 0.5 per stud of run`)
+			end
+		end
+	end)
+
+	it("reaches every site, terrace and the lookout by stairs or paths whose grade passes", function()
+		local start = Paths.nearest(Sites.SPAWN)
+		local ok: { boolean } = {}
+		for i, s in Paths.SEGMENTS do
+			ok[i] = walkable(s)
+		end
+		local seen: { [number]: boolean } = { [start] = true }
+		local queue = { start }
+		while #queue > 0 do
+			local i = table.remove(queue) :: number
+			for j, s in Paths.SEGMENTS do
+				if not seen[j] and ok[j] and Paths.touches(Paths.SEGMENTS[i], s) then
+					seen[j] = true
+					table.insert(queue, j)
+				end
+			end
+		end
+		for _, r in SITES do
+			if r[7] ~= "water" then
+				local best = math.huge
+				local limit = math.max(r[5], r[6]) / 2 + 12
+				for i, s in Paths.SEGMENTS do
+					if seen[i] then
+						best = math.min(best, Paths.pointToSegment(r[2], r[3], s.a, s.b))
+					end
+				end
+				if best > limit then
+					error(
+						`{r[1]} (y {r[4]}) has no walkable route: nearest walkable segment {best} away, limit {limit}`
+					)
+				end
+			end
+		end
+	end)
+end)
+
+describe("Paths.touches", function()
+	local function seg(ax: number, az: number, bx: number, bz: number, width: number): Seg
+		return { kind = "path", a = { x = ax, z = az }, b = { x = bx, z = bz }, width = width }
+	end
+
+	it("is true for crossing, T-joined and near-parallel segments", function()
+		expect(Paths.touches(seg(-10, 0, 10, 0, 8), seg(0, -10, 0, 10, 8))).toBe(true)
+		expect(Paths.touches(seg(0, 0, 10, 0, 8), seg(10, 0, 10, 20, 8))).toBe(true)
+		expect(Paths.touches(seg(0, 0, 20, 0, 8), seg(0, 7, 20, 7, 8))).toBe(true)
+	end)
+
+	it("is false once the centrelines are further than the half widths", function()
+		expect(Paths.touches(seg(0, 0, 20, 0, 8), seg(0, 9, 20, 9, 8))).toBe(false)
+		expect(Paths.touches(seg(0, 0, 10, 0, 8), seg(30, 0, 40, 0, 8))).toBe(false)
+	end)
+
+	it("is symmetric and counts the wider road", function()
+		local road = seg(0, 0, 20, 0, 24)
+		local path = seg(0, 15, 20, 15, 8)
+		expect(Paths.touches(road, path)).toBe(true)
+		expect(Paths.touches(path, road)).toBe(true)
+	end)
+end)
+
+describe("Paths.nearest", function()
+	it("returns a segment index and zero distance on each midpoint", function()
+		for _, s in Paths.SEGMENTS do
+			local idx, d = Paths.nearest({ x = (s.a.x + s.b.x) / 2, z = (s.a.z + s.b.z) / 2 })
+			expect(d).toBeCloseTo(0, 1e-6)
+			expect(Paths.SEGMENTS[idx] ~= nil).toBe(true)
+		end
+	end)
+end)
