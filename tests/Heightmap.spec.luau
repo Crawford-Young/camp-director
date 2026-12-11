@@ -3,6 +3,7 @@
 -- docs folder). Cross-site properties the dataset itself violates are not asserted: see the skip rules inline.
 local Harness = require("./harness")
 local Heightmap = require("../src/shared/Heightmap")
+local Paths = require("../src/shared/Paths")
 local Sites = require("../src/shared/Sites")
 
 local describe, it, expect = Harness.describe, Harness.it, Harness.expect
@@ -11,7 +12,7 @@ local describe, it, expect = Harness.describe, Harness.it, Harness.expect
 local SITES: { { any } } = {
 	{ "entrance_arch", 0, 235, 14, 38, 18, "landmark" },
 	{ "parking_bay", 42, 212, 15, 22, 28, "road" },
-	{ "welcome_bridge", 0, 182, 16, 16, 18, "bridge" },
+	{ "welcome_bridge", -26.5, 112.5, 18, 16, 10, "bridge" },
 	{ "flagpole_green", 0, 150, 18, 46, 34, "hub" },
 	{ "camp_office", 44, 142, 18.5, 32, 24, "building" },
 	{ "mess_hall", 0, 85, 21, 44, 32, "building" },
@@ -36,7 +37,7 @@ local SITES: { { any } } = {
 	{ "cabin_3", 158, -24, 40, 22, 20, "cabin" },
 	{ "hammocks", 142, 68, 38, 26, 22, "activity" },
 	{ "archery", 88, -105, 32, 34, 54, "activity" },
-	{ "creek_bridge_upper", 32, -142, 28, 16, 14, "bridge" },
+	{ "creek_bridge_upper", -26.5, 97, 19.5, 7, 10, "bridge" },
 	{ "stair_b", 54, -148, 35, 22, 12, "stair" },
 	{ "cabin_4", 86, -162, 42, 22, 20, "cabin" },
 	{ "cabin_5", 118, -172, 42, 22, 20, "cabin" },
@@ -97,13 +98,15 @@ local CREEK: { { number } } = {
 	{ -34, -155 },
 	{ -62, -128 },
 	{ -55, -55 },
-	{ -46, 5 },
+	{ -60, 9 },
+	{ -60, 24 },
 	{ -30, 48 },
 	{ -26, 115 },
 	{ -26, 182 },
 	{ -28, 240 },
 	{ -36, 358 },
 }
+local CREEK_HALF = 3 -- the creek's water reaches this far each side of its centreline
 local WATERFALL: { { number } } = {
 	{ -16, -245 },
 	{ -6, -245 },
@@ -179,11 +182,11 @@ local function distLine(pts: Poly, x: number, z: number, closed: boolean): numbe
 	return best
 end
 
--- Distance from a point to a site's pad, measured with the larger half extent so a quarter turn cannot matter.
+-- Distance from a point to a site's pad (bridges span the creek, unflattened), measured with the larger half extent so a quarter turn cannot matter.
 local function padDistance(x: number, z: number): number
 	local best = math.huge
 	for _, r in SITES do
-		if r[7] ~= "water" then
+		if r[7] ~= "water" and r[7] ~= "bridge" then
 			local half = math.max(r[5], r[6]) / 2
 			local dx = math.max(math.abs(x - r[2]) - half, 0)
 			local dz = math.max(math.abs(z - r[3]) - half, 0)
@@ -240,13 +243,13 @@ describe("Heightmap.noise", function()
 end)
 
 describe("Heightmap.height", function()
-	it("is flat at each non-water site's dataset y across its pad", function()
+	it("is flat at each non-water, non-bridge site's dataset y across its pad", function()
 		local flats: { [string]: Sites.Site } = {}
 		for _, s in Sites.flats() do
 			flats[norm(s.id)] = s
 		end
 		for _, r in SITES do
-			if r[7] ~= "water" then
+			if r[7] ~= "water" and r[7] ~= "bridge" then
 				local s: any = flats[norm(r[1])]
 				if s == nil then
 					error(`{r[1]} is not a flat`)
@@ -396,41 +399,89 @@ describe("Heightmap lake", function()
 end)
 
 describe("Heightmap.water", function()
-	it("keeps every non-water site's centre dry", function()
+	it("keeps every non-water, non-bridge site's centre dry", function()
 		for _, r in SITES do
-			if r[7] ~= "water" and Heightmap.water(r[2], r[3]) ~= nil then
+			if r[7] ~= "water" and r[7] ~= "bridge" and Heightmap.water(r[2], r[3]) ~= nil then
 				error(`{r[1]} is wet at its centre`)
 			end
 		end
 	end)
 
-	it("runs a channel along the creek, never rising downstream, from about 60 down to about 12", function()
-		local prev = math.huge
-		local wet, total = 0, 0
-		for i = 1, #CREEK - 1 do
-			local a, b = CREEK[i], CREEK[i + 1]
-			local len = math.sqrt((b[1] - a[1]) ^ 2 + (b[2] - a[2]) ^ 2)
-			local steps = math.ceil(len / 6)
-			for k = 0, steps - 1 do
-				local x, z = a[1] + (b[1] - a[1]) * k / steps, a[2] + (b[2] - a[2]) * k / steps
-				if padDistance(x, z) > 2 then
-					total += 1
+	it(
+		"runs a channel along the creek, wet throughout and never rising downstream, from about 60 to about 12",
+		function()
+			local prev = math.huge
+			for i = 1, #CREEK - 1 do
+				local a, b = CREEK[i], CREEK[i + 1]
+				local len = math.sqrt((b[1] - a[1]) ^ 2 + (b[2] - a[2]) ^ 2)
+				local steps = math.ceil(len / 2)
+				for k = 0, steps - 1 do
+					local x, z = a[1] + (b[1] - a[1]) * k / steps, a[2] + (b[2] - a[2]) * k / steps
 					local w = Heightmap.water(x, z)
-					if w ~= nil then
-						wet += 1
-						if w > prev + 0.05 then
-							error(`creek rises to {w} from {prev} at ({x}, {z})`)
-						end
-						prev = w
+					if w == nil then
+						error(`creek is dry at ({x}, {z})`)
+					elseif w > prev + 0.05 then
+						error(`creek rises to {w} from {prev} at ({x}, {z})`)
+					end
+					prev = w
+				end
+			end
+			local head = Heightmap.water(CREEK[1][1], CREEK[1][2])
+			local mouth = Heightmap.water(CREEK[#CREEK][1], CREEK[#CREEK][2])
+			expect(head ~= nil and head >= 45 and head <= 75).toBe(true)
+			expect(mouth ~= nil and mouth >= 8 and mouth <= 16).toBe(true)
+		end
+	)
+
+	it("keeps every flattened pad off the creek's channel", function()
+		for _, site in Sites.flats() do
+			local hx, hz = Sites.halves(site)
+			for i = 1, #CREEK - 1 do
+				local a, b = CREEK[i], CREEK[i + 1]
+				local steps = math.ceil(math.sqrt((b[1] - a[1]) ^ 2 + (b[2] - a[2]) ^ 2))
+				for k = 0, steps do
+					local x, z = a[1] + (b[1] - a[1]) * k / steps, a[2] + (b[2] - a[2]) * k / steps
+					local dx = math.max(math.abs(x - site.x) - hx, 0)
+					local dz = math.max(math.abs(z - site.z) - hz, 0)
+					if math.sqrt(dx * dx + dz * dz) < CREEK_HALF and not inPoly(LAKE_WATER_POLY, x, z) then
+						error(`{site.id}'s pad reaches the creek channel at ({x}, {z})`)
 					end
 				end
 			end
 		end
-		expect(wet >= total * 0.9).toBe(true)
-		local head = Heightmap.water(CREEK[1][1], CREEK[1][2])
-		local mouth = Heightmap.water(CREEK[#CREEK][1], CREEK[#CREEK][2])
-		expect(head ~= nil and head >= 45 and head <= 75).toBe(true)
-		expect(mouth ~= nil and mouth >= 8 and mouth <= 16).toBe(true)
+	end)
+
+	it("bridges every built path's creek crossing, and puts creek water under every bridge's middle", function()
+		local bridges: { Sites.Site } = {}
+		for _, s in Sites.all() do
+			if s.kind == "bridge" then
+				table.insert(bridges, s)
+				if Heightmap.water(s.x, s.z) == nil then
+					error(`{s.id} stands on dry ground at ({s.x}, {s.z})`)
+				end
+			end
+		end
+		expect(#bridges >= 1).toBe(true)
+		local crossings = 0
+		for _, s in Paths.BUILT do
+			local dx, dz = s.b.x - s.a.x, s.b.z - s.a.z
+			local n = math.max(1, math.ceil(math.sqrt(dx * dx + dz * dz) / 0.5))
+			for k = 0, n do
+				local x, z = s.a.x + dx * k / n, s.a.z + dz * k / n
+				if Heightmap.water(x, z) ~= nil and not inPoly(LAKE_WATER_POLY, x, z) then
+					crossings += 1
+					local covered = false
+					for _, b in bridges do
+						local hx, hz = Sites.halves(b)
+						covered = covered or (math.abs(x - b.x) <= hx and math.abs(z - b.z) <= hz)
+					end
+					if not covered then
+						error(`{s.kind} crosses creek water at ({x}, {z}) with no bridge`)
+					end
+				end
+			end
+		end
+		expect(crossings > 0).toBe(true)
 	end)
 
 	it("is dry away from the lake and the creek", function()
@@ -443,6 +494,70 @@ describe("Heightmap.water", function()
 				then
 					if Heightmap.water(x, z) ~= nil then
 						error(`unexpected water at ({x}, {z})`)
+					end
+				end
+			end
+		end
+	end)
+end)
+
+describe("Heightmap door aprons", function()
+	local function siteOf(id: string): Sites.Site
+		for _, s in Sites.all() do
+			if s.id == id then
+				return s
+			end
+		end
+		error(`no site {id}`)
+	end
+
+	it("holds every walk-in's door approach point at its pad height", function()
+		expect(#Paths.DOORS).toBe(16)
+		for _, d in Paths.DOORS do
+			local site = siteOf(d.id)
+			local h = Heightmap.height(d.approach.x, d.approach.z)
+			if math.abs(h - site.y) > 0.75 then
+				error(`{d.id}'s approach is at {h}, its pad at {site.y}`)
+			end
+		end
+	end)
+
+	-- Door stubs Paths joins to a pad on another terrace closer than rise / 0.35: no ground can hold the walk grade
+	-- there (a routing fix in Paths, not a terrain one), so it is not asserted on them.
+	local STEEP_STUBS: { [string]: boolean } = {
+		lodge_2 = true, -- the apron (26) to the hammock grove's pad (38): about 19 studs between them
+		cabin_8 = true, -- the apron (58) to staircase C's pad (50): about 4.5 studs between them
+	}
+
+	it("keeps every door stub at the walk grade beyond the apron", function()
+		for _, d in Paths.DOORS do
+			local site = siteOf(d.id)
+			if STEEP_STUBS[d.id] then
+				continue
+			end
+			-- The apron: the pad's width on the door side, from the pad out to the approach point.
+			local fx, fz = d.approach.x - site.x, d.approach.z - site.z
+			local reach = math.sqrt(fx * fx + fz * fz)
+			fx, fz = fx / reach, fz / reach
+			local hx, hz = Sites.halves(site)
+			local halfWidth = math.abs(fz) * hx + math.abs(fx) * hz
+			local function inApron(x: number, z: number): boolean
+				local along = (x - site.x) * fx + (z - site.z) * fz
+				local across = math.abs((x - site.x) * fz - (z - site.z) * fx)
+				return along <= reach + 0.01 and across <= halfWidth
+			end
+			for _, l in d.segments do
+				local dx, dz = l.b.x - l.a.x, l.b.z - l.a.z
+				local len = math.sqrt(dx * dx + dz * dz)
+				local n = math.max(1, math.ceil(len))
+				for k = 0, n - 1 do
+					local x0, z0 = l.a.x + dx * k / n, l.a.z + dz * k / n
+					local x1, z1 = l.a.x + dx * (k + 1) / n, l.a.z + dz * (k + 1) / n
+					if not (inApron(x0, z0) and inApron(x1, z1)) then
+						local grade = math.abs(Heightmap.height(x1, z1) - Heightmap.height(x0, z0)) / (len / n)
+						if grade > 0.35 + 1e-6 then
+							error(`{d.id}'s door stub climbs {grade} at ({x0}, {z0})`)
+						end
 					end
 				end
 			end

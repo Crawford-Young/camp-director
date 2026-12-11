@@ -13,7 +13,7 @@ local describe, it, expect = Harness.describe, Harness.it, Harness.expect
 local SITES: { { any } } = {
 	{ "entrance_arch", 0, 235, 14, 38, 18, "landmark" },
 	{ "parking_bay", 42, 212, 15, 22, 28, "road" },
-	{ "welcome_bridge", 0, 182, 16, 16, 18, "bridge" },
+	{ "welcome_bridge", -26.5, 112.5, 18, 16, 10, "bridge" },
 	{ "flagpole_green", 0, 150, 18, 46, 34, "hub" },
 	{ "camp_office", 44, 142, 18.5, 32, 24, "building" },
 	{ "mess_hall", 0, 85, 21, 44, 32, "building" },
@@ -38,7 +38,7 @@ local SITES: { { any } } = {
 	{ "cabin_3", 158, -24, 40, 22, 20, "cabin" },
 	{ "hammocks", 142, 68, 38, 26, 22, "activity" },
 	{ "archery", 88, -105, 32, 34, 54, "activity" },
-	{ "creek_bridge_upper", 32, -142, 28, 16, 14, "bridge" },
+	{ "creek_bridge_upper", -26.5, 97, 19.5, 7, 10, "bridge" },
 	{ "stair_b", 54, -148, 35, 22, 12, "stair" },
 	{ "cabin_4", 86, -162, 42, 22, 20, "cabin" },
 	{ "cabin_5", 118, -172, 42, 22, 20, "cabin" },
