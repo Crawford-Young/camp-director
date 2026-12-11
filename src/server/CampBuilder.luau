@@ -48,6 +48,7 @@ local FLOOR = Color3.fromRGB(150, 98, 56) -- a warm oak floor
 local WALL = Color3.fromRGB(196, 150, 104) -- honey pine walls, lighter than the floor
 local CEILING = Color3.fromRGB(232, 214, 186) -- a pale ceiling that throws the lights back down
 local LAMP = Color3.fromRGB(255, 214, 160)
+local FLOOR_CUT = 3 -- studs of terrain cut away below a shell floor's top
 local ROOF = Color3.fromRGB(112, 56, 44)
 local STONE = Color3.fromRGB(128, 128, 122)
 local PAINT = Color3.fromRGB(240, 240, 232)
@@ -289,7 +290,11 @@ local function building(
 		then Greybox.pavilion(spec.width, spec.depth, spec.ceiling)
 		else Greybox.building(spec.width, spec.depth, spec.ceiling, spec.door)
 	-- No ground pokes up through the floor or into the room.
-	TerrainBuilder.clear(origin * CFrame.new(0, spec.ceiling / 2, 0), Vector3.new(spec.width, spec.ceiling, spec.depth))
+	-- Terrain voxels are 4 studs: start the cut FLOOR_CUT under the floor top or grass shows through the planks.
+	TerrainBuilder.clear(
+		origin * CFrame.new(0, (spec.ceiling - FLOOR_CUT) / 2, 0),
+		Vector3.new(spec.width, spec.ceiling + FLOOR_CUT, spec.depth)
+	)
 	local parts = place(parent, boxes, origin)
 	if not spec.open then
 		-- Warm ceiling lights so the furniture reads at any time of day.
@@ -300,7 +305,7 @@ local function building(
 			attachment.Parent = parts.Ceiling
 			local light = Instance.new("PointLight")
 			light.Range = Greybox.LIGHT_RANGE
-			light.Brightness = 1.5
+			light.Brightness = 0.35
 			light.Color = LAMP
 			light.Shadows = false
 			light.Parent = attachment
