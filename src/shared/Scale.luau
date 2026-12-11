@@ -10,17 +10,10 @@ export type Pad = { width: number, depth: number }
 
 local Scale = {}
 
-Scale.CHARACTER_HEIGHT = 5.5
-Scale.CHARACTER_WIDTH = 2
-Scale.WALK_SPEED = 16
-Scale.TRAIL_SHOES_SPEED = 20
-Scale.TRAIL_RUNNER_SPEED = 25.6
-
 Scale.DOOR_SINGLE = table.freeze({ width = 6, height = 9 }) :: DoorSize
 Scale.DOOR_DOUBLE = table.freeze({ width = 10, height = 10 }) :: DoorSize
 
 Scale.CABIN_WALL_PLATE = 12
-Scale.CABIN_RIDGE = 16
 Scale.MESS_HALL_CEILING = 20
 Scale.PAVILION_CEILING = 24
 
@@ -37,7 +30,6 @@ Scale.STEPS_PER_FLIGHT_MAX = 12
 Scale.LODGE_PAD = table.freeze({ width = 38, depth = 28 }) :: Pad
 Scale.SMALL_CABIN_PAD = table.freeze({ width = 22, depth = 20 }) :: Pad
 Scale.SMALL_CABIN_INSIDE = table.freeze({ width = 20, depth = 16 }) :: Pad
-Scale.PORCH_DEPTH = 4
 Scale.WALL = 1 -- wall, floor and roof thickness
 Scale.WALK_GRADE_MAX = 0.35 -- rise per run a player walks on bare ground along a path
 
@@ -56,10 +48,6 @@ Scale.BUILDINGS = table.freeze({
 
 function Scale.doorSize(door: Door): DoorSize
 	return if door == "double" then Scale.DOOR_DOUBLE else Scale.DOOR_SINGLE
-end
-
-function Scale.walkSeconds(distance: number): number
-	return distance / Scale.WALK_SPEED
 end
 
 return table.freeze(Scale)

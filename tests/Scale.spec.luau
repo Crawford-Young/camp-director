@@ -9,13 +9,9 @@ local describe, it, expect = Harness.describe, Harness.it, Harness.expect
 -- meta.scale_rules, numbers only (the dataset writes sizes as "6x9", "38x28", ...).
 local RULES = {
 	character_height = 5.5,
-	walk_speed = 16,
-	trail_shoes_speed = 20,
-	trail_runner_speed = 25.6,
 	door_single = { 6, 9 },
 	door_double = { 10, 10 },
 	cabin_wall_plate = 12,
-	cabin_gable_ridge = 16,
 	mess_hall_ceiling = 20,
 	pavilion_ceiling = 24,
 	main_street_width = 14,
@@ -40,15 +36,10 @@ local function dims(t: any): (number, number)
 	return t[1] or t.width or t.w, t[2] or t.depth or t.d
 end
 
-describe("Scale constants", function()
-	it("pins the dataset's character and speed numbers", function()
-		expect(Scale.CHARACTER_HEIGHT).toBe(RULES.character_height)
-		expect(Scale.CHARACTER_WIDTH).toBe(2)
-		expect(Scale.WALK_SPEED).toBe(RULES.walk_speed)
-		expect(Scale.TRAIL_SHOES_SPEED).toBe(RULES.trail_shoes_speed)
-		expect(Scale.TRAIL_RUNNER_SPEED).toBe(RULES.trail_runner_speed)
-	end)
+-- The character a door must let through (Roblox's default R15 size, the dataset's character_height).
+local CHARACTER_WIDTH = 2
 
+describe("Scale constants", function()
 	it("pins the doors", function()
 		expect(Scale.DOOR_SINGLE.width).toBe(RULES.door_single[1])
 		expect(Scale.DOOR_SINGLE.height).toBe(RULES.door_single[2])
@@ -58,7 +49,6 @@ describe("Scale constants", function()
 
 	it("pins the building heights", function()
 		expect(Scale.CABIN_WALL_PLATE).toBe(RULES.cabin_wall_plate)
-		expect(Scale.CABIN_RIDGE).toBe(RULES.cabin_gable_ridge)
 		expect(Scale.MESS_HALL_CEILING).toBe(RULES.mess_hall_ceiling)
 		expect(Scale.PAVILION_CEILING).toBe(RULES.pavilion_ceiling)
 	end)
@@ -77,7 +67,7 @@ describe("Scale constants", function()
 		expect(Scale.STEP_RISE / Scale.STEP_TREAD).toBeCloseTo(0.5)
 	end)
 
-	it("pins the reserved pads, the porch, the wall and the walkable grade", function()
+	it("pins the reserved pads, the wall and the walkable grade", function()
 		local lw, ld = dims(Scale.LODGE_PAD)
 		expect(lw).toBe(RULES.lodge_pad[1])
 		expect(ld).toBe(RULES.lodge_pad[2])
@@ -87,15 +77,14 @@ describe("Scale constants", function()
 		local iw, id = dims(Scale.SMALL_CABIN_INSIDE)
 		expect(iw).toBe(20)
 		expect(id).toBe(16)
-		expect(Scale.PORCH_DEPTH).toBe(4)
 		expect(Scale.WALL).toBe(1)
 		expect(Scale.WALK_GRADE_MAX).toBe(0.35)
 	end)
 
 	it("lets a character through each door with the ceiling above it", function()
 		for _, door in { Scale.DOOR_SINGLE, Scale.DOOR_DOUBLE } do
-			expect(door.width > Scale.CHARACTER_WIDTH).toBe(true)
-			expect(door.height > Scale.CHARACTER_HEIGHT).toBe(true)
+			expect(door.width > CHARACTER_WIDTH).toBe(true)
+			expect(door.height > RULES.character_height).toBe(true)
 		end
 		expect(Scale.CABIN_WALL_PLATE >= Scale.DOOR_SINGLE.height + 1).toBe(true)
 		expect(Scale.MESS_HALL_CEILING >= Scale.DOOR_DOUBLE.height + 1).toBe(true)
@@ -161,8 +150,8 @@ describe("Scale.BUILDINGS", function()
 				if door == nil then
 					error(`{kind} door must be "single" or "double", got {b.door}`)
 				end
-				expect(door.width > Scale.CHARACTER_WIDTH).toBe(true)
-				expect(door.height > Scale.CHARACTER_HEIGHT).toBe(true)
+				expect(door.width > CHARACTER_WIDTH).toBe(true)
+				expect(door.height > RULES.character_height).toBe(true)
 				if b.ceiling < door.height + 1 then
 					error(`{kind} ceiling {b.ceiling} is under its door height {door.height} + 1`)
 				end
@@ -172,13 +161,5 @@ describe("Scale.BUILDINGS", function()
 			end
 		end
 		expect(enclosed >= 7).toBe(true)
-	end)
-end)
-
-describe("Scale.walkSeconds", function()
-	it("is distance over walk speed", function()
-		expect(Scale.walkSeconds(160)).toBeCloseTo(10)
-		expect(Scale.walkSeconds(0)).toBe(0)
-		expect(Scale.walkSeconds(8)).toBeCloseTo(0.5)
 	end)
 end)
