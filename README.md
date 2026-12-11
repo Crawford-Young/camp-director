@@ -18,9 +18,9 @@ The layout is the transcribed valley dataset (`valley_sites.json`, embedded as l
 - `Sites`: every site's id, position, pad height and size, and the door's facing.
 - `Heightmap`: the one height function: terraced valley, flat pads and door aprons, path profiles, the lake and the creek. `TerrainBuilder` writes it to Terrain.
 - `Boundary`: the camp fence polygon.
-- `Paths`: the trail network, and what gets built: cut out of the walk-in shells, ended at prop sites, a stub to every door.
+- `Paths`: the trail network, and what gets built: cut out of the walk-in shells, ended at prop sites, a stub to every door (lodge 2's and cabin 8's end in a flight to the next terrace).
 - `Greybox`: part lists for walk-in buildings (a 4 x 4 window on a sill 4 up per 10 studs of each side wall, none in the door wall, a lined ceiling and its warm ceiling lights), open pavilions and stair flights.
-- `Props`: where each site's solid props (logs, stumps, posts, nets) stand.
+- `Props`: where each site's solid props (logs, stumps, posts, nets) stand; the campfire ring's log benches seat the full camp in rows round a clear middle, four walk-in gaps between them.
 - `Furniture`: the furniture inside each walk-in shell, in the building's frame: the mess hall's benched tables and counter, lodge and cabin bunks, and the arts & crafts pavilion's tables seating 24.
 - `Waterfront`: the H-dock, swim raft and canoe rack, the three-level high dive, the water blob and the waterslide, as boxes, stair flights, landing points and the chute's line; 7 clear over every step and landing.
 - `Lots`: which sites are purchasable, and each empty lot's outline and for-sale sign.

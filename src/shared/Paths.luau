@@ -4,6 +4,7 @@
 -- leaves out (a parking spur, two connectors and three stairs flights) so the network is one piece.
 -- A "stairs" segment is a flight of Greybox.stairs: its rise over its length stays within the 1:2 step slope.
 
+local Greybox = require("./Greybox")
 local Props = require("./Props")
 local Scale = require("./Scale")
 local Sites = require("./Sites")
@@ -33,7 +34,7 @@ local function seg(kind: Kind, ax: number, az: number, bx: number, bz: number, w
 	)
 end
 
--- Main street first: the network's spine from the drop-off loop to the campfire.
+-- Main street first: the network's spine from the drop-off loop down to the lake shore.
 seg("street", 0, 188, 0, 85, Scale.MAIN_STREET_WIDTH)
 seg("street", 0, 85, -2, 15, 10)
 seg("street", -2, 15, -24, 4, 10)
@@ -78,8 +79,10 @@ local TRAILS: { { pts: { { number } }, stairs: { number }? } } = {
 	{ pts = { { -82, 118 }, { -115, 72 }, { -142, 45 } } },
 	{ pts = { { 0, 85 }, { 54, 88 } } },
 	{ pts = { { 0, 95 }, { -40, 98 } } },
+	-- The dock trail from main street's end; the campfire ring's own trail leaves main street at its bend.
 	{ pts = { { -24, 4 }, { -38, 2 } } },
 	{ pts = { { -38, 2 }, { -44, -55 } } },
+	{ pts = { { -2, 15 }, { 0, -33 } } },
 	{ pts = { { -44, -55 }, { -52, -98 }, { -68, -122 } } },
 	{ pts = { { 40, 62 }, { 58, 50 }, { 66, 42 } } },
 	{ pts = { { 66, 42 }, { 112, 32 } } },
@@ -390,6 +393,18 @@ local function nearestJoin(p: Point, reachable: boolean): Point?
 	return best
 end
 
+-- Doors whose nearest join is on another terrace too close for the walk grade: the stub runs out to the approach
+-- point and on as a flight to a point on that terrace's pad (`site`), climbing from pad height to pad height (the
+-- Sites y values the height function holds there). A flight onto a higher pad ends on its edge so no step is buried.
+local DOOR_FLIGHTS: { [string]: { site: string, x: number, z: number } } = {
+	lodge_2 = { site = "hammocks", x = 142, z = 57 }, -- the grove's south edge, 12 up
+	cabin_8 = { site = "stair_c", x = 92, z = -220 }, -- staircase C's pad, 8 down
+}
+local byId: { [string]: Sites.Site } = {}
+for _, site in Sites.all() do
+	byId[site.id] = site
+end
+
 -- Each door stub runs from just outside the door straight to the nearest join, or, when that line would cross a
 -- footprint, out to the approach point first and on to the nearest join reached from there.
 local doors: { Door } = {}
@@ -397,7 +412,23 @@ for _, w in walkIns do
 	local start, approach = outOfDoor(w, DOOR_OUT), outOfDoor(w, APPROACH_OUT)
 	local legs: { Segment } = {}
 	local near = nearestJoin(start, false) :: Point
-	if clear(start, near, footprints) then
+	local flight = DOOR_FLIGHTS[w.site.id]
+	if flight then
+		local top = point(flight.x, flight.z)
+		local _, run = Greybox.stairs(math.abs(byId[flight.site].y - w.site.y))
+		local len = math.sqrt((top.x - approach.x) ^ 2 + (top.z - approach.z) ^ 2)
+		assert(run <= len, `{w.site.id}'s door flight needs {run} of run and has {len}`)
+		table.insert(legs, leg(start, approach))
+		table.insert(legs, table.freeze({ kind = "stairs" :: Kind, a = approach, b = top, width = FOOT }))
+		-- Across the pad to the network when the flight does not land on it (a prop site's trail stops short).
+		local joined = false
+		for _, s in built do
+			joined = joined or pointToSegment(top.x, top.z, s.a, s.b) < 1e-6
+		end
+		if not joined then
+			table.insert(legs, leg(top, nearestJoin(top, true) :: Point))
+		end
+	elseif clear(start, near, footprints) then
 		table.insert(legs, leg(start, near))
 	else
 		local onward = nearestJoin(approach, true)
