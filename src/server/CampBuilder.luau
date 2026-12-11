@@ -44,7 +44,10 @@ type Building = { width: number, depth: number, ceiling: number, door: string?, 
 
 local WOOD = Color3.fromRGB(120, 81, 45)
 local PLANK = Color3.fromRGB(168, 124, 80)
-local FLOOR = Color3.fromRGB(140, 104, 70)
+local FLOOR = Color3.fromRGB(150, 98, 56) -- a warm oak floor
+local WALL = Color3.fromRGB(196, 150, 104) -- honey pine walls, lighter than the floor
+local CEILING = Color3.fromRGB(232, 214, 186) -- a pale ceiling that throws the lights back down
+local LAMP = Color3.fromRGB(255, 214, 160)
 local ROOF = Color3.fromRGB(112, 56, 44)
 local STONE = Color3.fromRGB(128, 128, 122)
 local PAINT = Color3.fromRGB(240, 240, 232)
@@ -241,6 +244,10 @@ end
 local function paint(name: string): (Color3, Enum.Material)
 	if name == "Floor" then
 		return FLOOR, Enum.Material.WoodPlanks
+	elseif name == "Ceiling" then
+		return CEILING, Enum.Material.WoodPlanks
+	elseif string.sub(name, 1, 4) == "Wall" or name == "Lintel" then
+		return WALL, Enum.Material.WoodPlanks
 	elseif name == "Roof" then
 		return ROOF, Enum.Material.Slate
 	elseif string.sub(name, 1, 4) == "Post" then
@@ -281,7 +288,24 @@ local function building(
 	local boxes: { Box } = if spec.open
 		then Greybox.pavilion(spec.width, spec.depth, spec.ceiling)
 		else Greybox.building(spec.width, spec.depth, spec.ceiling, spec.door)
+	-- No ground pokes up through the floor or into the room.
+	TerrainBuilder.clear(origin * CFrame.new(0, spec.ceiling / 2, 0), Vector3.new(spec.width, spec.ceiling, spec.depth))
 	local parts = place(parent, boxes, origin)
+	if not spec.open then
+		-- Warm ceiling lights so the furniture reads at any time of day.
+		for _, l in Greybox.lights(spec.width, spec.depth, spec.ceiling) do
+			local attachment = Instance.new("Attachment")
+			attachment.Name = "Lamp"
+			attachment.Position = parts.Ceiling.CFrame:PointToObjectSpace(origin * Vector3.new(l.x, l.y, l.z))
+			attachment.Parent = parts.Ceiling
+			local light = Instance.new("PointLight")
+			light.Range = Greybox.LIGHT_RANGE
+			light.Brightness = 1.5
+			light.Color = LAMP
+			light.Shadows = false
+			light.Parent = attachment
+		end
+	end
 	for _, p in furniture or {} do
 		local cframe = origin * CFrame.new(p.cx, p.sy / 2, p.cz)
 		block(parent, p.name, Vector3.new(p.sx, p.sy, p.sz), cframe, WOOD, Enum.Material.Wood)
@@ -538,10 +562,10 @@ local function basketballPavilion(site: Site, parent: Instance)
 	end
 end
 
--- Arts & crafts: the pavilion's posts and roof on its own pad.
+-- Arts & crafts: the pavilion's posts and roof on its own pad, its benched craft tables under it.
 local function artsCrafts(site: Site, parent: Instance)
 	local spec: Building = { width = site.w, depth = site.d, ceiling = Scale.BUILDINGS.pavilion.ceiling, open = true }
-	building(parent, site.label, spec, site.x, site.z, 0)
+	building(parent, site.label, spec, site.x, site.z, 0, Furniture.forSite(site.id))
 end
 
 local WATERFRONT_PAINT: { [string]: Color3 } = {

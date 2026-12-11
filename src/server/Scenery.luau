@@ -17,7 +17,7 @@ local WorldArt = require(Shared:WaitForChild("WorldArt") :: ModuleScript)
 
 local Scenery = {}
 
-Scenery.COUNT = 300
+Scenery.COUNT = Scatter.COUNT
 local SINK = 0.6 -- studs each mesh sits into the ground (times its scale), so slopes leave no gap
 
 -- Loaded templates by id; false marks an id that failed to load.

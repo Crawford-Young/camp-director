@@ -95,3 +95,64 @@ describe("Scatter.points", function()
 		expect(trees > 0).toBe(true)
 	end)
 end)
+
+describe("Scatter.points over the built camp", function()
+	local Props = require("../src/shared/Props")
+	local Waterfront = require("../src/shared/Waterfront")
+	local CLEAR = 4
+	-- The scatter Scenery places: the world seed and Scatter.COUNT.
+	local points = Scatter.points(Heightmap.SEED, Scatter.COUNT)
+
+	local function near(p: Scatter.Point, x: number, z: number, hx: number, hz: number): boolean
+		return math.abs(p.x - x) < hx + CLEAR and math.abs(p.z - z) < hz + CLEAR
+	end
+
+	it("scatters Scatter.COUNT = 300 points or close to it", function()
+		expect(Scatter.COUNT).toBe(300)
+		expect(#points >= 240).toBe(true)
+	end)
+
+	it("keeps 4 clear of every site pad, buy pads and the spawn included", function()
+		for _, p in points do
+			for _, s in Sites.all() do
+				local hx, hz = Sites.halves(s)
+				if near(p, s.x, s.z, hx, hz) then
+					error(`point ({p.x}, {p.z}) is within 4 of the {s.id} pad`)
+				end
+			end
+		end
+	end)
+
+	it("keeps 4 clear of every waterfront part, the canoe rack, the slide tower and its chute included", function()
+		for _, p in points do
+			for _, q in Waterfront.PARTS do
+				if near(p, q.cx, q.cz, q.sx / 2, q.sz / 2) then
+					error(`point ({p.x}, {p.z}) is within 4 of {q.site} {q.piece} {q.name}`)
+				end
+			end
+		end
+	end)
+
+	it("keeps 4 clear of every prop", function()
+		for _, p in points do
+			for _, q in Props.all() do
+				local hx, hz = Props.halves(q)
+				if near(p, q.x, q.z, hx, hz) then
+					error(`point ({p.x}, {p.z}) is within 4 of the {q.site} {q.name}`)
+				end
+			end
+		end
+	end)
+
+	it("keeps 4 clear of every built path and door stub", function()
+		for _, p in points do
+			for _, list in { Paths.SEGMENTS, Paths.BUILT } do
+				for _, s in list do
+					if Paths.pointToSegment(p.x, p.z, s.a, s.b) <= s.width / 2 + CLEAR then
+						error(`point ({p.x}, {p.z}) is on or within 4 of a {s.kind}`)
+					end
+				end
+			end
+		end
+	end)
+end)

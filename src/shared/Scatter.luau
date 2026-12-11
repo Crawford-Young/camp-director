@@ -1,17 +1,23 @@
 --!strict
--- Deterministic tree and rock scatter: rejection-sampled over the terrain, kept dry, off every flat and path.
+-- Deterministic tree and rock scatter: rejection-sampled over the terrain, kept dry, off every flat and path, and
+-- clear of everything built: site pads, waterfront parts, props and door stubs.
 
 local Heightmap = require("./Heightmap")
 local Paths = require("./Paths")
+local Props = require("./Props")
 local Sites = require("./Sites")
+local Waterfront = require("./Waterfront")
 
 export type Point = { x: number, z: number, kind: "tree" | "rock", scale: number, yaw: number }
 
 local Scatter = {}
 
+Scatter.COUNT = 300 -- the trees and rocks Scenery places
+
 local EDGE_MARGIN = 10
 local FLAT_CLEARANCE = 6
 local PATH_CLEARANCE = 4
+local BUILT_CLEARANCE = 4 -- off every site pad, waterfront part and prop
 local ROCK_LINE = 85
 local LOW_ROCK_CHANCE = 0.12
 local ATTEMPTS_PER_POINT = 20
@@ -28,6 +34,21 @@ local function stream(seed: number): () -> number
 	end
 end
 
+-- Everything built, as centre and half sizes: every site's pad, every waterfront part and every prop.
+type Rect = { x: number, z: number, hx: number, hz: number }
+local built: { Rect } = {}
+for _, site in Sites.all() do
+	local hx, hz = Sites.halves(site)
+	table.insert(built, { x = site.x, z = site.z, hx = hx, hz = hz })
+end
+for _, q in Waterfront.PARTS do
+	table.insert(built, { x = q.cx, z = q.cz, hx = q.sx / 2, hz = q.sz / 2 })
+end
+for _, p in Props.all() do
+	local hx, hz = Props.halves(p)
+	table.insert(built, { x = p.x, z = p.z, hx = hx, hz = hz })
+end
+
 local function clear(x: number, z: number, flats: { Sites.Site }): boolean
 	if Heightmap.water(x, z) ~= nil then
 		return false
@@ -38,9 +59,16 @@ local function clear(x: number, z: number, flats: { Sites.Site }): boolean
 			return false
 		end
 	end
-	for _, s in Paths.SEGMENTS do
-		if Paths.pointToSegment(x, z, s.a, s.b) <= s.width / 2 + PATH_CLEARANCE then
+	for _, b in built do
+		if math.abs(x - b.x) < b.hx + BUILT_CLEARANCE and math.abs(z - b.z) < b.hz + BUILT_CLEARANCE then
 			return false
+		end
+	end
+	for _, list in { Paths.SEGMENTS, Paths.BUILT } do
+		for _, s in list do
+			if Paths.pointToSegment(x, z, s.a, s.b) <= s.width / 2 + PATH_CLEARANCE then
+				return false
+			end
 		end
 	end
 	return true

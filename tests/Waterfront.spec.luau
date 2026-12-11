@@ -290,3 +290,50 @@ describe("Waterfront sizes", function()
 		end
 	)
 end)
+
+describe("Waterfront headroom", function()
+	local HEADROOM = 7
+	local SLACK = 0.1 -- a box overlapping a walked box's edge by less than this stands beside it, not over it
+
+	local function walked(q: Waterfront.Part): boolean
+		return q.name == "Step" or q.name == "Landing" or q.name == "TopPlatform"
+	end
+
+	local function over(a: Waterfront.Part, b: Waterfront.Part): boolean
+		return math.abs(a.cx - b.cx) < (a.sx + b.sx) / 2 - SLACK and math.abs(a.cz - b.cz) < (a.sz + b.sz) / 2 - SLACK
+	end
+
+	it("leaves 7 clear over every step and landing: no box of the same piece starts less than 7 above it", function()
+		for _, a in Waterfront.PARTS do
+			if walked(a) then
+				local surface = a.cy + a.sy / 2
+				for _, b in Waterfront.PARTS do
+					local bottom = b.cy - b.sy / 2
+					if b ~= a and b.piece == a.piece and b.solid and over(a, b) then
+						if bottom > surface + EPS and bottom < surface + HEADROOM - EPS then
+							error(
+								`{a.piece} {a.name} at ({a.cx}, {surface}, {a.cz}) has {b.name} {bottom - surface} over it`
+							)
+						end
+					end
+				end
+			end
+		end
+	end)
+
+	it("runs no post up through a step", function()
+		for _, a in Waterfront.PARTS do
+			if a.name == "Step" then
+				local surface = a.cy + a.sy / 2
+				for _, b in Waterfront.PARTS do
+					local bottom, roof = b.cy - b.sy / 2, b.cy + b.sy / 2
+					if b ~= a and b.piece == a.piece and b.solid and over(a, b) then
+						if bottom < surface - EPS and roof > surface + EPS then
+							error(`{b.name} at ({b.cx}, {b.cz}) stands in the {a.piece} step at ({a.cx}, {a.cz})`)
+						end
+					end
+				end
+			end
+		end
+	end)
+end)

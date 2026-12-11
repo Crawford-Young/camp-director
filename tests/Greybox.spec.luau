@@ -11,6 +11,8 @@ local EPS = 0.01
 local WALL = 1
 -- The character every door must pass: 2 wide, 5.5 tall (the dataset's character_height).
 local CHARACTER_WIDTH, CHARACTER_HEIGHT = 2, 5.5
+-- Windows: 4 wide and 4 tall on a sill 4 up.
+local SILL, WINDOW = 4, 4
 
 -- True when the open box overlaps the axis-aligned region [x0,x1] x [y0,y1] x [z0,z1].
 local function intersects(b: Box, x0: number, x1: number, y0: number, y1: number, z0: number, z1: number): boolean
@@ -97,7 +99,7 @@ describe("Greybox.building", function()
 		end
 	end)
 
-	it("closes the back and side walls up to the ceiling", function()
+	it("closes the back wall to the ceiling, and the side walls but for their windows", function()
 		for _, s in SIZES do
 			local w, d, c = s[1], s[2], s[3]
 			local boxes = Greybox.building(w, d, c, s[4])
@@ -105,10 +107,99 @@ describe("Greybox.building", function()
 				return anyIntersects(boxes, x - 0.05, x + 0.05, y - 0.05, y + 0.05, z - 0.05, z + 0.05) ~= nil
 			end
 			for _, y in { 0.5, c / 2, c - 0.5 } do
-				expect(solidAt(0, y, d / 2 + WALL / 2)).toBe(true)
-				expect(solidAt(w / 2 + WALL / 2, y, 0)).toBe(true)
-				expect(solidAt(-w / 2 - WALL / 2, y, 0)).toBe(true)
+				for x = -w / 2 - WALL / 2, w / 2 + WALL / 2, 0.5 do
+					if not solidAt(x, y, d / 2 + WALL / 2) then
+						error(`the back wall of {w}x{d} is open at ({x}, {y})`)
+					end
+				end
 			end
+			for _, y in { 0.5, SILL - 0.25, SILL + WINDOW + 0.25, c - 0.5 } do
+				for z = -d / 2 + 0.25, d / 2 - 0.25, 0.5 do
+					for _, x in { w / 2 + WALL / 2, -w / 2 - WALL / 2 } do
+						if not solidAt(x, y, z) then
+							error(`the side wall of {w}x{d} is open at ({x}, {y}, {z}) outside a window`)
+						end
+					end
+				end
+			end
+		end
+	end)
+
+	-- The open runs along a side wall at window height, as { from, to } in z.
+	local function windowRuns(boxes: { Box }, x: number, d: number): { { number } }
+		local runs: { { number } } = {}
+		local open: number? = nil
+		local step = 0.25
+		local y = SILL + WINDOW / 2
+		for z = -d / 2 + step / 2, d / 2, step do
+			local clear = anyIntersects(boxes, x - 0.05, x + 0.05, y - 0.05, y + 0.05, z - 0.05, z + 0.05) == nil
+			if clear and open == nil then
+				open = z - step / 2
+			elseif not clear and open ~= nil then
+				table.insert(runs, { open :: number, z - step / 2 })
+				open = nil
+			end
+		end
+		if open ~= nil then
+			table.insert(runs, { open :: number, d / 2 })
+		end
+		return runs
+	end
+
+	it("cuts a window 4 wide and 4 tall, sill 4 up, per 10 studs of each side wall, at least one", function()
+		for _, s in SIZES do
+			local w, d, c = s[1], s[2], s[3]
+			local boxes = Greybox.building(w, d, c, s[4])
+			for _, x in { w / 2 + WALL / 2, -w / 2 - WALL / 2 } do
+				local runs = windowRuns(boxes, x, d)
+				expect(#runs).toBe(math.max(1, math.floor(d / 10)))
+				for _, r in runs do
+					expect(r[2] - r[1]).toBeCloseTo(WINDOW, 0.01)
+					local hit = anyIntersects(
+						boxes,
+						x - WALL / 2 + EPS,
+						x + WALL / 2 - EPS,
+						SILL + EPS,
+						SILL + WINDOW - EPS,
+						r[1] + EPS,
+						r[2] - EPS
+					)
+					if hit then
+						error(`{hit} fills the {w}x{d} window at z {r[1]}..{r[2]}`)
+					end
+				end
+			end
+		end
+	end)
+
+	it("cuts no window in the door wall: it is solid everywhere but the door gap", function()
+		for _, s in SIZES do
+			local w, d, c = s[1], s[2], s[3]
+			local door = doorOf(s[4])
+			local boxes = Greybox.building(w, d, c, s[4])
+			local zf = -d / 2 - WALL / 2
+			for x = -w / 2 - WALL / 2, w / 2 + WALL / 2, 0.5 do
+				for y = 0.5, c - 0.5, 0.5 do
+					local inDoor = math.abs(x) < door.width / 2 and y < door.height
+					local solid = anyIntersects(boxes, x - 0.05, x + 0.05, y - 0.05, y + 0.05, zf - 0.05, zf + 0.05)
+						~= nil
+					if not inDoor and not solid then
+						error(`the door wall of {w}x{d} is open at ({x}, {y})`)
+					end
+				end
+			end
+		end
+	end)
+
+	it("lines the roof with a Ceiling over the whole inside, its underside at the ceiling height", function()
+		for _, s in SIZES do
+			local w, d, c = s[1], s[2], s[3]
+			local ceilings = named(Greybox.building(w, d, c, s[4]), "Ceiling")
+			expect(#ceilings).toBe(1)
+			local k = ceilings[1]
+			expect(k.cy - k.sy / 2).toBeCloseTo(c, EPS)
+			expect(k.sx >= w - EPS and k.sz >= d - EPS).toBe(true)
+			expect(math.abs(k.cx) < EPS and math.abs(k.cz) < EPS).toBe(true)
 		end
 	end)
 
@@ -192,6 +283,35 @@ describe("Greybox.building", function()
 				end
 			end
 		end
+	end)
+end)
+
+describe("Greybox.lights", function()
+	it("hangs lights just under the ceiling, inside, every floor point within 0.8 of a light's range", function()
+		for _, s in SIZES do
+			local w, d, c = s[1], s[2], s[3]
+			local lights = Greybox.lights(w, d, c)
+			expect(#lights >= 1).toBe(true)
+			for _, l in lights do
+				expect(l.y < c and l.y >= c - 2).toBe(true)
+				expect(math.abs(l.x) < w / 2 and math.abs(l.z) < d / 2).toBe(true)
+			end
+			for x = -w / 2, w / 2, 1 do
+				for z = -d / 2, d / 2, 1 do
+					local near = math.huge
+					for _, l in lights do
+						near = math.min(near, math.sqrt((l.x - x) ^ 2 + l.y ^ 2 + (l.z - z) ^ 2))
+					end
+					if near > 0.8 * Greybox.LIGHT_RANGE then
+						error(`floor point ({x}, {z}) of {w}x{d} is {near} from the nearest light`)
+					end
+				end
+			end
+		end
+	end)
+
+	it("keeps a light's range at 30", function()
+		expect(Greybox.LIGHT_RANGE).toBe(30)
 	end)
 end)
 

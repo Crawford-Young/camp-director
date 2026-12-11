@@ -199,3 +199,60 @@ describe("Furniture.forSite", function()
 		expect(siteById("mess_hall").w).toBe(Scale.BUILDINGS.messHall.width + 2 * Scale.WALL)
 	end)
 end)
+
+describe("Furniture.artsCrafts", function()
+	local Props = require("../src/shared/Props")
+	local site = siteById("arts_crafts")
+	local pieces = Furniture.forSite("arts_crafts")
+
+	it("seats the craft hut's 24 on benches, both sides of every table", function()
+		expect(seats(pieces) >= Scale.CAPACITY.craftHut).toBe(true)
+		expect(count(pieces, "Bench")).toBe(2 * count(pieces, "Table"))
+	end)
+
+	it("stands every piece on the pad, off the pavilion posts and every other piece", function()
+		local posts = Props.at("arts_crafts")
+		expect(#posts >= 4).toBe(true)
+		for i, p in pieces do
+			expect(p.sy > 0).toBe(true)
+			if math.abs(p.cx) + p.sx / 2 > site.w / 2 or math.abs(p.cz) + p.sz / 2 > site.d / 2 then
+				error(`{p.name} {i} leaves the {site.w} x {site.d} pad`)
+			end
+			for _, q in posts do
+				local post = { name = q.name, cx = q.x - site.x, cz = q.z - site.z, sx = q.sx, sz = q.sz, sy = 1 }
+				if overlaps(p, post) then
+					error(`{p.name} {i} stands on a pavilion post`)
+				end
+			end
+			for j = i + 1, #pieces do
+				if overlaps(p, pieces[j]) then
+					error(`{p.name} {i} overlaps {pieces[j].name} {j}`)
+				end
+			end
+		end
+	end)
+
+	it("keeps a row aisle between tables' benches and a row aisle in from the pad's edges", function()
+		for i, p in pieces do
+			for j = i + 1, #pieces do
+				local q = pieces[j]
+				local apart = math.abs(p.cz - q.cz) - (p.sz + q.sz) / 2
+				local tableBetween = false -- benches either side of one table face across it
+				for _, t in pieces do
+					if
+						t.name == "Table"
+						and (t.cz - p.cz) * (t.cz - q.cz) < 0
+						and apart <= Scale.TABLE_WIDTH + 1e-9
+					then
+						tableBetween = true
+					end
+				end
+				if p.name == "Bench" and q.name == "Bench" and not tableBetween and apart < Scale.ROW_AISLE - 1e-9 then
+					error(`benches {i} and {j} are {apart} apart`)
+				end
+			end
+			expect(site.w / 2 - (math.abs(p.cx) + p.sx / 2) >= Scale.ROW_AISLE - 1e-9).toBe(true)
+			expect(site.d / 2 - (math.abs(p.cz) + p.sz / 2) >= 3 - 1e-9).toBe(true)
+		end
+	end)
+end)
