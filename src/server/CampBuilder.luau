@@ -10,6 +10,7 @@ local Workspace = game:GetService("Workspace")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Boundary = require(Shared:WaitForChild("Boundary") :: ModuleScript)
+local Furniture = require(Shared:WaitForChild("Furniture") :: ModuleScript)
 local Greybox = require(Shared:WaitForChild("Greybox") :: ModuleScript)
 local Heightmap = require(Shared:WaitForChild("Heightmap") :: ModuleScript)
 local Lots = require(Shared:WaitForChild("Lots") :: ModuleScript)
@@ -260,8 +261,17 @@ local function place(parent: Instance, boxes: { Box }, origin: CFrame): { [strin
 end
 
 -- A walk-in building (or an open pavilion) centred on (x, z), its door (local -Z) turned by `yaw`, its floor top
--- on the highest ground under it and a foundation filling down to the lowest, so no slope leaves a gap.
-local function building(parent: Instance, label: string, spec: Building, x: number, z: number, yaw: number)
+-- on the highest ground under it and a foundation filling down to the lowest, so no slope leaves a gap. Its furniture
+-- (Shared.Furniture, in the building's frame) stands on the floor and collides.
+local function building(
+	parent: Instance,
+	label: string,
+	spec: Building,
+	x: number,
+	z: number,
+	yaw: number,
+	furniture: { Furniture.Piece }?
+)
 	local wall = Scale.WALL
 	local footW = if spec.open then spec.width else spec.width + 2 * wall
 	local footD = if spec.open then spec.depth else spec.depth + 2 * wall
@@ -272,6 +282,10 @@ local function building(parent: Instance, label: string, spec: Building, x: numb
 		then Greybox.pavilion(spec.width, spec.depth, spec.ceiling)
 		else Greybox.building(spec.width, spec.depth, spec.ceiling, spec.door)
 	local parts = place(parent, boxes, origin)
+	for _, p in furniture or {} do
+		local cframe = origin * CFrame.new(p.cx, p.sy / 2, p.cz)
+		block(parent, p.name, Vector3.new(p.sx, p.sy, p.sz), cframe, WOOD, Enum.Material.Wood)
+	end
 	if high - low > 0.05 then
 		-- From a stud under the lowest ground up to the floor's underside.
 		local bottom, top = low - 1, high - wall
@@ -763,7 +777,7 @@ function CampBuilder.site(id: string, parent: Instance): Model?
 	local model = Instance.new("Model")
 	model.Name = id
 	if kind then
-		building(model, site.label, Scale.BUILDINGS[kind], site.x, site.z, site.yaw or 0)
+		building(model, site.label, Scale.BUILDINGS[kind], site.x, site.z, site.yaw or 0, Furniture.forSite(id))
 	end
 	if open then
 		open(site, model)

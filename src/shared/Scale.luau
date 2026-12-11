@@ -7,6 +7,7 @@ export type DoorSize = { width: number, height: number }
 -- Inside dimensions (clear floor). An open kind is a roof on posts and has no door.
 export type Building = { width: number, depth: number, ceiling: number, door: Door?, open: boolean? }
 export type Pad = { width: number, depth: number }
+export type MessHall = { seatsPerSide: number, rows: number, width: number, depth: number }
 
 local Scale = {}
 
@@ -33,11 +34,61 @@ Scale.SMALL_CABIN_INSIDE = table.freeze({ width = 20, depth = 16 }) :: Pad
 Scale.WALL = 1 -- wall, floor and roof thickness
 Scale.WALK_GRADE_MAX = 0.35 -- rise per run a player walks on bare ground along a path
 
--- Each enclosed kind's inside plus a wall each side fits its dataset pad.
+-- The full camp: 4 lodges of 16 and 8 small cabins of 3 campers, 10 counselors, 8 staff players.
+Scale.FULL_CAMP = table.freeze({ campers = 4 * 16 + 8 * 3, counselors = 10, staff = 8, people = 4 * 16 + 8 * 3 + 18 })
+-- How many people each site must hold at full camp: sleepers for a lodge (at its top level) or cabin, seats elsewhere.
+Scale.CAPACITY = table.freeze({
+	messHall = Scale.FULL_CAMP.people,
+	campfire = Scale.FULL_CAMP.people,
+	craftHut = 24,
+	lodge = 16,
+	lodgeStart = 4, -- a lodge's first level, Economy.DEFAULT.cabinCapacity
+	cabin = 3,
+})
+
+-- Furniture sizes for a character 5.5 tall and about 4 wide with arms.
+Scale.SEAT_WIDTH = 3 -- bench length per seat
+Scale.TABLE_WIDTH = 3
+Scale.BENCH_DEPTH = 1.5
+Scale.CROWD_AISLE = 6 -- an aisle a crowd walks: the centre aisle from a door
+Scale.ROW_AISLE = 4 -- between rows of tables or bunks, a path through a small room
+Scale.WALL_CLEAR = 4 -- kept clear along a room's walls
+Scale.COUNTER_DEPTH = 3
+Scale.BUNK = table.freeze({ width = 3, depth = 7 }) :: Pad -- a bunk's footprint, head to the wall; a double sleeps 2
+
+-- The mess hall for `people`: an entry lane a crowd aisle deep inside the door, then rows of tables across the hall, a table each side of the centre aisle that runs from the
+-- door to the serving lane and the counter on the back wall; a bench each side of every table. Of every bench length
+-- the one with the least wall (width + depth) wins, the narrower on a tie.
+function Scale.messHall(people: number): MessHall
+	local unit = Scale.TABLE_WIDTH + 2 * Scale.BENCH_DEPTH
+	local best: MessHall? = nil
+	for seatsPerSide = 1, 20 do
+		local rows = math.ceil(people / (4 * seatsPerSide))
+		local width = 2 * (Scale.CROWD_AISLE / 2 + seatsPerSide * Scale.SEAT_WIDTH + Scale.WALL_CLEAR)
+		local depth = Scale.CROWD_AISLE
+			+ rows * unit
+			+ (rows - 1) * Scale.ROW_AISLE
+			+ Scale.CROWD_AISLE
+			+ Scale.COUNTER_DEPTH
+		if best == nil or width + depth < best.width + best.depth then
+			best = { seatsPerSide = seatsPerSide, rows = rows, width = width, depth = depth }
+		end
+	end
+	return table.freeze(best :: MessHall)
+end
+
+local hall = Scale.messHall(Scale.CAPACITY.messHall)
+
+-- Each enclosed kind's inside plus a wall each side fits its dataset pad; the mess hall's pad grew to its capacity.
 Scale.BUILDINGS = table.freeze({
 	cabin = table.freeze({ width = 20, depth = 16, ceiling = Scale.CABIN_WALL_PLATE, door = "single" }),
 	lodge = table.freeze({ width = 36, depth = 26, ceiling = Scale.CABIN_WALL_PLATE, door = "double" }),
-	messHall = table.freeze({ width = 42, depth = 30, ceiling = Scale.MESS_HALL_CEILING, door = "double" }),
+	messHall = table.freeze({
+		width = hall.width,
+		depth = hall.depth,
+		ceiling = Scale.MESS_HALL_CEILING,
+		door = "double",
+	}),
 	office = table.freeze({ width = 30, depth = 22, ceiling = Scale.CABIN_WALL_PLATE, door = "single" }),
 	gatehouse = table.freeze({ width = 12, depth = 10, ceiling = Scale.CABIN_WALL_PLATE, door = "single" }),
 	washhouse = table.freeze({ width = 20, depth = 16, ceiling = Scale.CABIN_WALL_PLATE, door = "single" }),

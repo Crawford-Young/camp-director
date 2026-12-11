@@ -33,8 +33,10 @@ local DATA: { { any } } = {
 	{ "parking_bay", "Staff/Visitor Parking", "Mouth", 42, 212, 15, 22, 28, "road" },
 	{ "flagpole_green", "Flagpole Green + Bell & Map", "Main St", 0, 150, 18, 46, 34, "hub" },
 	{ "camp_office", "Camp Office & Shop Pads", "Main St", 44, 142, 18.5, 32, 24, "building", NORTH },
-	{ "mess_hall", "Mess Hall (10x10 Doors)", "Main St", 0, 85, 21, 44, 32, "building", NORTH },
-	{ "arts_crafts", "Arts & Crafts Pavilion", "Main St", 48, 88, 21, 28, 22, "activity" },
+	-- The mess hall grew from 44 x 32 to seat the full camp (Scale.messHall): its door stays on the athletics trail, its
+	-- west wall clear of the creek; it reaches 14 further east and 21 further south, and the arts & crafts pavilion moved 6 east.
+	{ "mess_hall", "Mess Hall (10x10 Doors)", "Main St", 7, 74.5, 21, 58, 53, "building", NORTH },
+	{ "arts_crafts", "Arts & Crafts Pavilion", "Main St", 54, 88, 21, 28, 22, "activity" },
 	-- The snack shack's door faces the athletics trail: its -X side is the creek.
 	{ "snack_shack", "Snack Shack", "Main St", -40, 98, 19.5, 18, 16, "activity", NORTH },
 	-- The dataset's two creek bridges stood on dry ground (0, 182 and 32, -142): they span the creek where the trails
