@@ -107,12 +107,6 @@ local CREEK: { { number } } = {
 	{ -36, 358 },
 }
 local CREEK_HALF = 3 -- the creek's water reaches this far each side of its centreline
-local WATERFALL: { { number } } = {
-	{ -16, -245 },
-	{ -6, -245 },
-	{ -18, -145 },
-	{ -55, -130 },
-}
 
 -- contours: label, y, lo, hi (from the label), polygon.
 local CONTOURS: { { any } } = {
@@ -215,13 +209,12 @@ describe("Heightmap constants", function()
 		expect(Heightmap.Z_MAX % Heightmap.GRID).toBe(0)
 	end)
 
-	it("transcribes the lake, the creek and the waterfall", function()
+	it("transcribes the lake and the creek", function()
 		expect(Heightmap.LAKE_WATER_Y).toBe(LAKE_WATER_Y)
 		expect(Heightmap.LAKE_BED_Y).toBe(LAKE_BED_Y)
 		samePoly(Heightmap.LAKE_WATER_POLY, LAKE_WATER_POLY)
 		samePoly(Heightmap.LAKE_BEACH_POLY, LAKE_BEACH_POLY)
 		samePoly(Heightmap.CREEK, CREEK)
-		samePoly(Heightmap.WATERFALL, WATERFALL)
 	end)
 end)
 

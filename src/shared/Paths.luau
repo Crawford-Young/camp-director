@@ -4,6 +4,7 @@
 -- leaves out (a parking spur, two connectors and three stairs flights) so the network is one piece.
 -- A "stairs" segment is a flight of Greybox.stairs: its rise over its length stays within the 1:2 step slope.
 
+local Props = require("./Props")
 local Scale = require("./Scale")
 local Sites = require("./Sites")
 
@@ -32,7 +33,7 @@ local function seg(kind: Kind, ax: number, az: number, bx: number, bz: number, w
 	)
 end
 
--- Main street first: the network's spine from the welcome bridge to the campfire.
+-- Main street first: the network's spine from the drop-off loop to the campfire.
 seg("street", 0, 188, 0, 85, Scale.MAIN_STREET_WIDTH)
 seg("street", 0, 85, -2, 15, 10)
 seg("street", -2, 15, -24, 4, 10)
@@ -180,8 +181,8 @@ end
 
 -- What CampBuilder builds -------------------------------------------------------------------------------------------
 -- The dataset ends trails at building centres and runs some through buildings. The built network is SEGMENTS with
--- every part inside a walk-in shell's footprint cut away (the terrain is walkable everywhere, so people walk round)
--- and one door stub per walk-in shell.
+-- every part inside a walk-in shell's footprint cut away (the terrain is walkable everywhere, so people walk round),
+-- trails ended at the edge of every site with solid props, and one door stub per walk-in shell.
 
 export type Rect = { xMin: number, xMax: number, zMin: number, zMax: number }
 export type Door = { id: string, start: Point, approach: Point, segments: { Segment } }
@@ -338,7 +339,26 @@ for _, s in segments do
 	end
 	table.insert(retargeted, piece(s, a, b))
 end
-local built = Paths.clip(retargeted, footprints)
+-- A site with solid props (Props): a trail ends where its strip clears the pad by PROP_CLEAR, and the pad is walked
+-- across between the props.
+local cuts: { Rect } = table.clone(footprints)
+local PROP_CLEAR = FOOT / 2 + 1
+local propSites: { [string]: boolean } = {}
+for _, p in Props.all() do
+	propSites[p.site] = true
+end
+for _, site in Sites.all() do
+	local hx, hz = Sites.halves(site)
+	if propSites[site.id] then
+		hx, hz = hx + PROP_CLEAR, hz + PROP_CLEAR
+	elseif site.id ~= "creek_bridge_upper" then
+		continue
+	end
+	-- The upper creek bridge lands on the snack shack's east wall, so the dataset's snack shack trail ends on the
+	-- creek's east bank short of its deck; the shack's door stub serves the shack from the athletics trail.
+	table.insert(cuts, table.freeze({ xMin = site.x - hx, xMax = site.x + hx, zMin = site.z - hz, zMax = site.z + hz }))
+end
+local built = Paths.clip(retargeted, cuts)
 
 -- Points a door stub may join: along every strip, and a flight's two ends.
 local joins: { Point } = {}

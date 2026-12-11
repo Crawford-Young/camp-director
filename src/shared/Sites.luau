@@ -10,7 +10,6 @@ export type Site = {
 	id: string,
 	label: string,
 	stretch: string,
-	zone: string,
 	kind: string,
 	x: number,
 	z: number,
@@ -26,8 +25,6 @@ local Sites = {}
 
 local NORTH = math.pi -- the door faces +Z
 local SOUTH = 0 -- the door faces -Z
-
-Sites.BOUNDS = table.freeze({ xMin = -260, xMax = 260, zMin = -360, zMax = 360 })
 
 -- sites[]: id, label, stretch, x, z, y, w, d, kind, then the door's yaw for buildings: each door faces the trail
 -- that reaches the building from the camp side.
@@ -90,7 +87,6 @@ for _, r in DATA do
 		id = r[1],
 		label = r[2],
 		stretch = r[3],
-		zone = r[3],
 		x = r[4],
 		z = r[5],
 		y = r[6],
@@ -109,7 +105,6 @@ local function spot(id: string, label: string, x: number, z: number, y: number, 
 		id = id,
 		label = label,
 		stretch = "Main St",
-		zone = "Main St",
 		kind = kind,
 		x = x,
 		z = z,
@@ -166,13 +161,6 @@ Sites.FIELDS = table.freeze({
 	archery = at("archery"),
 	guitar = at("guitar_clearing"),
 	workout = table.freeze({ x = -82, z = 64 }),
-}) :: { [string]: Point }
-
-Sites.WATERFRONT = table.freeze({
-	dock = at("waterfront_dock"),
-	highDive = at("high_dive"),
-	blob = at("water_blob"),
-	waterslide = at("waterslide"),
 }) :: { [string]: Point }
 
 -- 12 ordered cabin slots: lodges 1-4 on terrace 1, then small cabins 1-8 up terraces 2 and 3.
@@ -234,7 +222,7 @@ function Sites.shellKind(id: string): string?
 	return SHELL_KINDS[id]
 end
 
--- Every dataset site plus the spawn and the buy pads, each with a unique id and zone = its stretch.
+-- Every dataset site plus the spawn and the buy pads, each with a unique id.
 function Sites.all(): { Site }
 	return table.clone(list)
 end

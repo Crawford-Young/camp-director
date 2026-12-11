@@ -87,7 +87,6 @@ Heightmap.CREEK = points({
 	{ -28, 240 },
 	{ -36, 358 },
 })
-Heightmap.WATERFALL = points({ { -16, -245 }, { -6, -245 }, { -18, -145 }, { -55, -130 } })
 
 -- contours, outermost first; `level` is the terrace height chosen inside each band's labelled range.
 local function contour(label: string, lo: number, hi: number, level: number, poly: { { number } }): Contour

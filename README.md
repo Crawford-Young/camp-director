@@ -12,8 +12,20 @@ Campers arrive (paying a fee) up to cabin capacity, pay tuition while they stay,
 
 Nothing is hand-placed: the server builds the world at start (`src/server/CampBuilder.luau`) and prints `[World] built in … s`.
 
-- **Terrain**: `Shared.Heightmap` is the one height function, with a flat bench for the camp at the origin, a bowl rising to a mountain rim and a lake towards -Z. `TerrainBuilder` writes it to Terrain.
-- **Sites**: every position in the camp (gate, spawn, pads, activities, cabins, fields, waterfront) is in `Shared.Sites`, and things stand on the ground through `CampBuilder.ground(site)`.
+The layout is the transcribed valley dataset (`valley_sites.json`, embedded as literals in `Sites`, `Heightmap` and `Paths`). The pure modules in `src/shared/`:
+
+- `Scale`: a person's scale in studs: doors, rooms, path widths, steps, the walk grade.
+- `Sites`: every site's id, position, pad height and size, and the door's facing.
+- `Heightmap`: the one height function: terraced valley, flat pads and door aprons, path profiles, the lake and the creek. `TerrainBuilder` writes it to Terrain.
+- `Boundary`: the camp fence polygon.
+- `Paths`: the trail network, and what gets built: cut out of the walk-in shells, ended at prop sites, a stub to every door.
+- `Greybox`: part lists for walk-in buildings, open pavilions and stair flights.
+- `Props`: where each site's solid props (logs, stumps, posts, nets) stand.
+- `Lots`: which sites are purchasable, and each empty lot's outline and for-sale sign.
+- `Scatter`, `WorldArt`: where trees and rocks go, and their mesh IDs.
+
+A camp starts as the fixed camp (office, washhouse, waterfront, bridges, stairs) plus every purchasable site (activities, lodges, cabins) as an empty lot; buying one builds it. Things stand on the ground through `CampBuilder.ground(site)`.
+
 - **Scenery**: trees and rocks scatter over the slopes from the mesh IDs in `Shared.WorldArt`. To add one, generate a mesh in Studio with the prompt `WorldArt.prompt(subject)` gives (subjects in `WorldArt.SUBJECTS`) and paste the returned ID into `WorldArt.TREES` or `WorldArt.ROCKS`. Empty lists place nothing.
 - **Sky**: `Sky.luau` sets the time of day, mountain haze and colour grading.
 
