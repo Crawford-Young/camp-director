@@ -1,0 +1,170 @@
+--!strict
+-- Which sites are bought and what an unbought one shows. A camp starts as its fixed camp (roads, paths, bridges,
+-- the green, the office, the washhouse, the waterfront) plus empty lots: every activity site (Sites.ACTIVITIES and
+-- Sites.FIELDS, priced or not yet), every lodge and small cabin (Sites.CABINS). A lot is a low outline of the
+-- building's pad and a for-sale sign standing off the trail: beside a walk-in's door approach point, or just
+-- outside an open-air site's outline at the corner nearest a trail.
+
+local Boundary = require("./Boundary")
+local Format = require("./Format")
+local Heightmap = require("./Heightmap")
+local Paths = require("./Paths")
+local Scale = require("./Scale")
+local Sites = require("./Sites")
+
+export type Lot = {
+	id: string,
+	x: number,
+	z: number,
+	y: number,
+	hx: number, -- the outline's half extents along x and z
+	hz: number,
+	sign: Sites.Point,
+	text: string,
+}
+
+local Lots = {}
+
+-- A walk-in's sign stands on the SIGN_STEP grid round its door approach point, at most SIGN_REACH steps each way.
+local SIGN_STEP = 0.5
+local SIGN_REACH = 20
+local SIGN_OUT = 2 -- an open-air site's sign, this far outside its outline's corner
+local SIGN_CLEAR = 1 -- a sign stands at least this far past every built trail's edge
+
+local byId: { [string]: Sites.Site } = {}
+local dataset: { Sites.Site } = {}
+for _, site in Sites.all() do
+	byId[site.id] = site
+	if site.w > 0 then
+		table.insert(dataset, site)
+	end
+end
+
+local isLot: { [string]: boolean } = {}
+for _, group in { Sites.ACTIVITIES, Sites.FIELDS, Sites.CABINS } :: { { [any]: Sites.Point } } do
+	for _, p in group do
+		for _, site in dataset do
+			if site.x == p.x and site.z == p.z then
+				isLot[site.id] = true
+			end
+		end
+	end
+end
+
+local purchasable: { string } = {}
+for _, site in dataset do
+	if isLot[site.id] then
+		table.insert(purchasable, site.id)
+	end
+end
+Lots.PURCHASABLE = table.freeze(purchasable)
+
+local approaches: { [string]: Paths.Door } = {}
+for _, door in Paths.DOORS do
+	approaches[door.id] = door
+end
+
+local signs: { [string]: Sites.Point } = {}
+
+function Lots.isLot(id: string): boolean
+	return isLot[id] == true
+end
+
+-- A site's label without the dataset's trailing note: "Lodge 2 (38x28)" -> "Lodge 2".
+function Lots.name(site: Sites.Site): string
+	return (string.gsub(site.label, "%s*%(.*%)$", ""))
+end
+
+-- How far (x, z) stands past the nearest built trail's edge.
+local function clearance(x: number, z: number): number
+	local best = math.huge
+	for _, s in Paths.BUILT do
+		best = math.min(best, Paths.pointToSegment(x, z, s.a, s.b) - s.width / 2)
+	end
+	return best
+end
+
+local function standable(x: number, z: number): boolean
+	if Heightmap.water(x, z) ~= nil or not Boundary.inside(x, z) then
+		return false
+	end
+	for _, site in dataset do
+		local hx, hz = Sites.halves(site)
+		if math.abs(x - site.x) < hx and math.abs(z - site.z) < hz then
+			return false
+		end
+	end
+	return clearance(x, z) >= SIGN_CLEAR
+end
+
+-- The standable candidate with the lowest score (candidates and scores in step).
+local function pickSign(id: string, candidates: { Sites.Point }, scores: { number }): Sites.Point
+	local best: Sites.Point?, bestScore = nil, math.huge
+	for i, c in candidates do
+		if scores[i] < bestScore and standable(c.x, c.z) then
+			best, bestScore = c, scores[i]
+		end
+	end
+	assert(best, `{id}'s for-sale sign has nowhere to stand`)
+	return table.freeze({ x = best.x, z = best.z })
+end
+
+local function signOf(site: Sites.Site, hx: number, hz: number): Sites.Point
+	local candidates: { Sites.Point }, scores: { number } = {}, {}
+	local door = approaches[site.id]
+	if door then
+		-- The spot nearest the approach point (the stub runs out of the door through it) that is off every trail.
+		local a = door.approach
+		for i = -SIGN_REACH, SIGN_REACH do
+			for k = -SIGN_REACH, SIGN_REACH do
+				local dx, dz = i * SIGN_STEP, k * SIGN_STEP
+				table.insert(candidates, { x = a.x + dx, z = a.z + dz })
+				table.insert(scores, math.sqrt(dx * dx + dz * dz))
+			end
+		end
+	else
+		-- Just outside a corner of the outline, the corner nearest a trail.
+		for _, cx in { -1, 1 } do
+			for _, cz in { -1, 1 } do
+				local c = { x = site.x + cx * (hx + SIGN_OUT), z = site.z + cz * (hz + SIGN_OUT) }
+				table.insert(candidates, c)
+				table.insert(scores, clearance(c.x, c.z))
+			end
+		end
+	end
+	return pickSign(site.id, candidates, scores)
+end
+
+-- What an unbought site shows. `price` is what buying it costs now, nil when the game sells it no way yet.
+function Lots.lot(id: string, price: number?): Lot
+	assert(isLot[id], `{id} is not a lot`)
+	local site = byId[id]
+	local hx, hz = Sites.halves(site)
+	if string.match(id, "^lodge_") then
+		hx, hz = Scale.LODGE_PAD.width / 2, Scale.LODGE_PAD.depth / 2
+	elseif string.match(id, "^cabin_") then
+		hx, hz = Scale.SMALL_CABIN_PAD.width / 2, Scale.SMALL_CABIN_PAD.depth / 2
+	end
+	-- The sign's search is the costly part and never changes: worked out once per site.
+	local sign = signs[id]
+	if not sign then
+		sign = signOf(site, hx, hz)
+		signs[id] = sign
+	end
+	local text = `{Lots.name(site)}\nFor sale`
+	if price then
+		text ..= ` {Format.cash(price)}`
+	end
+	return table.freeze({
+		id = id,
+		x = site.x,
+		z = site.z,
+		y = site.y,
+		hx = hx,
+		hz = hz,
+		sign = sign,
+		text = text,
+	})
+end
+
+return table.freeze(Lots)

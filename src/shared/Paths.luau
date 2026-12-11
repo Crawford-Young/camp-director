@@ -54,6 +54,21 @@ for i = 0, LOOP.sides - 1 do
 end
 seg("drive", LOOP.cx + LOOP.rx, LOOP.cz, 42, 212, SPUR_WIDTH)
 
+-- The drop-off zone at the loop's -Z apex: arriving cars stop on its painted box.
+Paths.DROP_OFF = (function(): Point
+	local apex: Point? = nil
+	for _, s in segments do
+		if s.kind == "drive" then
+			for _, p in { s.a, s.b } do
+				if apex == nil or p.z < apex.z then
+					apex = p
+				end
+			end
+		end
+	end
+	return apex :: Point
+end)()
+
 -- Every dataset trail, 8 wide. A pair listed in `stairs` is a flight: its pad-to-pad run is too short for the
 -- walk grade (creek bridge -> stair B -> cabin 4, cabin 6 -> stair C -> cabin 7).
 local TRAILS: { { pts: { { number } }, stairs: { number }? } } = {

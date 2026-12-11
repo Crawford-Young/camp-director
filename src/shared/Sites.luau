@@ -138,6 +138,8 @@ end
 
 Sites.GATE = at("entrance_arch")
 Sites.SPAWN = point(spawn)
+-- The flagpole stands on the green's west side, clear of main street (x = 0) and the spawn (east).
+Sites.FLAGPOLE = table.freeze({ x = byId.flagpole_green.x - 14, z = byId.flagpole_green.z }) :: Point
 
 Sites.PADS = table.freeze({
 	cabin = point(padCabin),

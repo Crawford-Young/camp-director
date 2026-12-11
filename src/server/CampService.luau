@@ -15,6 +15,7 @@ local CamperNames = require(Shared:WaitForChild("CamperNames") :: ModuleScript)
 local Economy = require(Shared:WaitForChild("Economy") :: ModuleScript)
 local Format = require(Shared:WaitForChild("Format") :: ModuleScript)
 local Heightmap = require(Shared:WaitForChild("Heightmap") :: ModuleScript)
+local Lots = require(Shared:WaitForChild("Lots") :: ModuleScript)
 local MissingRules = require(Shared:WaitForChild("MissingRules") :: ModuleScript)
 local Needs = require(Shared:WaitForChild("Needs") :: ModuleScript)
 local Paths = require(Shared:WaitForChild("Paths") :: ModuleScript)
@@ -63,8 +64,7 @@ local OPEN_CORNER = { 4, 5 }
 local BAND_HEIGHT = 1.5
 local BAND_DEPTH = 0.2
 local BANNER_POLE = 10
--- CampBuilder's flagpole stands this far west of the flagpole green's middle; counselors ring it.
-local FLAGPOLE_WEST = 14
+-- Counselors ring the flagpole (Sites.FLAGPOLE) this far out.
 local COUNSELOR_RING = 6
 local CAMPER_NAMES = {
 	"Ava",
@@ -231,21 +231,8 @@ local function cornerOf(site: Site): Point
 	return { x = site.x + hx - OPEN_CORNER[1], z = site.z - hz + OPEN_CORNER[2] }
 end
 
--- The drop-off box CampBuilder paints at the drive's -Z apex. Campers
--- arrive here.
-local DROP_OFF: Point = (function()
-	local apex: Point? = nil
-	for _, s in Paths.SEGMENTS do
-		if s.kind == "drive" then
-			for _, p in { s.a, s.b } do
-				if apex == nil or p.z < apex.z then
-					apex = p
-				end
-			end
-		end
-	end
-	return apex :: Point
-end)()
+-- Campers arrive at the drop-off box CampBuilder paints at the drive's -Z apex.
+local DROP_OFF: Point = Paths.DROP_OFF
 
 -- Leaving campers walk out under the arch to the first car waiting on the county road.
 local LEAVE_TO: Point = Sites.CAR_QUEUE[1]
@@ -262,7 +249,6 @@ end)()
 -- between the flagpole and the camp office.
 local ARRIVE_AT: Point = { x = GREEN.x + 3, z = GREEN.z + 12 }
 local RESCUE_TO: Point = { x = GREEN.x + 12, z = GREEN.z + 8 }
-local FLAGPOLE: Point = { x = GREEN.x - FLAGPOLE_WEST, z = GREEN.z }
 
 -- Whether (x, z) is inside a walk-in shell's pad grown by `margin`.
 local function inShell(x: number, z: number, margin: number): boolean
@@ -756,16 +742,62 @@ end
 -- An owned cabin slot's lodge or cabin shell gets its band and name: "Lodge 1", "Cabin 3".
 local function buildCabin(folder: Instance, site: Site)
 	local shell = shellOf(site) :: Scale.Building
-	local name = string.gsub(site.label, "%s*%(.*%)$", "")
-	doorBand(folder, site, shell, CABIN_COLOR, name)
+	doorBand(folder, site, shell, CABIN_COLOR, Lots.name(site))
+end
+
+-- What each purchasable site shows now: BUILT, or the text of the lot it shows.
+local BUILT = "\0built"
+local shownSites: { [string]: string } = {}
+
+-- The one code path for every purchasable site (Lots.PURCHASABLE): owned by `profile` -> its shell, pavilion or
+-- props, built the moment it changes hands; otherwise its lot, priced where it can be bought now. Load, purchase,
+-- New Season and a director leaving (profile nil) all come through here; an unchanged site is left alone.
+local function showSites(profile: Profile?)
+	local folder = campModel:FindFirstChild("Sites") :: Folder
+	local owned: { [string]: boolean } = {}
+	local prices: { [string]: number } = {}
+	local have = if profile then ownedActivities(profile) else {}
+	for _, activity in Economy.ACTIVITIES do
+		local id = ACTIVITY_SITES[activity.id].id
+		if have[activity.id] then
+			owned[id] = true
+		else
+			prices[id] = activity.cost
+		end
+	end
+	if profile then
+		for slot = 1, math.min(profile.cabins, #CABIN_SITES) do
+			owned[CABIN_SITES[slot].id] = true
+		end
+		local nextSlot = CABIN_SITES[profile.cabins + 1]
+		if nextSlot and Economy.canAddCabin(config, profile.cabins) then
+			prices[nextSlot.id] = Economy.cabinCost(config, profile.cabins)
+		end
+	end
+	for _, id in Lots.PURCHASABLE do
+		local lot = if owned[id] then nil else Lots.lot(id, prices[id])
+		local want = if lot then lot.text else BUILT
+		if shownSites[id] ~= want then
+			local old = folder:FindFirstChild(id)
+			if old then
+				old:Destroy()
+			end
+			if lot then
+				CampBuilder.lot(lot, folder)
+			else
+				CampBuilder.site(id, folder)
+			end
+			shownSites[id] = want
+		end
+	end
 end
 
 -- Counselors stand in a ring around the flagpole on the green.
 local function buildCounselor(camp: Camp, folder: Instance, index: number, total: number)
 	local angle = (index / total) * math.pi * 2
 	local at = {
-		x = FLAGPOLE.x + math.cos(angle) * COUNSELOR_RING,
-		z = FLAGPOLE.z + math.sin(angle) * COUNSELOR_RING,
+		x = Sites.FLAGPOLE.x + math.cos(angle) * COUNSELOR_RING,
+		z = Sites.FLAGPOLE.z + math.sin(angle) * COUNSELOR_RING,
 	}
 	local body = CampBuilder.part({
 		size = Vector3.new(1.8, 3, 1.4),
@@ -847,6 +879,7 @@ local function guarded(camp: Camp, action: () -> ())
 end
 
 refreshStructures = function(camp: Camp)
+	showSites(camp.profile)
 	local dynamic = camp.model:FindFirstChild("Dynamic") :: Folder
 	dynamic:ClearAllChildren()
 
@@ -1121,6 +1154,7 @@ local function stopCamp(camp: Camp)
 	if dynamic then
 		dynamic:ClearAllChildren()
 	end
+	showSites(nil)
 	setSign("Free camp")
 end
 
@@ -1214,6 +1248,7 @@ function CampService.start()
 	remotes.Parent = ReplicatedStorage
 
 	campModel = CampBuilder.build()
+	showSites(nil)
 
 	-- The client only asks; every argument is checked here, and spending is rate limited. Only the
 	-- director buys.
