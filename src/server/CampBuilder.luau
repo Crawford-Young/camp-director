@@ -17,6 +17,7 @@ local Paths = require(Shared:WaitForChild("Paths") :: ModuleScript)
 local Props = require(Shared:WaitForChild("Props") :: ModuleScript)
 local Scale = require(Shared:WaitForChild("Scale") :: ModuleScript)
 local Sites = require(Shared:WaitForChild("Sites") :: ModuleScript)
+local Waterfront = require(Shared:WaitForChild("Waterfront") :: ModuleScript)
 
 local Scenery = require(script.Parent:WaitForChild("Scenery") :: ModuleScript)
 local Sky = require(script.Parent:WaitForChild("Sky") :: ModuleScript)
@@ -75,7 +76,6 @@ local ARCH_POST = 2
 local LOT_LINE = Vector2.new(0.5, 0.1)
 local LOT_LINE_LIFT = 0.1
 local SIGN_HEIGHT = 5
-local HIGH_DIVE_TOP = Heightmap.LAKE_WATER_Y + 10 -- the high dive platform stands 10 over the lake
 
 export type PartProps = {
 	size: Vector3,
@@ -530,125 +530,72 @@ local function artsCrafts(site: Site, parent: Instance)
 	building(parent, site.label, spec, site.x, site.z, 0)
 end
 
--- The H-dock: two arms along z at the dataset's deck height joined by a crossbar that reaches the shore at the
--- trail's end, pilings to the bed, a low dive off the outer arm and a float line closing the crib between the arms.
-local function waterfrontDock(site: Site, parent: Instance)
-	local top = site.y
-	local deck = top - 0.5
-	local south, north = site.z - site.d / 2, site.z + site.d / 2
-	local outer, inner = site.x - 12, site.x + 2
-	for _, x in { outer, inner } do
-		block(parent, "Arm", Vector3.new(4, 1, site.d), CFrame.new(x, deck, site.z), PLANK, Enum.Material.WoodPlanks)
-		for _, z in { south + 1, north - 1 } do
-			post(parent, "Piling", x, z, top - 1, 1, WOOD)
+local WATERFRONT_PAINT: { [string]: Color3 } = {
+	Leg = WOOD,
+	RackPost = WOOD,
+	ChairLeg = WOOD,
+	ChutePost = WOOD,
+	LowDive = PAINT,
+	Board = PAINT,
+	Rail = PAINT,
+	ChairSeat = PAINT,
+	FloatLine = TOY,
+	Blob = TOY,
+	Canoe = Color3.fromRGB(200, 70, 50),
+}
+local SLIDE = Color3.fromRGB(60, 140, 200)
+
+-- A waterfront site from Shared.Waterfront: every box a part (ladders climbable trusses), and for the waterslide its
+-- chute, an 8-wide floor with side walls along each leg and a flat pad at each turn.
+local function waterfront(site: Site, parent: Instance)
+	local labelled: BasePart? = nil
+	for _, q in Waterfront.PARTS do
+		if q.site ~= site.id or q.name == "Chute" then
+			continue
+		end
+		local size, cframe = Vector3.new(q.sx, q.sy, q.sz), CFrame.new(q.cx, q.cy, q.cz)
+		local part: BasePart
+		if q.climb then
+			local truss = Instance.new("TrussPart")
+			truss.Anchored = true
+			truss.Size = Vector3.new(2, 2 * math.max(1, math.round(q.sy / 2)), 2)
+			truss.CFrame = cframe
+			truss.Color = WOOD
+			truss.Name = q.name
+			truss.Parent = parent
+			part = truss
+		else
+			local color = WATERFRONT_PAINT[q.name] or PLANK
+			local material = if color == PLANK then Enum.Material.WoodPlanks else Enum.Material.SmoothPlastic
+			part = block(parent, q.name, size, cframe, color, material, q.solid)
+		end
+		if q.deck and (labelled == nil or q.cy > labelled.Position.Y) then
+			labelled = part
 		end
 	end
-	local crossbar = bar(
-		parent,
-		"Crossbar",
-		Vector3.new(outer - 2, deck, site.z),
-		Vector3.new(site.x + 11, deck, site.z),
-		4,
-		1,
-		PLANK,
-		Enum.Material.WoodPlanks,
-		true
-	)
-	block(
-		parent,
-		"LowDive",
-		Vector3.new(2, 0.4, 6),
-		CFrame.new(outer, top + 0.1, south - 3),
-		PAINT,
-		Enum.Material.SmoothPlastic
-	)
-	bar(
-		parent,
-		"CribLine",
-		Vector3.new(outer, Heightmap.LAKE_WATER_Y + 0.2, south),
-		Vector3.new(inner, Heightmap.LAKE_WATER_Y + 0.2, south),
-		0.4,
-		0.4,
-		TOY,
-		Enum.Material.SmoothPlastic,
-		false
-	)
-	CampBuilder.label(site.label, crossbar, 5)
-end
-
--- A tower in the lake: legs to the bed, a platform 10 over the water with a board reaching +Z, and a Greybox
--- flight up its -Z side from a swim-up deck a stud over the water.
-local function highDive(site: Site, parent: Instance)
-	local base = Heightmap.LAKE_WATER_Y + 1
-	for _, u in { -3.5, 3.5 } do
-		for _, v in { -3.5, 3.5 } do
-			post(parent, "Leg", site.x + u, site.z + v, HIGH_DIVE_TOP - 1, 1, WOOD)
+	if site.id == "waterslide" then
+		local pts, half, wall = Waterfront.CHUTE.points, Waterfront.CHUTE.width / 2, Waterfront.CHUTE.wall
+		for i = 2, #pts do
+			local a, b =
+				Vector3.new(pts[i - 1].x, pts[i - 1].y, pts[i - 1].z), Vector3.new(pts[i].x, pts[i].y, pts[i].z)
+			local floor = bar(parent, "Chute", a, b, 2 * half, 0.5, SLIDE, Enum.Material.SmoothPlastic, true)
+			for _, side in { -1, 1 } do
+				local offset = floor.CFrame.RightVector * side * half + Vector3.new(0, wall / 2, 0)
+				bar(parent, "ChuteWall", a + offset, b + offset, 0.4, wall, SLIDE, Enum.Material.SmoothPlastic, true)
+			end
+			if i < #pts then
+				block(
+					parent,
+					"ChuteTurn",
+					Vector3.new(2 * half, 0.5, 2 * half),
+					CFrame.new(b),
+					SLIDE,
+					Enum.Material.SmoothPlastic
+				)
+			end
 		end
 	end
-	local platform = block(
-		parent,
-		"Platform",
-		Vector3.new(8, 1, 8),
-		CFrame.new(site.x, HIGH_DIVE_TOP - 0.5, site.z),
-		PLANK,
-		Enum.Material.WoodPlanks
-	)
-	block(
-		parent,
-		"Board",
-		Vector3.new(2, 0.4, 8),
-		CFrame.new(site.x, HIGH_DIVE_TOP - 0.2, site.z + 8),
-		PAINT,
-		Enum.Material.SmoothPlastic
-	)
-	local boxes, run = Greybox.stairs(HIGH_DIVE_TOP - base, 4)
-	local foot = site.z - 4 - run
-	place(parent, boxes, CFrame.new(site.x, base, foot))
-	block(
-		parent,
-		"SwimDeck",
-		Vector3.new(6, 1, 4),
-		CFrame.new(site.x, base - 0.5, foot - 2),
-		PLANK,
-		Enum.Material.WoodPlanks
-	)
-	CampBuilder.label(site.label, platform, 5)
-end
-
-local function waterBlob(site: Site, parent: Instance)
-	local at = CFrame.new(site.x, Heightmap.LAKE_WATER_Y + 1, site.z)
-	cylinder(parent, "Blob", site.d, 5, at * CFrame.Angles(0, math.pi / 2, 0), TOY)
-	local float = block(parent, "Marker", Vector3.new(1, 1, 1), at, TOY, Enum.Material.SmoothPlastic, false)
-	float.Transparency = 1
-	CampBuilder.label(site.label, float, 5)
-end
-
--- A tower marker on the south end and a chute running north into the water.
-local function waterslide(site: Site, parent: Instance)
-	local towerZ = site.z - site.d / 2 + 4
-	local top = site.y + 14
-	local ground = Heightmap.height(site.x, towerZ)
-	local tower = block(
-		parent,
-		"SlideTower",
-		Vector3.new(6, top - ground + 1, 6),
-		CFrame.new(site.x, (top + ground - 1) / 2, towerZ),
-		Color3.fromRGB(60, 140, 200),
-		Enum.Material.SmoothPlastic,
-		false
-	)
-	bar(
-		parent,
-		"Chute",
-		Vector3.new(site.x, top, towerZ + 3),
-		Vector3.new(site.x, Heightmap.LAKE_WATER_Y + 0.5, site.z + site.d / 2),
-		3,
-		0.5,
-		Color3.fromRGB(60, 140, 200),
-		Enum.Material.SmoothPlastic,
-		false
-	)
-	CampBuilder.label(site.label, tower, 4)
+	CampBuilder.label(site.label, labelled :: BasePart, 5)
 end
 
 -- A shooting line on the west side, targets facing it and an earth berm behind them on the east edge: shoots +X.
@@ -789,10 +736,10 @@ local OPEN_SITES: { [string]: (Site, Instance) -> () } = {
 	tennis_court = tennisCourt,
 	basketball_pavilion = basketballPavilion,
 	arts_crafts = artsCrafts,
-	waterfront_dock = waterfrontDock,
-	high_dive = highDive,
-	water_blob = waterBlob,
-	waterslide = waterslide,
+	waterfront_dock = waterfront,
+	high_dive = waterfront,
+	water_blob = waterfront,
+	waterslide = waterfront,
 	archery = archery,
 	hammocks = hammockGrove,
 	guitar_clearing = guitarClearing,

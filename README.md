@@ -21,6 +21,7 @@ The layout is the transcribed valley dataset (`valley_sites.json`, embedded as l
 - `Paths`: the trail network, and what gets built: cut out of the walk-in shells, ended at prop sites, a stub to every door.
 - `Greybox`: part lists for walk-in buildings, open pavilions and stair flights.
 - `Props`: where each site's solid props (logs, stumps, posts, nets) stand.
+- `Waterfront`: the H-dock, swim raft and canoe rack, the three-level high dive, the water blob and the waterslide, as boxes, stair flights, landing points and the chute's line.
 - `Lots`: which sites are purchasable, and each empty lot's outline and for-sale sign.
 - `Scatter`, `WorldArt`: where trees and rocks go, and their mesh IDs.
 
