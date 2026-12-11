@@ -46,7 +46,9 @@ local DATA: { { any } } = {
 	{ "basketball_pavilion", "Open Basketball Pavilion", "Athletic", -82, 118, 18, 54, 84, "court" },
 	{ "tennis_court", "Tennis Court", "Athletic", -142, 45, 18, 44, 72, "court" },
 	{ "welcome_bridge", "Athletics Creek Footbridge", "Athletic", -26.5, 112.5, 18, 16, 10, "bridge" },
-	{ "campfire_ring", "Lakeside Campfire Ring", "Waterfront", -38, 2, 18.5, 30, 30, "activity" },
+	-- The ring seats the full camp (Props.campfireLogs): its 60 x 60 pad left the dataset's (-38, 2) between the creek
+	-- mouth and the dock trail for the dry shore east of the beach, south of where main street ends.
+	{ "campfire_ring", "Lakeside Campfire Ring", "Waterfront", 0, -33, 18.5, 60, 60, "activity" },
 	{ "waterfront_dock", "H-Dock + Low Dive + Crib", "Waterfront", -75.5, -55, 17, 63, 66, "water" },
 	{ "high_dive", "High Dive Tower (S2)", "Waterfront", -172, -61.25, 16, 28, 22.5, "water" },
 	{ "water_blob", "Water Blob (S2)", "Waterfront", -131.5, -53, 16, 23, 50, "water" },

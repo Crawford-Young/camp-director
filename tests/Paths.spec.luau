@@ -1,11 +1,13 @@
 --!strict
 -- Paths follow Gemini's reviewed layout dataset (valley_sites.json), embedded as literals (CI has no docs folder).
+local Boundary = require("../src/shared/Boundary")
 local Greybox = require("../src/shared/Greybox")
 local Harness = require("./harness")
 local Heightmap = require("../src/shared/Heightmap")
 local Paths = require("../src/shared/Paths")
 local Scale = require("../src/shared/Scale")
 local Sites = require("../src/shared/Sites")
+local Waterfront = require("../src/shared/Waterfront")
 
 local describe, it, expect = Harness.describe, Harness.it, Harness.expect
 
@@ -22,7 +24,7 @@ local SITES: { { any } } = {
 	{ "soccer_pitch", -168, 118, 18, 92, 62, "court" },
 	{ "basketball_pavilion", -82, 118, 18, 54, 84, "court" },
 	{ "tennis_court", -142, 45, 18, 44, 72, "court" },
-	{ "campfire_ring", -38, 2, 18.5, 30, 30, "activity" },
+	{ "campfire_ring", 0, -33, 18.5, 60, 60, "activity" },
 	{ "waterfront_dock", -75.5, -55, 17, 63, 66, "water" },
 	{ "high_dive", -172, -61.25, 16, 28, 22.5, "water" },
 	{ "water_blob", -131.5, -53, 16, 23, 50, "water" },
@@ -565,5 +567,131 @@ describe("Paths: the drop-off", function()
 	it("stands at the drop-off loop's -Z apex, on main street's line", function()
 		expect(Paths.DROP_OFF.x).toBeCloseTo(0, 1e-6)
 		expect(Paths.DROP_OFF.z).toBeCloseTo(191, 1e-6)
+	end)
+end)
+
+describe("Paths: the campfire ring on the lake shore", function()
+	local ring: Sites.Site
+	for _, s in Sites.all() do
+		if s.id == "campfire_ring" then
+			ring = s
+		end
+	end
+	local hx, hz = Sites.halves(ring)
+	local function onPad(x: number, z: number): boolean
+		return math.abs(x - ring.x) <= hx and math.abs(z - ring.z) <= hz
+	end
+
+	it("stands its pad on dry ground inside the fence, off the lake, the creek and every waterfront part", function()
+		for x = ring.x - hx, ring.x + hx, 2 do
+			for z = ring.z - hz, ring.z + hz, 2 do
+				if Heightmap.water(x, z) ~= nil then
+					error(`the campfire pad is wet at ({x}, {z})`)
+				end
+				if not Boundary.inside(x, z) then
+					error(`the campfire pad leaves the fence at ({x}, {z})`)
+				end
+			end
+		end
+		for _, p in Waterfront.PARTS do
+			if math.abs(p.cx - ring.x) < hx + p.sx / 2 and math.abs(p.cz - ring.z) < hz + p.sz / 2 then
+				error(`the campfire pad overlaps {p.site}'s {p.name}`)
+			end
+		end
+	end)
+
+	it("keeps every built strip, its own trail's end included, off the pad", function()
+		for i, s in Paths.BUILT do
+			local len = math.sqrt((s.b.x - s.a.x) ^ 2 + (s.b.z - s.a.z) ^ 2)
+			local n = math.max(1, math.ceil(len))
+			for k = 0, n do
+				local x, z = s.a.x + (s.b.x - s.a.x) * k / n, s.a.z + (s.b.z - s.a.z) * k / n
+				local dx = math.max(math.abs(x - ring.x) - hx, 0)
+				local dz = math.max(math.abs(z - ring.z) - hz, 0)
+				if math.sqrt(dx * dx + dz * dz) < s.width / 2 then
+					error(`built segment {i} ({s.kind}) runs onto the campfire pad at ({x}, {z})`)
+				end
+			end
+		end
+	end)
+
+	-- The walk from the mess hall's door: along built strips sampled every 2 studs, stepping between strips that
+	-- come within 8 of each other, and round a walk-in's footprint corners; never through a footprint.
+	it("is within 240 studs' walk (15 seconds) of the mess hall door", function()
+		local nodes: { { number } } = {}
+		local function add(x: number, z: number)
+			if x > -80 and x < 100 and z > -80 and z < 130 then
+				table.insert(nodes, { x, z })
+			end
+		end
+		for _, s in Paths.BUILT do
+			local len = math.sqrt((s.b.x - s.a.x) ^ 2 + (s.b.z - s.a.z) ^ 2)
+			local n = math.max(1, math.ceil(len / 2))
+			for k = 0, n do
+				add(s.a.x + (s.b.x - s.a.x) * k / n, s.a.z + (s.b.z - s.a.z) * k / n)
+			end
+		end
+		local corners: { [number]: boolean } = {}
+		for _, f in FOOTPRINTS do
+			for _, c in { { f.xMin, f.zMin }, { f.xMin, f.zMax }, { f.xMax, f.zMin }, { f.xMax, f.zMax } } do
+				add(c[1], c[2])
+				corners[#nodes] = true
+			end
+		end
+		-- The pad's edge, where its trail stops short of the logs.
+		for t = -1, 1, 0.1 do
+			add(ring.x + t * hx, ring.z - hz)
+			add(ring.x + t * hx, ring.z + hz)
+			add(ring.x - hx, ring.z + t * hz)
+			add(ring.x + hx, ring.z + t * hz)
+		end
+		local door: Paths.Door
+		for _, d in Paths.DOORS do
+			if d.id == "mess_hall" then
+				door = d
+			end
+		end
+		add(door.start.x, door.start.z)
+		local from = #nodes
+		local function clearLine(a: { number }, b: { number }): boolean
+			local len = math.sqrt((b[1] - a[1]) ^ 2 + (b[2] - a[2]) ^ 2)
+			local n = math.max(1, math.ceil(len))
+			for k = 1, n - 1 do
+				if inside(FOOTPRINTS, a[1] + (b[1] - a[1]) * k / n, a[2] + (b[2] - a[2]) * k / n) then
+					return false
+				end
+			end
+			return true
+		end
+		local dist, done = {}, {}
+		for i = 1, #nodes do
+			dist[i] = math.huge
+		end
+		dist[from] = 0
+		while true do
+			local u, best = nil, math.huge
+			for i = 1, #nodes do
+				if not done[i] and dist[i] < best then
+					u, best = i, dist[i]
+				end
+			end
+			if u == nil or onPad(nodes[u][1], nodes[u][2]) then
+				expect(u ~= nil).toBe(true)
+				if best > 240 then
+					error(`the campfire pad is {best} studs' walk from the mess hall door`)
+				end
+				return
+			end
+			done[u] = true
+			for v = 1, #nodes do
+				if not done[v] then
+					local d = math.sqrt((nodes[v][1] - nodes[u][1]) ^ 2 + (nodes[v][2] - nodes[u][2]) ^ 2)
+					local hop = d <= 8 or ((corners[u] or corners[v]) and d <= 80)
+					if hop and best + d < dist[v] and clearLine(nodes[u], nodes[v]) then
+						dist[v] = best + d
+					end
+				end
+			end
+		end
 	end)
 end)

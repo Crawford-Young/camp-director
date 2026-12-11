@@ -72,7 +72,7 @@ Heightmap.LAKE_BEACH_POLY = points({
 	{ -208, -75 },
 })
 -- Downstream order: the headwall, down the cascade into the lake, out past main street and through the mouth. The
--- dataset's (-46, 5) ran under the campfire ring's pad and dammed it: the creek leaves the lake west of the pad.
+-- dataset's (-46, 5) ran under the campfire ring's first pad and dammed it: the creek leaves the lake west of there.
 Heightmap.CREEK = points({
 	{ -12, -242 },
 	{ -18, -195 },

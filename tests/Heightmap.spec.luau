@@ -1,6 +1,7 @@
 --!strict
 -- Terrain follows Gemini's reviewed layout dataset (valley_sites.json), embedded as literals (no JSON read: CI has no
 -- docs folder). Cross-site properties the dataset itself violates are not asserted: see the skip rules inline.
+local Greybox = require("../src/shared/Greybox")
 local Harness = require("./harness")
 local Heightmap = require("../src/shared/Heightmap")
 local Paths = require("../src/shared/Paths")
@@ -21,7 +22,7 @@ local SITES: { { any } } = {
 	{ "soccer_pitch", -168, 118, 18, 92, 62, "court" },
 	{ "basketball_pavilion", -82, 118, 18, 54, 84, "court" },
 	{ "tennis_court", -142, 45, 18, 44, 72, "court" },
-	{ "campfire_ring", -38, 2, 18.5, 30, 30, "activity" },
+	{ "campfire_ring", 0, -33, 18.5, 60, 60, "activity" },
 	{ "waterfront_dock", -75.5, -55, 17, 63, 66, "water" },
 	{ "high_dive", -172, -61.25, 16, 28, 22.5, "water" },
 	{ "water_blob", -131.5, -53, 16, 23, 50, "water" },
@@ -515,19 +516,44 @@ describe("Heightmap door aprons", function()
 		end
 	end)
 
-	-- Door stubs Paths joins to a pad on another terrace closer than rise / 0.35: no ground can hold the walk grade
-	-- there (a routing fix in Paths, not a terrain one), so it is not asserted on them.
-	local STEEP_STUBS: { [string]: boolean } = {
-		lodge_2 = true, -- the apron (26) to the hammock grove's pad (38): about 19 studs between them
-		cabin_8 = true, -- the apron (58) to staircase C's pad (50): about 4.5 studs between them
-	}
+	-- A stub to a pad on another terrace too close for the walk grade is a flight from pad height to pad height that
+	-- fits Scale's rise and tread (Greybox.stairs) in its run.
+	it("climbs a door stub's flight from one pad's height to another's within its run", function()
+		local flights = {}
+		for _, d in Paths.DOORS do
+			for _, l in d.segments do
+				if l.kind == "stairs" then
+					flights[d.id] = true
+					local ya, yb = Heightmap.height(l.a.x, l.a.z), Heightmap.height(l.b.x, l.b.z)
+					expect(ya).toBeCloseTo(siteOf(d.id).y, 1e-6)
+					local _, run = Greybox.stairs(math.abs(yb - ya))
+					local len = math.sqrt((l.b.x - l.a.x) ^ 2 + (l.b.z - l.a.z) ^ 2)
+					if run > len + 1e-6 then
+						error(`{d.id}'s door flight needs {run} of run and has {len}`)
+					end
+					local onPad = false
+					for _, s in Sites.flats() do
+						local hx, hz = Sites.halves(s)
+						if
+							s.id ~= d.id
+							and math.abs(l.b.x - s.x) <= hx
+							and math.abs(l.b.z - s.z) <= hz
+							and math.abs(yb - s.y) < 1e-6
+						then
+							onPad = true
+						end
+					end
+					expect(onPad).toBe(true)
+				end
+			end
+		end
+		expect(flights.lodge_2).toBe(true)
+		expect(flights.cabin_8).toBe(true)
+	end)
 
 	it("keeps every door stub at the walk grade beyond the apron", function()
 		for _, d in Paths.DOORS do
 			local site = siteOf(d.id)
-			if STEEP_STUBS[d.id] then
-				continue
-			end
 			-- The apron: the pad's width on the door side, from the pad out to the approach point.
 			local fx, fz = d.approach.x - site.x, d.approach.z - site.z
 			local reach = math.sqrt(fx * fx + fz * fz)
@@ -540,6 +566,9 @@ describe("Heightmap door aprons", function()
 				return along <= reach + 0.01 and across <= halfWidth
 			end
 			for _, l in d.segments do
+				if l.kind == "stairs" then
+					continue
+				end
 				local dx, dz = l.b.x - l.a.x, l.b.z - l.a.z
 				local len = math.sqrt(dx * dx + dz * dz)
 				local n = math.max(1, math.ceil(len))

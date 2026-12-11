@@ -37,7 +37,7 @@ local SITES: { { any } } = {
 	{ "soccer_pitch", -168, 118 },
 	{ "basketball_pavilion", -82, 118 },
 	{ "tennis_court", -142, 45 },
-	{ "campfire_ring", -38, 2 },
+	{ "campfire_ring", 0, -33 },
 	{ "waterfront_dock", -75.5, -55 },
 	{ "high_dive", -172, -61.25 },
 	{ "water_blob", -131.5, -53 },
