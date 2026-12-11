@@ -2,21 +2,26 @@
 -- Runs the server's one camp: who directs it and who visits, camper arrivals, needs and activities,
 -- missing campers and rescues, rating, income, purchases and rebirth. All game math lives in the pure
 -- modules under ReplicatedStorage.Shared; this file wires them to parts, prompts and attributes.
--- World coordinates: the camp centre is the origin, every position comes from Shared.Sites.
+-- World coordinates: the valley of Shared.Sites (+Z the mouth and the drop-off, -Z the summit); every position comes
+-- from Shared.Sites and Shared.Paths, every ground height from Shared.Heightmap.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TweenService = game:GetService("TweenService")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
+local Boundary = require(Shared:WaitForChild("Boundary") :: ModuleScript)
 local CamperNames = require(Shared:WaitForChild("CamperNames") :: ModuleScript)
 local Economy = require(Shared:WaitForChild("Economy") :: ModuleScript)
 local Format = require(Shared:WaitForChild("Format") :: ModuleScript)
+local Heightmap = require(Shared:WaitForChild("Heightmap") :: ModuleScript)
 local MissingRules = require(Shared:WaitForChild("MissingRules") :: ModuleScript)
 local Needs = require(Shared:WaitForChild("Needs") :: ModuleScript)
+local Paths = require(Shared:WaitForChild("Paths") :: ModuleScript)
 local Plots = require(Shared:WaitForChild("Plots") :: ModuleScript)
 local Rating = require(Shared:WaitForChild("Rating") :: ModuleScript)
 local SaveData = require(Shared:WaitForChild("SaveData") :: ModuleScript)
+local Scale = require(Shared:WaitForChild("Scale") :: ModuleScript)
 local Sites = require(Shared:WaitForChild("Sites") :: ModuleScript)
 
 local CampBuilder = require(script.Parent:WaitForChild("CampBuilder") :: ModuleScript)
@@ -31,16 +36,36 @@ local ACTION_COOLDOWN = 0.2
 -- Camper body centre height: half its 2.4 height above the ground (Heightmap.height) under it.
 local BODY_Y = 1.2
 local BODY_DEPTH = 1.75
--- Campers stay inside this square around the centre; it holds the gate and every activity site.
--- Campers only walk to targets chosen here, so it is a safety net behind the wander roll.
-local CAMP_HALF = 100
--- Random idle points stay on the flat centre bench.
-local WANDER_RADIUS = 60
--- Missing campers end up in a ring past the bench, never on the lake side (-Z).
-local WOODS_RADIUS = { 75, 95 }
-local LAKE_CLEARANCE = math.rad(60)
-local ARRIVE_AT = { x = 0, z = -20 }
-local RESCUE_TO = { x = 0, z = -6 }
+-- Idle campers wander the open valley floor of these stretches: main street and the athletics meadow.
+local WANDER_STRETCHES: { [string]: boolean } = { ["Main St"] = true, Athletic = true }
+-- The valley floor contour band (17-22), its bottom raised past the lake beach's sand (16.5-17.5).
+local FLOOR_BAND = { 17.5, 22 }
+-- Studs between candidate points; a pick is jittered within its cell, so the picks are uniform over the cells.
+local GRID = 4
+-- Idle points stay this far outside a walk-in building's pad, GRID / 2 of it eaten by the jitter.
+local SHELL_MARGIN = 4
+-- Missing campers end up in the woods past the fence where it borders the valley floor (never the summit or the
+-- terraces): WOODS_REACH studs out, on ground at most WOODS_CLIMB above the floor inside, off the road and the sites.
+local WOODS_REACH = { 8, 40 }
+local WOODS_CLIMB = 16
+local WOODS_CLEARANCE = 6
+-- A missing camper heads for the nearest of this many random woods points, so it wanders off from where it was.
+local WOODS_CHOICES = 6
+-- A camper at a walk-in activity stands this far in front of its door; at an open-air one, in this ring around the
+-- middle (between a campfire's pit and its log seats).
+local DOOR_STANDOFF = { 3, 6 }
+local OPEN_RING = { 4, 7 }
+-- A walk-in activity's buy pad sits this far in front of its door; an open-air one's pad and owned banner stand
+-- this far in from the site's +X and -Z edges, clear of CampBuilder's props.
+local PAD_STANDOFF = 4
+local OPEN_CORNER = { 4, 5 }
+-- The owned-structure band over a door, between the door's top and the ceiling.
+local BAND_HEIGHT = 1.5
+local BAND_DEPTH = 0.2
+local BANNER_POLE = 10
+-- CampBuilder's flagpole stands this far west of the flagpole green's middle; counselors ring it.
+local FLAGPOLE_WEST = 14
+local COUNSELOR_RING = 6
 local CAMPER_NAMES = {
 	"Ava",
 	"Ben",
@@ -80,6 +105,7 @@ local SHIRTS = {
 type Needs = Needs.Needs
 type Profile = SaveData.Profile
 type Point = Sites.Point
+type Site = Sites.Site
 
 type CamperState = "walking" | "activity" | "idle" | "returning" | "missing" | "leaving"
 
@@ -152,24 +178,200 @@ local function standAt(x: number, z: number): CFrame
 	return CFrame.new(CampBuilder.ground({ x = x, z = z }, BODY_Y))
 end
 
--- 8 studs past the gate, away from the centre: where leaving campers walk out of sight.
-local LEAVE_TO: Point = (function()
-	local out = Vector3.new(Sites.GATE.x, 0, Sites.GATE.z).Unit * 8
-	return { x = Sites.GATE.x + out.X, z = Sites.GATE.z + out.Z }
-end)()
+-- Layout -------------------------------------------------------------------------------------------------------
 
--- A rigid structure's frame: on the ground at its site, offset by (dx, lift, dz) from there.
-local function onSite(site: Point, dx: number, lift: number, dz: number): CFrame
-	return CFrame.new(CampBuilder.ground(site) + Vector3.new(dx, lift, dz))
+-- The dataset site at a point Sites hands out (ACTIVITIES, CABINS).
+local function siteAt(point: Point): Site
+	for _, site in Sites.all() do
+		if site.w > 0 and site.x == point.x and site.z == point.z then
+			return site
+		end
+	end
+	error(`no site at {point.x}, {point.z}`)
 end
 
--- The lowest ground under a square footprint of half-width `half` centred on a site.
-local function lowestUnder(site: Point, half: number): number
-	local low = CampBuilder.ground(site).Y
-	for _, corner in { { -1, -1 }, { 1, -1 }, { -1, 1 }, { 1, 1 } } do
-		low = math.min(low, CampBuilder.ground({ x = site.x + corner[1] * half, z = site.z + corner[2] * half }).Y)
+local ACTIVITY_SITES: { [string]: Site } = {}
+for id, point in Sites.ACTIVITIES do
+	ACTIVITY_SITES[id] = siteAt(point)
+end
+local CABIN_SITES: { Site } = {}
+for slot, point in Sites.CABINS do
+	CABIN_SITES[slot] = siteAt(point)
+end
+
+-- CampBuilder's walk-in greybox shells by Scale.BUILDINGS kind (lodges and cabins by their id prefix).
+local SHELL_KINDS: { [string]: string } = {
+	mess_hall = "messHall",
+	camp_office = "office",
+	washhouse = "washhouse",
+	snack_shack = "snackShack",
+}
+
+-- The walk-in shell CampBuilder builds on a site, if any.
+local function shellOf(site: Site): Scale.Building?
+	local kind = if string.match(site.id, "^lodge_")
+		then "lodge"
+		elseif string.match(site.id, "^cabin_") then "cabin"
+		else SHELL_KINDS[site.id]
+	return if kind then Scale.BUILDINGS[kind] else nil
+end
+
+local SHELL_SITES: { Site } = {}
+for _, site in Sites.all() do
+	if shellOf(site) then
+		table.insert(SHELL_SITES, site)
 	end
-	return low
+end
+
+-- The unit vector (x, z) a site's door faces: local -Z turned by its yaw.
+local function doorFacing(site: Site): (number, number)
+	local yaw = site.yaw or 0
+	return -math.sin(yaw), -math.cos(yaw)
+end
+
+-- The point `out` studs in front of a shell's front wall, `side` studs along the wall from the door's middle.
+local function frontOf(site: Site, shell: Scale.Building, out: number, side: number): Point
+	local fx, fz = doorFacing(site)
+	local reach = shell.depth / 2 + Scale.WALL + out
+	return { x = site.x + fx * reach - fz * side, z = site.z + fz * reach + fx * side }
+end
+
+-- An open-air site's buy-pad and banner spot, in from its +X and -Z edges.
+local function cornerOf(site: Site): Point
+	local hx, hz = Sites.halves(site)
+	return { x = site.x + hx - OPEN_CORNER[1], z = site.z - hz + OPEN_CORNER[2] }
+end
+
+-- The drop-off box CampBuilder paints where the loop passes the welcome footbridge: the drive's -Z apex. Campers
+-- arrive here.
+local DROP_OFF: Point = (function()
+	local apex: Point? = nil
+	for _, s in Paths.SEGMENTS do
+		if s.kind == "drive" then
+			for _, p in { s.a, s.b } do
+				if apex == nil or p.z < apex.z then
+					apex = p
+				end
+			end
+		end
+	end
+	return apex :: Point
+end)()
+
+-- Leaving campers walk out under the arch to the first car waiting on the county road.
+local LEAVE_TO: Point = Sites.CAR_QUEUE[1]
+
+local GREEN: Site = (function()
+	for _, site in Sites.all() do
+		if site.id == "flagpole_green" then
+			return site
+		end
+	end
+	error("no flagpole_green site")
+end)()
+-- Arrivals stop on main street at the green's north edge; rescued campers come back to the green's east side,
+-- between the flagpole and the camp office.
+local ARRIVE_AT: Point = { x = GREEN.x + 3, z = GREEN.z + 12 }
+local RESCUE_TO: Point = { x = GREEN.x + 12, z = GREEN.z + 8 }
+local FLAGPOLE: Point = { x = GREEN.x - FLAGPOLE_WEST, z = GREEN.z }
+
+-- Whether (x, z) is inside a walk-in shell's pad grown by `margin`.
+local function inShell(x: number, z: number, margin: number): boolean
+	for _, site in SHELL_SITES do
+		local hx, hz = Sites.halves(site)
+		if math.abs(x - site.x) <= hx + margin and math.abs(z - site.z) <= hz + margin then
+			return true
+		end
+	end
+	return false
+end
+
+-- Idle points: the GRID cells on open, dry, flat valley floor within the main street and athletics sites' extent,
+-- inside the fence and clear of every walk-in shell.
+local WANDER: { Point } = (function()
+	local xMin, xMax, zMin, zMax = math.huge, -math.huge, math.huge, -math.huge
+	for _, site in Sites.all() do
+		if WANDER_STRETCHES[site.stretch] and site.w > 0 then
+			local hx, hz = Sites.halves(site)
+			xMin, xMax = math.min(xMin, site.x - hx), math.max(xMax, site.x + hx)
+			zMin, zMax = math.min(zMin, site.z - hz), math.max(zMax, site.z + hz)
+		end
+	end
+	local out: { Point } = {}
+	for x = xMin + GRID / 2, xMax, GRID do
+		for z = zMin + GRID / 2, zMax, GRID do
+			if Boundary.inside(x, z) and not inShell(x, z, SHELL_MARGIN) and Heightmap.water(x, z) == nil then
+				local h = Heightmap.height(x, z)
+				if h >= FLOOR_BAND[1] and h <= FLOOR_BAND[2] then
+					table.insert(out, { x = x, z = z })
+				end
+			end
+		end
+	end
+	assert(#out > 0, "no open valley floor to wander")
+	return out
+end)()
+
+-- Whether (x, z) is clear of the road, the drive and every site's pad: woods, not camp infrastructure.
+local function inWoods(x: number, z: number): boolean
+	for _, s in Paths.SEGMENTS do
+		if
+			(s.kind == "road" or s.kind == "drive")
+			and Paths.pointToSegment(x, z, s.a, s.b) <= s.width / 2 + WOODS_CLEARANCE
+		then
+			return false
+		end
+	end
+	for _, site in Sites.flats() do
+		local hx, hz = Sites.halves(site)
+		if math.abs(x - site.x) <= hx + WOODS_CLEARANCE and math.abs(z - site.z) <= hz + WOODS_CLEARANCE then
+			return false
+		end
+	end
+	return true
+end
+
+-- Where missing campers end up: GRID-spaced points along every fence edge, stepped WOODS_REACH out where the
+-- ground just inside is valley floor, kept where it is outside the fence, dry, a climb a rescuer can make, and woods.
+local WOODS: { Point } = (function()
+	local out: { Point } = {}
+	local poly = Boundary.POLYGON
+	for i, a in poly do
+		local b = poly[i % #poly + 1]
+		local dx, dz = b.x - a.x, b.z - a.z
+		local length = math.sqrt(dx * dx + dz * dz)
+		-- The edge's outward normal: whichever side of its middle is outside the fence.
+		local nx, nz = dz / length, -dx / length
+		if Boundary.inside((a.x + b.x) / 2 + nx, (a.z + b.z) / 2 + nz) then
+			nx, nz = -nx, -nz
+		end
+		for along = GRID / 2, length, GRID do
+			local fx, fz = a.x + dx * along / length, a.z + dz * along / length
+			local floor = Heightmap.height(fx - nx * GRID, fz - nz * GRID)
+			if floor <= FLOOR_BAND[2] then
+				for reach = WOODS_REACH[1], WOODS_REACH[2], GRID do
+					local x, z = fx + nx * reach, fz + nz * reach
+					if
+						not Boundary.inside(x, z)
+						and Heightmap.water(x, z) == nil
+						and Heightmap.height(x, z) <= floor + WOODS_CLIMB
+						and inWoods(x, z)
+					then
+						table.insert(out, { x = x, z = z })
+					end
+				end
+			end
+		end
+	end
+	assert(#out > 0, "no woods beside the valley floor")
+	return out
+end)()
+
+-- A random point of `pool`, jittered within its GRID cell unless the jitter lands in water.
+local function pick(pool: { Point }, rng: Random): Point
+	local p = pool[rng:NextInteger(1, #pool)]
+	local x, z = p.x + rng:NextNumber(-GRID / 2, GRID / 2), p.z + rng:NextNumber(-GRID / 2, GRID / 2)
+	return if Heightmap.water(x, z) == nil then { x = x, z = z } else p
 end
 
 local function ownedActivities(profile: Profile): { [string]: boolean }
@@ -231,7 +433,7 @@ end
 local function makeBody(camp: Camp, name: string): (Model, BasePart)
 	local model = Instance.new("Model")
 	model.Name = name
-	local spawnAt = standAt(Sites.GATE.x, Sites.GATE.z)
+	local spawnAt = standAt(DROP_OFF.x, DROP_OFF.z)
 	local root = CampBuilder.part({
 		size = Vector3.new(1.6, 2.4, BODY_DEPTH),
 		cframe = spawnAt,
@@ -259,19 +461,45 @@ local function makeBody(camp: Camp, name: string): (Model, BasePart)
 	return model, root
 end
 
--- A random point on the flat centre bench, uniform over the disc.
-local function randomInside(camp: Camp): CFrame
-	local angle = camp.rng:NextNumber(0, math.pi * 2)
-	local reach = WANDER_RADIUS * math.sqrt(camp.rng:NextNumber())
-	return standAt(math.cos(angle) * reach, math.sin(angle) * reach)
+-- A random idle point on the open valley floor (main street and the athletics meadow).
+local function randomIdle(camp: Camp): CFrame
+	local p = pick(WANDER, camp.rng)
+	return standAt(p.x, p.z)
 end
 
-local function randomInWoods(camp: Camp): CFrame
-	-- A point in the ring past the bench, skipping bearings near the lake direction (-Z, angle -90
-	-- degrees here). It may clip the hillside: campers tween in straight lines until slope walking (#7).
-	local angle = camp.rng:NextNumber(-math.pi / 2 + LAKE_CLEARANCE, 3 * math.pi / 2 - LAKE_CLEARANCE)
-	local reach = camp.rng:NextNumber(WOODS_RADIUS[1], WOODS_RADIUS[2])
-	return standAt(math.cos(angle) * reach, math.sin(angle) * reach)
+-- The nearest of a few random woods points to `from`. Campers tween in straight lines until slope walking (#7),
+-- so the walk may clip a hillside or a building.
+local function randomInWoods(camp: Camp, from: Vector3): CFrame
+	local best: Point? = nil
+	local bestDistance = math.huge
+	for _ = 1, WOODS_CHOICES do
+		local p = pick(WOODS, camp.rng)
+		local distance = (p.x - from.X) ^ 2 + (p.z - from.Z) ^ 2
+		if distance < bestDistance then
+			best, bestDistance = p, distance
+		end
+	end
+	local at = best :: Point
+	return standAt(at.x, at.z)
+end
+
+-- Where a camper stands at an activity: in front of a walk-in building's door (never through its wall), or in a
+-- ring around an open-air site's middle.
+local function activitySpot(camp: Camp, id: string): Point
+	local site = ACTIVITY_SITES[id]
+	local shell = shellOf(site)
+	if shell then
+		local door = Scale.doorSize(shell.door or "single")
+		return frontOf(
+			site,
+			shell,
+			camp.rng:NextNumber(DOOR_STANDOFF[1], DOOR_STANDOFF[2]),
+			camp.rng:NextNumber(-door.width / 2, door.width / 2)
+		)
+	end
+	local angle = camp.rng:NextNumber(0, math.pi * 2)
+	local reach = camp.rng:NextNumber(OPEN_RING[1], OPEN_RING[2])
+	return { x = site.x + math.cos(angle) * reach, z = site.z + math.sin(angle) * reach }
 end
 
 local function clearMissing(camper: Camper)
@@ -304,7 +532,7 @@ local function goMissing(camp: Camp, camper: Camper, reason: MissingRules.Reason
 	camper.model:SetAttribute("Missing", true)
 	camper.model:SetAttribute("Reason", reason)
 	setStatus(camper, if reason == "wandered" then "Missing: wandered off" else "Missing: unhappy")
-	walkTo(camper, randomInWoods(camp))
+	walkTo(camper, randomInWoods(camp, camper.root.Position))
 
 	local marker = Instance.new("BillboardGui")
 	marker.Name = "MissingMarker"
@@ -406,12 +634,12 @@ local function nextStop(camp: Camp, camper: Camper)
 		local activity = Economy.activity(activityId)
 		camper.state = "walking"
 		setStatus(camper, `Going to {if activity then activity.name else activityId}`)
-		local spot = Sites.ACTIVITIES[activityId]
-		walkTo(camper, standAt(spot.x + camp.rng:NextNumber(-4, 4), spot.z + camp.rng:NextNumber(-4, 4) - 6))
+		local spot = activitySpot(camp, activityId)
+		walkTo(camper, standAt(spot.x, spot.z))
 	else
 		camper.state = "idle"
 		setStatus(camper, "Bored: nothing to do")
-		walkTo(camper, randomInside(camp))
+		walkTo(camper, randomIdle(camp))
 	end
 end
 
@@ -454,66 +682,102 @@ local function pad(
 	end)
 end
 
-local function buildActivity(folder: Instance, activity: Economy.Activity)
-	local at = Sites.ACTIVITIES[activity.id]
-	local colors = {
-		food = Color3.fromRGB(230, 126, 34),
-		rest = Color3.fromRGB(52, 152, 219),
-		fun = Color3.fromRGB(155, 89, 182),
-	}
-	local base = CampBuilder.part({
-		size = Vector3.new(10, 1, 8),
-		cframe = onSite(at, 0, 0.5, 0),
-		color = colors[activity.need],
-		name = activity.id,
+local NEED_COLORS: { [string]: Color3 } = {
+	food = Color3.fromRGB(230, 126, 34),
+	rest = Color3.fromRGB(52, 152, 219),
+	fun = Color3.fromRGB(155, 89, 182),
+}
+local CABIN_COLOR = Color3.fromRGB(46, 204, 113)
+
+-- What an owned walk-in building adds: a colour band with its name on the lintel over the door, outside the wall
+-- and walked through, so the door and the room stay clear.
+local function doorBand(folder: Instance, site: Site, shell: Scale.Building, color: Color3, text: string)
+	local door = Scale.doorSize(shell.door or "single")
+	local fx, fz = doorFacing(site)
+	local face = shell.depth / 2 + Scale.WALL + BAND_DEPTH / 2
+	local x, z = site.x + fx * face, site.z + fz * face
+	-- The shell's floor is its site's flat pad; the band sits midway between the door's top and the ceiling.
+	local y = CampBuilder.ground(site).Y + (door.height + shell.ceiling) / 2
+	local band = CampBuilder.part({
+		size = Vector3.new(door.width + 2, BAND_HEIGHT, BAND_DEPTH),
+		cframe = CFrame.lookAt(Vector3.new(x, y, z), Vector3.new(x + fx, y, z + fz)),
+		color = color,
+		material = Enum.Material.Neon,
+		collide = false,
+		name = "DoorBand",
 	}, folder)
-	CampBuilder.part({
-		size = Vector3.new(10, 0.6, 8),
-		cframe = onSite(at, 0, 6, 0),
+	CampBuilder.label(text, band, 2.5, 30)
+end
+
+-- What an owned open-air activity adds beside CampBuilder's props: a banner on a pole at its corner, walked
+-- through, and a lit fire in the campfire ring's pit.
+local function openBanner(folder: Instance, site: Site, color: Color3, text: string, lit: boolean)
+	local corner = cornerOf(site)
+	local foot = CampBuilder.ground(corner)
+	local pole = CampBuilder.part({
+		size = Vector3.new(0.4, BANNER_POLE, 0.4),
+		cframe = CFrame.new(foot + Vector3.new(0, BANNER_POLE / 2, 0)),
 		color = Color3.fromRGB(120, 81, 45),
 		material = Enum.Material.Wood,
-		name = "Roof",
+		collide = false,
+		name = "BannerPole",
 	}, folder)
-	for _, corner in { { -4.5, -3.5 }, { 4.5, -3.5 }, { -4.5, 3.5 }, { 4.5, 3.5 } } do
-		CampBuilder.part({
-			size = Vector3.new(0.6, 5, 0.6),
-			cframe = onSite(at, corner[1], 3.5, corner[2]),
-			color = Color3.fromRGB(120, 81, 45),
-			material = Enum.Material.Wood,
-			name = "Post",
-		}, folder)
-	end
-	CampBuilder.label(activity.name, base, 8, 36)
-end
-
-local function buildCabin(folder: Instance, slot: Point)
-	-- The walls run from the lowest ground under the footprint up to 6 studs above the site, so a
-	-- cabin on the slope has no gap under its downhill side.
-	local ground = CampBuilder.ground(slot).Y
-	local bottom = lowestUnder(slot, 4.5)
-	local top = ground + 6
 	CampBuilder.part({
-		size = Vector3.new(9, top - bottom, 8),
-		cframe = CFrame.new(slot.x, (top + bottom) / 2, slot.z),
-		color = Color3.fromRGB(160, 110, 60),
-		material = Enum.Material.WoodPlanks,
-		name = "Cabin",
+		size = Vector3.new(0.2, 2, 3),
+		cframe = CFrame.new(foot + Vector3.new(0, BANNER_POLE - 1.2, 1.7)),
+		color = color,
+		material = Enum.Material.Fabric,
+		collide = false,
+		name = "Banner",
 	}, folder)
-	local roof = Instance.new("WedgePart")
-	roof.Anchored = true
-	roof.Size = Vector3.new(9, 3, 4)
-	roof.Color = Color3.fromRGB(150, 50, 40)
-	for _, side in { -1, 1 } do
-		local half = roof:Clone()
-		half.CFrame = onSite(slot, 0, 7.5, side * 2) * CFrame.Angles(0, if side < 0 then 0 else math.pi, 0)
-		half.Parent = folder
+	CampBuilder.label(text, pole, BANNER_POLE / 2 + 2, 30)
+	if lit then
+		local flame = CampBuilder.part({
+			size = Vector3.new(1.6, 2.4, 1.6),
+			cframe = CFrame.new(CampBuilder.ground(site, 1.6)),
+			color = Color3.fromRGB(255, 150, 40),
+			material = Enum.Material.Neon,
+			collide = false,
+			name = "Flame",
+		}, folder)
+		local light = Instance.new("PointLight")
+		light.Color = flame.Color
+		light.Range = 20
+		light.Parent = flame
 	end
-	roof:Destroy()
 end
 
+-- An unbuilt activity's buy pad: in front of a walk-in building's door, or at an open-air site's corner.
+local function activityPad(id: string): Point
+	local site = ACTIVITY_SITES[id]
+	local shell = shellOf(site)
+	return if shell then frontOf(site, shell, PAD_STANDOFF, 0) else cornerOf(site)
+end
+
+local function buildActivity(folder: Instance, activity: Economy.Activity)
+	local site = ACTIVITY_SITES[activity.id]
+	local shell = shellOf(site)
+	if shell then
+		doorBand(folder, site, shell, NEED_COLORS[activity.need], activity.name)
+	else
+		openBanner(folder, site, NEED_COLORS[activity.need], activity.name, activity.id == "campfire")
+	end
+end
+
+-- An owned cabin slot's lodge or cabin shell gets its band and name: "Lodge 1", "Cabin 3".
+local function buildCabin(folder: Instance, site: Site)
+	local shell = shellOf(site) :: Scale.Building
+	local name = string.gsub(site.label, "%s*%(.*%)$", "")
+	doorBand(folder, site, shell, CABIN_COLOR, name)
+end
+
+-- Counselors stand in a ring around the flagpole on the green.
 local function buildCounselor(camp: Camp, folder: Instance, index: number, total: number)
 	local angle = (index / total) * math.pi * 2
-	local at = { x = math.cos(angle) * 7, z = math.sin(angle) * 7 }
+	local at = {
+		x = FLAGPOLE.x + math.cos(angle) * COUNSELOR_RING,
+		z = FLAGPOLE.z + math.sin(angle) * COUNSELOR_RING,
+	}
 	local body = CampBuilder.part({
 		size = Vector3.new(1.8, 3, 1.4),
 		cframe = CFrame.new(CampBuilder.ground(at, 1.5)),
@@ -597,8 +861,8 @@ refreshStructures = function(camp: Camp)
 	local dynamic = camp.model:FindFirstChild("Dynamic") :: Folder
 	dynamic:ClearAllChildren()
 
-	for slot = 1, math.min(camp.profile.cabins, #Sites.CABINS) do
-		buildCabin(dynamic, Sites.CABINS[slot])
+	for slot = 1, math.min(camp.profile.cabins, #CABIN_SITES) do
+		buildCabin(dynamic, CABIN_SITES[slot])
 	end
 
 	local owned = ownedActivities(camp.profile)
@@ -609,7 +873,7 @@ refreshStructures = function(camp: Camp)
 			pad(
 				camp,
 				dynamic,
-				Sites.ACTIVITIES[activity.id],
+				activityPad(activity.id),
 				`{activity.name} {priceText(activity.cost)}`,
 				"Build",
 				function()
@@ -733,10 +997,10 @@ local function tickCamp(camp: Camp, dt: number)
 				then nil
 				else MissingRules.check({
 					depleted = Needs.isDepleted(camper.needs),
-					dx = camper.root.Position.X,
-					dz = camper.root.Position.Z,
+					x = camper.root.Position.X,
+					z = camper.root.Position.Z,
 					supervised = supervised,
-				}, CAMP_HALF)
+				})
 			if
 				not reason
 				and not returning
@@ -885,11 +1149,11 @@ local function promote(userId: number?)
 	end
 end
 
--- Every player spawns (and respawns) at the camp spawn, facing the centre.
+-- Every player spawns (and respawns) at the camp spawn, facing -Z up main street into the camp.
 local function sendHome(character: Model)
 	task.defer(function()
 		local at = CampBuilder.ground(Sites.SPAWN, 4)
-		character:PivotTo(CFrame.lookAt(at, Vector3.new(0, at.Y, 0)))
+		character:PivotTo(CFrame.lookAt(at, at - Vector3.zAxis))
 	end)
 end
 
