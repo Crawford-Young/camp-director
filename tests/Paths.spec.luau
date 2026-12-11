@@ -528,3 +528,10 @@ describe("Paths.BUILT", function()
 		end
 	)
 end)
+
+describe("Paths: the drop-off", function()
+	it("stands at the drop-off loop's -Z apex, on main street's line", function()
+		expect(Paths.DROP_OFF.x).toBeCloseTo(0, 1e-6)
+		expect(Paths.DROP_OFF.z).toBeCloseTo(191, 1e-6)
+	end)
+end)

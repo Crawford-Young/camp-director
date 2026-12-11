@@ -12,6 +12,7 @@ local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Boundary = require(Shared:WaitForChild("Boundary") :: ModuleScript)
 local Greybox = require(Shared:WaitForChild("Greybox") :: ModuleScript)
 local Heightmap = require(Shared:WaitForChild("Heightmap") :: ModuleScript)
+local Lots = require(Shared:WaitForChild("Lots") :: ModuleScript)
 local Paths = require(Shared:WaitForChild("Paths") :: ModuleScript)
 local Scale = require(Shared:WaitForChild("Scale") :: ModuleScript)
 local Sites = require(Shared:WaitForChild("Sites") :: ModuleScript)
@@ -68,6 +69,11 @@ local ARCH_CLEAR_WIDTH = 28
 local ARCH_CLEAR_HEIGHT = 17
 local ARCH_POST = 2
 
+-- An empty lot: its pad outlined by a line LOT_LINE.X wide and .Y thick just above the pad, and a sign post
+-- SIGN_HEIGHT tall.
+local LOT_LINE = Vector2.new(0.5, 0.1)
+local LOT_LINE_LIFT = 0.1
+local SIGN_HEIGHT = 5
 local HIGH_DIVE_TOP = Heightmap.LAKE_WATER_Y + 10 -- the high dive platform stands 10 over the lake
 
 export type PartProps = {
@@ -385,7 +391,7 @@ end
 -- Pole, bell post and map board on the green's west side, clear of main street (x = 0) and the spawn (east).
 local function flagpoleGreen(site: Site, parent: Instance)
 	local y = Heightmap.height(site.x, site.z)
-	local x = site.x - 14
+	local x = Sites.FLAGPOLE.x
 	local pole = post(parent, "Flagpole", x, site.z, y + 30, 0.6, PAINT)
 	block(
 		parent,
@@ -793,20 +799,80 @@ local OPEN_SITES: { [string]: (Site, Instance) -> () } = {
 	stargazing = stargazing,
 }
 
+local SITES: { [string]: Site } = {}
+for _, site in Sites.all() do
+	SITES[site.id] = site
+end
+
+-- Builds one site's shell, pavilion or props into a Model named by its id under `parent`, or nothing when the
+-- site has none (the stairs, the spawn and the buy pads). The fixed camp at start and every purchase use it.
+function CampBuilder.site(id: string, parent: Instance): Model?
+	local site = SITES[id]
+	local kind = Sites.shellKind(id)
+	local open = OPEN_SITES[id]
+	if not (kind or open) then
+		return nil
+	end
+	local model = Instance.new("Model")
+	model.Name = id
+	if kind then
+		building(model, site.label, Scale.BUILDINGS[kind], site.x, site.z, site.yaw or 0)
+	end
+	if open then
+		open(site, model)
+	end
+	model.Parent = parent
+	return model
+end
+
+-- An unbought site: a low outline of its pad on the ground, walked through, and a for-sale sign post beside the
+-- trail. A Model named by the lot's id under `parent`.
+function CampBuilder.lot(lot: Lots.Lot, parent: Instance): Model
+	local model = Instance.new("Model")
+	model.Name = lot.id
+	local y = lot.y + LOT_LINE_LIFT
+	for _, side in { -1, 1 } do
+		block(
+			model,
+			"LotLine",
+			Vector3.new(2 * lot.hx, LOT_LINE.Y, LOT_LINE.X),
+			CFrame.new(lot.x, y, lot.z + side * lot.hz),
+			PAINT,
+			Enum.Material.SmoothPlastic,
+			false
+		)
+		block(
+			model,
+			"LotLine",
+			Vector3.new(LOT_LINE.X, LOT_LINE.Y, 2 * lot.hz),
+			CFrame.new(lot.x + side * lot.hx, y, lot.z),
+			PAINT,
+			Enum.Material.SmoothPlastic,
+			false
+		)
+	end
+	local x, z = lot.sign.x, lot.sign.z
+	local ground = Heightmap.height(x, z)
+	post(model, "SignPost", x, z, ground + SIGN_HEIGHT, 0.5, WOOD)
+	local board = block(
+		model,
+		"SignBoard",
+		Vector3.new(4, 2.5, 0.3),
+		CFrame.new(x, ground + SIGN_HEIGHT - 1.5, z),
+		PAINT,
+		Enum.Material.Wood,
+		false
+	)
+	CampBuilder.label(lot.text, board, 3, 44)
+	model.Parent = parent
+	return model
+end
+
+-- The fixed camp's sites; the purchasable ones are CampService's lots until bought.
 local function buildSites(parent: Instance)
 	for _, site in Sites.all() do
-		local kind = Sites.shellKind(site.id)
-		local open = OPEN_SITES[site.id]
-		if kind or open then
-			local model = Instance.new("Model")
-			model.Name = site.id
-			if kind then
-				building(model, site.label, Scale.BUILDINGS[kind], site.x, site.z, site.yaw or 0)
-			end
-			if open then
-				open(site, model)
-			end
-			model.Parent = parent
+		if not Lots.isLot(site.id) then
+			CampBuilder.site(site.id, parent)
 		end
 	end
 end
@@ -938,17 +1004,7 @@ end
 
 -- The drop-off zone at the loop's -Z apex: arriving cars stop on its painted box.
 local function buildDropOff(parent: Instance)
-	local apex: Point? = nil
-	for _, s in Paths.SEGMENTS do
-		if s.kind == "drive" then
-			for _, p in { s.a, s.b } do
-				if apex == nil or p.z < apex.z then
-					apex = p
-				end
-			end
-		end
-	end
-	local at = apex :: Point
+	local at = Paths.DROP_OFF
 	local zone = slab(parent, "DropOff", at.x, at.z, 12, 14, 0.4, PAINT, Enum.Material.SmoothPlastic)
 	zone.Transparency = 0.4
 	CampBuilder.label("Drop-off", zone, 4)
@@ -1018,8 +1074,9 @@ local function buildSpawn(parent: Instance)
 	spawn.Parent = parent
 end
 
--- Builds the whole world once and returns Workspace.Camp: Campers and Dynamic folders for CampService, the static
--- Greybox folder, the owner Sign and the CampSpawn. Yields while the terrain is written; the scenery keeps loading
+-- Builds the whole world once and returns Workspace.Camp: Campers and Dynamic folders for CampService, the fixed
+-- camp's Greybox folder, an empty Sites folder for CampService's lots and bought sites (CampBuilder.lot and
+-- CampBuilder.site), the owner Sign and the CampSpawn. Yields while the terrain is written; the scenery keeps loading
 -- in its own thread afterwards.
 function CampBuilder.build(): Model
 	local started = os.clock()
@@ -1052,6 +1109,9 @@ function CampBuilder.build(): Model
 	buildFence(greybox)
 	buildLandmarks(greybox)
 	greybox.Parent = camp
+	local lots = Instance.new("Folder")
+	lots.Name = "Sites"
+	lots.Parent = camp
 	buildSign(camp)
 	buildSpawn(camp)
 	camp.Parent = Workspace
