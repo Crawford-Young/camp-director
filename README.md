@@ -21,14 +21,15 @@ The layout is the transcribed valley dataset (`valley_sites.json`, embedded as l
 - `Paths`: the trail network, and what gets built: cut out of the walk-in shells, ended at prop sites, a stub to every door (lodge 2's and cabin 8's end in a flight to the next terrace).
 - `Greybox`: part lists for walk-in buildings (a 4 x 4 window on a sill 4 up per 10 studs of each side wall, none in the door wall, a lined ceiling and its warm ceiling lights), open pavilions and stair flights.
 - `Props`: where each site's solid props (logs, stumps, posts, nets) stand; the campfire ring's log benches seat the full camp in rows round a clear middle, four walk-in gaps between them.
-- `Furniture`: the furniture inside each walk-in shell, in the building's frame: the mess hall's benched tables and counter, lodge and cabin bunks, and the arts & crafts pavilion's tables seating 24.
+- `Furniture`: the furniture inside each walk-in shell, in the building's frame: the mess hall's picnic tables (18, 3 rows of 3 a side, 108 seats in a 59 x 45.8 hall) and counter, log double bunks in lodges (8 for 16: 3 a side wall, 2 on the back wall) and cabins (a double and a single on the back wall), and the arts & crafts pavilion's tables seating 24; every seat and mattress a named spot.
 - `Waterfront`: the H-dock, swim raft and canoe rack, the three-level high dive, the water blob and the waterslide, as boxes, stair flights, landing points and the chute's line; 7 clear over every step and landing.
 - `Lots`: which sites are purchasable, and each empty lot's outline and for-sale sign.
-- `Scatter`, `WorldArt`: where trees and rocks go (4 clear of every site pad, waterfront part, prop and built path), and their mesh IDs.
+- `Scatter`, `WorldArt`: where trees and rocks go (4 clear of every site pad, waterfront part, prop and built path), and their mesh IDs; the picnic table and bunk mesh IDs with their as-generated sizes.
 
 A camp starts as the fixed camp (office, washhouse, waterfront, bridges, stairs) plus every purchasable site (activities, lodges, cabins) as an empty lot; buying one builds it. Things stand on the ground through `CampBuilder.ground(site)`.
 
 - **Scenery**: trees and rocks scatter over the slopes from the mesh IDs in `Shared.WorldArt`. To add one, generate a mesh in Studio with the prompt `WorldArt.prompt(subject)` gives (subjects in `WorldArt.SUBJECTS`) and paste the returned ID into `WorldArt.TREES` or `WorldArt.ROCKS`. Empty lists place nothing.
+- **Furnishings**: each building's furniture stands as boxes at once, with an invisible `Seat` on every seat and mattress spot; the picnic table and bunk meshes (`WorldArt.FURNITURE`) load once per server in their own thread and replace the boxes, scaled to the layout's footprint; a failed load keeps the boxes.
 - **Sky**: `Sky.luau` sets the time of day, mountain haze and colour grading.
 
 Two settings live in the place, not the code: **Lighting → Technology** is `Future` (scripts can't set it), and **Workspace → StreamingEnabled** stays on.
