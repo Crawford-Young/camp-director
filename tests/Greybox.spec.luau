@@ -9,6 +9,8 @@ type Box = Greybox.Box
 
 local EPS = 0.01
 local WALL = 1
+-- The character every door must pass: 2 wide, 5.5 tall (the dataset's character_height).
+local CHARACTER_WIDTH, CHARACTER_HEIGHT = 2, 5.5
 
 -- True when the open box overlaps the axis-aligned region [x0,x1] x [y0,y1] x [z0,z1].
 local function intersects(b: Box, x0: number, x1: number, y0: number, y1: number, z0: number, z1: number): boolean
@@ -182,10 +184,9 @@ describe("Greybox.building", function()
 			local d = s[2]
 			local door = doorOf(s[4])
 			local boxes = Greybox.building(s[1], d, s[3], s[4])
-			local half = Scale.CHARACTER_WIDTH / 2
+			local half = CHARACTER_WIDTH / 2
 			for _, cx in { 0, door.width / 2 - half - EPS, -(door.width / 2 - half - EPS) } do
-				local hit =
-					anyIntersects(boxes, cx - half, cx + half, EPS, Scale.CHARACTER_HEIGHT, -d / 2 - WALL - 6, 0)
+				local hit = anyIntersects(boxes, cx - half, cx + half, EPS, CHARACTER_HEIGHT, -d / 2 - WALL - 6, 0)
 				if hit then
 					error(`{hit} blocks a character at x = {cx} through the {s[4]} door`)
 				end
