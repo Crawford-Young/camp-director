@@ -437,6 +437,28 @@ describe("Paths.clip", function()
 end)
 
 describe("Paths.BUILT", function()
+	-- Covered means a stud inside the deck's edge: an end on the edge stands over the water beside the deck.
+	it("ends no segment in water unless a bridge deck covers the end", function()
+		local function bridged(p: Sites.Point): boolean
+			for _, site in Sites.all() do
+				if site.kind == "bridge" then
+					local hx, hz = Sites.halves(site)
+					if math.abs(p.x - site.x) <= hx - 1 and math.abs(p.z - site.z) <= hz - 1 then
+						return true
+					end
+				end
+			end
+			return false
+		end
+		for i, s in Paths.BUILT do
+			for _, p in { s.a, s.b } do
+				if Heightmap.water(p.x, p.z) ~= nil and not bridged(p) then
+					error(`built segment {i} ({s.kind}) ends in water at ({p.x}, {p.z})`)
+				end
+			end
+		end
+	end)
+
 	it("leaves no strip centreline sample (every 1 stud) inside a walk-in footprint", function()
 		for i, s in Paths.BUILT do
 			if s.kind ~= "stairs" then

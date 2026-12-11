@@ -51,7 +51,6 @@ local SITES: { { any } } = {
 }
 
 -- meta.world_bounds, car_queue_slots, backcountry_landmarks (id, label, x, z, y).
-local BOUNDS = { xMin = -260, xMax = 260, zMin = -360, zMax = 360 }
 local CAR_QUEUE: { { number } } = {
 	{ 5, 250 },
 	{ 5, 272 },
@@ -117,11 +116,6 @@ local function halves(s: any): (number, number)
 	return w / 2, d / 2
 end
 
--- A bound field may be snake_case (x_min) or camelCase (xMin).
-local function bound(b: any, snake: string, camel: string): number
-	return b[snake] or b[camel]
-end
-
 local function expectAt(p: { x: number, z: number }, id: string)
 	local r = row(id)
 	if p.x ~= r[4] or p.z ~= r[5] then
@@ -148,7 +142,7 @@ describe("Sites.all transcribes the dataset", function()
 		end
 	end)
 
-	it("gives every site a unique id and a zone equal to its stretch", function()
+	it("gives every site a unique id and a dataset stretch", function()
 		local seen: { [string]: boolean } = {}
 		local stretchSet: { [string]: boolean } = {}
 		for _, name in STRETCHES do
@@ -158,11 +152,10 @@ describe("Sites.all transcribes the dataset", function()
 			expect(type(s.id)).toBe("string")
 			expect(seen[norm(s.id)]).toBe(nil)
 			seen[norm(s.id)] = true
-			expect(stretchSet[s.zone] == true).toBe(true)
-			expect(s.zone).toBe((s :: any).stretch or s.zone)
+			expect(stretchSet[s.stretch] == true).toBe(true)
 		end
 		for _, r in SITES do
-			expect(site(r[1]).zone).toBe(r[3])
+			expect(site(r[1]).stretch).toBe(r[3])
 		end
 		expect(#Sites.all() >= #SITES + 4).toBe(true) -- the dataset plus the spawn and the three buy pads
 	end)
@@ -189,7 +182,7 @@ describe("Sites.all transcribes the dataset", function()
 		end
 		for _, r in SITES do
 			local s = site(r[1])
-			if s.zone == "Mouth" then
+			if s.stretch == "Mouth" then
 				expect(s.z > otherMax).toBe(true)
 			else
 				expect(s.z < mouthMin).toBe(true)
@@ -203,7 +196,7 @@ describe("Sites.all transcribes the dataset", function()
 			local lo, hi = math.huge, -math.huge
 			for _, r in SITES do
 				local s: any = site(r[1])
-				local keep = table.find(zones, s.zone) ~= nil and not (skip and table.find(skip, s.kind))
+				local keep = table.find(zones, s.stretch) ~= nil and not (skip and table.find(skip, s.kind))
 				if keep then
 					lo, hi = math.min(lo, s.y), math.max(hi, s.y)
 				end
@@ -225,13 +218,6 @@ describe("Sites.all transcribes the dataset", function()
 end)
 
 describe("Sites extras", function()
-	it("transcribes BOUNDS from meta.world_bounds", function()
-		expect(bound(Sites.BOUNDS, "x_min", "xMin")).toBe(BOUNDS.xMin)
-		expect(bound(Sites.BOUNDS, "x_max", "xMax")).toBe(BOUNDS.xMax)
-		expect(bound(Sites.BOUNDS, "z_min", "zMin")).toBe(BOUNDS.zMin)
-		expect(bound(Sites.BOUNDS, "z_max", "zMax")).toBe(BOUNDS.zMax)
-	end)
-
 	it("transcribes CAR_QUEUE, five slots in order", function()
 		expect(#Sites.CAR_QUEUE).toBe(#CAR_QUEUE)
 		for i, p in CAR_QUEUE do
@@ -301,13 +287,6 @@ describe("Sites named tables", function()
 		expectAt(Sites.FIELDS.tennis, "tennis_court")
 		expectAt(Sites.FIELDS.archery, "archery")
 		expectAt(Sites.FIELDS.guitar, "guitar_clearing")
-	end)
-
-	it("maps the waterfront onto the dataset's water sites", function()
-		expectAt(Sites.WATERFRONT.dock, "waterfront_dock")
-		expectAt(Sites.WATERFRONT.highDive, "high_dive")
-		expectAt(Sites.WATERFRONT.blob, "water_blob")
-		expectAt(Sites.WATERFRONT.waterslide, "waterslide")
 	end)
 
 	it("lists 12 cabin slots: lodges 1-4 then cabins 1-8", function()

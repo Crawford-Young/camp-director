@@ -14,6 +14,7 @@ local Greybox = require(Shared:WaitForChild("Greybox") :: ModuleScript)
 local Heightmap = require(Shared:WaitForChild("Heightmap") :: ModuleScript)
 local Lots = require(Shared:WaitForChild("Lots") :: ModuleScript)
 local Paths = require(Shared:WaitForChild("Paths") :: ModuleScript)
+local Props = require(Shared:WaitForChild("Props") :: ModuleScript)
 local Scale = require(Shared:WaitForChild("Scale") :: ModuleScript)
 local Sites = require(Shared:WaitForChild("Sites") :: ModuleScript)
 
@@ -431,9 +432,9 @@ end
 local function campfireRing(site: Site, parent: Instance)
 	local y = Heightmap.height(site.x, site.z)
 	local centre = CFrame.new(site.x, y, site.z)
-	for i = 0, 5 do
-		local cf = centre * CFrame.Angles(0, i * math.pi / 3, 0) * CFrame.new(0, 0.6, -9)
-		block(parent, "Log", Vector3.new(5, 1.2, 1.2), cf, WOOD, Enum.Material.Wood)
+	for _, p in Props.at(site.id) do
+		local cf = CFrame.new(p.x, y + 0.6, p.z) * CFrame.Angles(0, p.yaw, 0)
+		block(parent, p.name, Vector3.new(p.sx, 1.2, p.sz), cf, WOOD, Enum.Material.Wood)
 	end
 	cylinder(parent, "FirePit", 0.6, 5, centre * CFrame.new(0, 0.3, 0) * UPRIGHT, STONE)
 	local embers = block(
@@ -684,10 +685,10 @@ end
 local function hammockGrove(site: Site, parent: Instance)
 	local y = Heightmap.height(site.x, site.z)
 	local marker: Part? = nil
+	for _, p in Props.at(site.id) do
+		marker = post(parent, p.name, p.x, p.z, y + 5, p.sx, WOOD)
+	end
 	for _, dz in { -7, 0, 7 } do
-		for _, dx in { -5, 5 } do
-			marker = post(parent, "HammockPost", site.x + dx, site.z + dz, y + 5, 0.8, WOOD)
-		end
 		block(
 			parent,
 			"Hammock",
@@ -704,11 +705,10 @@ end
 -- Stump seats in a ring around an open middle.
 local function guitarClearing(site: Site, parent: Instance)
 	local y = Heightmap.height(site.x, site.z)
-	for i = 0, 5 do
-		local a = i * math.pi / 3
+	for _, p in Props.at(site.id) do
 		CampBuilder.part({
-			size = Vector3.new(1.5, 2, 2),
-			cframe = CFrame.new(site.x + 6 * math.cos(a), y + 0.75, site.z + 6 * math.sin(a)) * UPRIGHT,
+			size = Vector3.new(1.5, p.sx, p.sz),
+			cframe = CFrame.new(p.x, y + 0.75, p.z) * UPRIGHT,
 			color = WOOD,
 			material = Enum.Material.Wood,
 			shape = Enum.PartType.Cylinder,
