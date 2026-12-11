@@ -272,23 +272,6 @@ end
 
 -- Sites -----------------------------------------------------------------------------------------------------------
 
--- Dataset sites that are walk-in buildings, by Scale.BUILDINGS kind (lodges and cabins by their id prefix).
-local BUILDING_KINDS: { [string]: string } = {
-	mess_hall = "messHall",
-	camp_office = "office",
-	washhouse = "washhouse",
-	snack_shack = "snackShack",
-}
-
-local function buildingKind(id: string): string?
-	if string.match(id, "^lodge_") then
-		return "lodge"
-	elseif string.match(id, "^cabin_") then
-		return "cabin"
-	end
-	return BUILDING_KINDS[id]
-end
-
 -- The arch over the county road and the gatehouse booth just east of it, its door facing the road.
 local function entranceArch(site: Site, parent: Instance)
 	local y = Heightmap.height(site.x, site.z)
@@ -781,7 +764,7 @@ local OPEN_SITES: { [string]: (Site, Instance) -> () } = {
 
 local function buildSites(parent: Instance)
 	for _, site in Sites.all() do
-		local kind = buildingKind(site.id)
+		local kind = Sites.shellKind(site.id)
 		local open = OPEN_SITES[site.id]
 		if kind or open then
 			local model = Instance.new("Model")
@@ -826,7 +809,7 @@ end
 -- A walked segment as ground strip pieces tilted with the ground; a run of pieces over water becomes a
 -- footbridge whose ends rest on the dry ground either side, above the water.
 local function groundStrip(parent: Instance, s: Segment)
-	local style = STRIPS[s.kind]
+	local style = STRIPS[s.kind] or STRIPS.path
 	local dx, dz = s.b.x - s.a.x, s.b.z - s.a.z
 	local length = math.sqrt(dx * dx + dz * dz)
 	local n = math.max(1, math.ceil(length / PIECE))
@@ -928,11 +911,14 @@ local function flight(parent: Instance, s: Segment, index: number)
 	model.Parent = parent
 end
 
+-- The built network: Paths.BUILT, cut out of the walk-in shells and with a stub to every door. A flight left with
+-- under half a step to climb is laid as a path strip.
 local function buildPaths(parent: Instance)
 	local folder = Instance.new("Folder")
 	folder.Name = "Paths"
-	for index, s in Paths.SEGMENTS do
-		if s.kind == "stairs" then
+	for index, s in Paths.BUILT do
+		local rise = math.abs(Heightmap.height(s.b.x, s.b.z) - Heightmap.height(s.a.x, s.a.z))
+		if s.kind == "stairs" and rise >= Scale.STEP_RISE / 2 then
 			flight(folder, s, index)
 		else
 			groundStrip(folder, s)

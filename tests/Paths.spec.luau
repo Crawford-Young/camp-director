@@ -1,5 +1,6 @@
 --!strict
 -- Paths follow Gemini's reviewed layout dataset (valley_sites.json), embedded as literals (CI has no docs folder).
+local Greybox = require("../src/shared/Greybox")
 local Harness = require("./harness")
 local Heightmap = require("../src/shared/Heightmap")
 local Paths = require("../src/shared/Paths")
@@ -355,4 +356,175 @@ describe("Paths.nearest", function()
 			expect(Paths.SEGMENTS[idx] ~= nil).toBe(true)
 		end
 	end)
+end)
+
+-- The walk-in shells CampBuilder builds, by Scale.BUILDINGS kind.
+local WALK_INS: { [string]: string } = {
+	mess_hall = "messHall",
+	camp_office = "office",
+	washhouse = "washhouse",
+	snack_shack = "snackShack",
+}
+for i = 1, 4 do
+	WALK_INS[`lodge_{i}`] = "lodge"
+end
+for i = 1, 8 do
+	WALK_INS[`cabin_{i}`] = "cabin"
+end
+
+type Box2 = { id: string, xMin: number, xMax: number, zMin: number, zMax: number }
+
+local function siteById(id: string): Sites.Site
+	for _, s in Sites.all() do
+		if s.id == id then
+			return s
+		end
+	end
+	error(`no site {id}`)
+end
+
+-- Each walk-in shell's outer walls grown by `margin`, axis-aligned (every yaw is 0 or pi).
+local function shellBoxes(margin: number): { Box2 }
+	local out: { Box2 } = {}
+	for id, kind in WALK_INS do
+		local s, spec = siteById(id), Scale.BUILDINGS[kind]
+		local hx, hz = spec.width / 2 + Scale.WALL + margin, spec.depth / 2 + Scale.WALL + margin
+		if math.abs(math.sin(s.yaw or 0)) > 0.7 then
+			hx, hz = hz, hx
+		end
+		table.insert(out, { id = id, xMin = s.x - hx, xMax = s.x + hx, zMin = s.z - hz, zMax = s.z + hz })
+	end
+	return out
+end
+-- A footprint is a shell grown by a 1 stud margin; the walls are the shell itself.
+local FOOTPRINTS, WALLS = shellBoxes(1), shellBoxes(0)
+
+local function inside(boxes: { Box2 }, x: number, z: number): string?
+	for _, f in boxes do
+		local e = 1e-6
+		if x > f.xMin + e and x < f.xMax - e and z > f.zMin + e and z < f.zMax - e then
+			return f.id
+		end
+	end
+	return nil
+end
+
+local function samePoint(p: Sites.Point, q: Sites.Point): boolean
+	return math.abs(p.x - q.x) < 1e-6 and math.abs(p.z - q.z) < 1e-6
+end
+
+describe("Paths.clip", function()
+	local rect = { xMin = -5, xMax = 5, zMin = -5, zMax = 5 }
+	local function seg(ax: number, az: number, bx: number, bz: number): Seg
+		return { kind = "path", a = { x = ax, z = az }, b = { x = bx, z = bz }, width = 8 }
+	end
+
+	it("cuts a segment crossing a footprint into the two pieces outside it", function()
+		local out = Paths.clip({ seg(-20, 0, 20, 0) }, { rect })
+		expect(#out).toBe(2)
+		expect(samePoint(out[1].a, { x = -20, z = 0 }) and samePoint(out[1].b, { x = -5, z = 0 })).toBe(true)
+		expect(samePoint(out[2].a, { x = 5, z = 0 }) and samePoint(out[2].b, { x = 20, z = 0 })).toBe(true)
+		expect(out[1].kind).toBe("path")
+		expect(out[2].width).toBe(8)
+	end)
+
+	it("shortens a segment ending inside, drops one wholly inside, keeps one outside", function()
+		local out = Paths.clip({ seg(0, 20, 0, 0), seg(-2, -2, 2, 2), seg(10, 0, 20, 0) }, { rect })
+		expect(#out).toBe(2)
+		expect(samePoint(out[1].a, { x = 0, z = 20 }) and samePoint(out[1].b, { x = 0, z = 5 })).toBe(true)
+		expect(samePoint(out[2].a, { x = 10, z = 0 }) and samePoint(out[2].b, { x = 20, z = 0 })).toBe(true)
+	end)
+end)
+
+describe("Paths.BUILT", function()
+	it("leaves no strip centreline sample (every 1 stud) inside a walk-in footprint", function()
+		for i, s in Paths.BUILT do
+			if s.kind ~= "stairs" then
+				local n = math.max(1, math.ceil(length(s)))
+				for k = 0, n do
+					local x, z = s.a.x + (s.b.x - s.a.x) * k / n, s.a.z + (s.b.z - s.a.z) * k / n
+					local id = inside(FOOTPRINTS, x, z)
+					if id then
+						error(`built segment {i} ({s.kind}) runs into {id} at ({x}, {z})`)
+					end
+				end
+			end
+		end
+	end)
+
+	-- A flight is clipped like a path: its centreline stays out of the footprints over its whole built run (which
+	-- passes the high end when the steps need more run than the segment has), its full width out of the shells.
+	it("keeps every stair step out of the walk-in shells and its centreline out of their footprints", function()
+		local flights = 0
+		for i, s in Paths.BUILT do
+			if s.kind == "stairs" then
+				flights += 1
+				local low, high = s.a, s.b
+				if Heightmap.height(high.x, high.z) < Heightmap.height(low.x, low.z) then
+					low, high = s.b, s.a
+				end
+				local rise = Heightmap.height(high.x, high.z) - Heightmap.height(low.x, low.z)
+				local len = length(s)
+				local _, run = Greybox.stairs(math.max(rise, 0.01), s.width)
+				local extent = math.max(run, len)
+				local ux, uz = (high.x - low.x) / len, (high.z - low.z) / len
+				local n = math.ceil(extent)
+				for k = 0, n do
+					local along = extent * k / n
+					for _, side in { -s.width / 2, 0, s.width / 2 } do
+						local x, z = low.x + ux * along - uz * side, low.z + uz * along + ux * side
+						local id = if side == 0 then inside(FOOTPRINTS, x, z) else inside(WALLS, x, z)
+						if id then
+							error(`flight {i} puts a step inside {id} at ({x}, {z})`)
+						end
+					end
+				end
+			end
+		end
+		expect(flights > 0).toBe(true)
+	end)
+
+	it(
+		"gives every walk-in building exactly one door stub, from 2 out of its door and joined to the network",
+		function()
+			local count: { [string]: number } = {}
+			for _, door in Paths.DOORS do
+				count[door.id] = (count[door.id] or 0) + 1
+			end
+			local expected = 0
+			for id, kind in WALK_INS do
+				expected += 1
+				expect(count[id]).toBe(1)
+				local s, spec = siteById(id), Scale.BUILDINGS[kind]
+				local yaw = s.yaw or 0
+				local fx, fz = -math.sin(yaw), -math.cos(yaw)
+				local reach = spec.depth / 2 + Scale.WALL + 2
+				for _, door in Paths.DOORS do
+					if door.id == id then
+						local first, last = door.segments[1], door.segments[#door.segments]
+						if not samePoint(first.a, { x = s.x + fx * reach, z = s.z + fz * reach }) then
+							error(`{id} stub starts at ({first.a.x}, {first.a.z}), not 2 out from its door`)
+						end
+						for _, leg in door.segments do
+							expect(leg.width).toBe(Scale.FOOTPATH_WIDTH)
+							expect(table.find(Paths.BUILT, leg) ~= nil).toBe(true)
+						end
+						local joined = false
+						for _, other in Paths.BUILT do
+							if
+								not table.find(door.segments, other)
+								and Paths.pointToSegment(last.b.x, last.b.z, other.a, other.b) < 1e-6
+							then
+								joined = true
+							end
+						end
+						if not joined then
+							error(`{id} stub ends at ({last.b.x}, {last.b.z}), off the network`)
+						end
+					end
+				end
+			end
+			expect(#Paths.DOORS).toBe(expected)
+		end
+	)
 end)
