@@ -89,6 +89,35 @@ local function bunkRoom(spec: Scale.Building, sleepers: number): { Piece }
 	return list
 end
 
+-- A bench, a table and a bench across z from `z`, `length` long and centred on x = 0; returns the far edge.
+local function tableUnit(list: { Piece }, z: number, length: number): number
+	piece(list, "Bench", 0, z + Scale.BENCH_DEPTH / 2, length, Scale.BENCH_DEPTH, BENCH_HEIGHT)
+	piece(list, "Table", 0, z + Scale.BENCH_DEPTH + Scale.TABLE_WIDTH / 2, length, Scale.TABLE_WIDTH, TABLE_HEIGHT)
+	local far = z + 2 * Scale.BENCH_DEPTH + Scale.TABLE_WIDTH
+	piece(list, "Bench", 0, far - Scale.BENCH_DEPTH / 2, length, Scale.BENCH_DEPTH, BENCH_HEIGHT)
+	return far
+end
+
+-- The open arts & crafts pavilion seating `people` on its `width` x `depth` pad (origin its centre): benched
+-- tables along x, a ROW_AISLE in from the open sides, ROW_AISLE between them, centred in z. Errors when they would
+-- come nearer the posted edges than ARTS_EDGE.
+local ARTS_EDGE = 3
+function Furniture.artsCrafts(people: number, width: number, depth: number): { Piece }
+	local perSide = math.floor((width - 2 * Scale.ROW_AISLE) / Scale.SEAT_WIDTH)
+	local tables = math.ceil(people / (2 * perSide))
+	local unit = Scale.TABLE_WIDTH + 2 * Scale.BENCH_DEPTH
+	local total = tables * unit + (tables - 1) * Scale.ROW_AISLE
+	if total > depth - 2 * ARTS_EDGE then
+		error(`{people} crafters need {total} of depth, which does not fit a {depth} deep pavilion`)
+	end
+	local list: { Piece } = {}
+	local z = -total / 2
+	for _ = 1, tables do
+		z = tableUnit(list, z, perSide * Scale.SEAT_WIDTH) + Scale.ROW_AISLE
+	end
+	return list
+end
+
 -- A lodge sleeping `campers`; its first level is Scale.CAPACITY.lodgeStart, its top Scale.CAPACITY.lodge.
 function Furniture.lodge(campers: number): { Piece }
 	return bunkRoom(Scale.BUILDINGS.lodge, campers)
@@ -108,6 +137,12 @@ function Furniture.forSite(id: string): { Piece }
 		return Furniture.lodge(Scale.CAPACITY.lodgeStart)
 	elseif kind == "cabin" then
 		return Furniture.cabin(Scale.CAPACITY.cabin)
+	elseif id == "arts_crafts" then
+		for _, site in Sites.all() do
+			if site.id == id then
+				return Furniture.artsCrafts(Scale.CAPACITY.craftHut, site.w, site.d)
+			end
+		end
 	end
 	return {}
 end

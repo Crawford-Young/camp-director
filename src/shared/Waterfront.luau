@@ -104,9 +104,10 @@ local function deck(
 	add(site, piece, name, x0, x1, z0, z1, top - 1, top, { deck = true, base = base ~= false })
 end
 
--- A square leg from a stud under the ground or the lake bed up to `top`.
-local function leg(site: string, piece: string, x: number, z: number, top: number)
-	add(site, piece, "Leg", x - 0.5, x + 0.5, z - 0.5, z + 0.5, Heightmap.height(x, z) - 1, top, { base = true })
+-- A square leg from a stud under the ground or the lake bed (or under `floor`, when lower) up to `top`.
+local function leg(site: string, piece: string, x: number, z: number, top: number, floor: number?)
+	local foot = math.min(Heightmap.height(x, z), floor or math.huge) - 1
+	add(site, piece, "Leg", x - 0.5, x + 0.5, z - 0.5, z + 0.5, foot, top, { base = true })
 end
 
 -- A 2 x 2 ladder (a truss) from `foot` to `top` beside (x, z).
@@ -218,8 +219,8 @@ end
 
 -- The high dive ---------------------------------------------------------------------------------------------------
 -- A 20 x 22.5 tower: a switchback stair on its west 12 (lane A up north, a landing, lane B back south), a platform
--- over its east 8 at each level with a 6-wide board reaching 8 east over open water. Levels: the swim-up deck a stud
--- over the water, then 10, 20 and 30 over it.
+-- over its east 8 at each level with a 6-wide board reaching 8 east over open water, 9 clear over every step and
+-- landing. Levels: the swim-up deck a stud over the water, then 10, 20 and 30 over it.
 
 do
 	local s, p = "high_dive", "high_dive"
@@ -247,15 +248,18 @@ do
 		rail(s, p, x1, x1 + 8, band + 3, band + 3, y)
 		table.insert(entries, table.freeze({ name = `high dive {k - 1}`, x = x1 + 10, z = band }))
 		rail(s, p, x0, x1, z0, z0, y)
-		rail(s, p, x0, x0, z0, south, y)
-		rail(s, p, cx + 2, x1, z1, z1, y)
-		rail(s, p, cx + 2, cx + 2, south, z1, y)
+		rail(s, p, x0, x0, z0, south - 0.2, y) -- stops short of the lane A foot
+		-- The platform rails stand on the platform, clear of the stairwell lanes and landings beside it.
+		rail(s, p, cx + 2.2, x1, z1, z1, y)
+		rail(s, p, cx + 2.2, cx + 2.2, south, z1, y)
 		rail(s, p, x1, x1, z0, band - 3, y)
 		rail(s, p, x1, x1, band + 3, z1, y)
 	end
 	for _, u in { x0 + 0.5, x1 - 0.5 } do
 		for _, v in { z0 + 0.5, cz, z1 - 0.5 } do
-			leg(s, p, u, v, levels[#levels] - 1)
+			if u > cx or v ~= cz then -- no post in the west stair lane
+				leg(s, p, u, v, levels[#levels] - 1)
+			end
 		end
 	end
 end
@@ -329,7 +333,7 @@ do
 	rail(s, p, -92, x1, north, north, START)
 	for _, x in { x0 + 0.5, x1 - 0.5 } do
 		for _, z in { south - Scale.LANDING_DEPTH + 0.5, north + Scale.LANDING_DEPTH - 0.5 } do
-			leg(s, p, x, z, START - 1)
+			leg(s, p, x, z, START - 1, ground - 1) -- from under the foot landing
 		end
 	end
 

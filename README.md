@@ -19,12 +19,12 @@ The layout is the transcribed valley dataset (`valley_sites.json`, embedded as l
 - `Heightmap`: the one height function: terraced valley, flat pads and door aprons, path profiles, the lake and the creek. `TerrainBuilder` writes it to Terrain.
 - `Boundary`: the camp fence polygon.
 - `Paths`: the trail network, and what gets built: cut out of the walk-in shells, ended at prop sites, a stub to every door.
-- `Greybox`: part lists for walk-in buildings, open pavilions and stair flights.
+- `Greybox`: part lists for walk-in buildings (a 4 x 4 window on a sill 4 up per 10 studs of each side wall, none in the door wall, a lined ceiling and its warm ceiling lights), open pavilions and stair flights.
 - `Props`: where each site's solid props (logs, stumps, posts, nets) stand.
-- `Furniture`: the furniture inside each walk-in shell, in the building's frame: the mess hall's benched tables and counter, lodge and cabin bunks.
-- `Waterfront`: the H-dock, swim raft and canoe rack, the three-level high dive, the water blob and the waterslide, as boxes, stair flights, landing points and the chute's line.
+- `Furniture`: the furniture inside each walk-in shell, in the building's frame: the mess hall's benched tables and counter, lodge and cabin bunks, and the arts & crafts pavilion's tables seating 24.
+- `Waterfront`: the H-dock, swim raft and canoe rack, the three-level high dive, the water blob and the waterslide, as boxes, stair flights, landing points and the chute's line; 7 clear over every step and landing.
 - `Lots`: which sites are purchasable, and each empty lot's outline and for-sale sign.
-- `Scatter`, `WorldArt`: where trees and rocks go, and their mesh IDs.
+- `Scatter`, `WorldArt`: where trees and rocks go (4 clear of every site pad, waterfront part, prop and built path), and their mesh IDs.
 
 A camp starts as the fixed camp (office, washhouse, waterfront, bridges, stairs) plus every purchasable site (activities, lodges, cabins) as an empty lot; buying one builds it. Things stand on the ground through `CampBuilder.ground(site)`.
 
