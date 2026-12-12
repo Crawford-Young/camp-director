@@ -9,6 +9,7 @@ export type Point = { x: number, z: number }
 export type Site = {
 	id: string,
 	label: string,
+	name: string,
 	stretch: string,
 	kind: string,
 	x: number,
@@ -76,6 +77,48 @@ local DATA: { { any } } = {
 	{ "stargazing", "Summit Stargazing Deck (S3)", "Lookout", 18, -282, 76, 30, 30, "activity" },
 }
 
+-- Each site's name as a camper reads it on a sign or a label: the dataset's working label without its sizes, stage tags
+-- and lists.
+local NAMES: { [string]: string } = {
+	entrance_arch = "Camp Entrance",
+	parking_bay = "Parking",
+	flagpole_green = "Flagpole Green",
+	camp_office = "Camp Office",
+	mess_hall = "Mess Hall",
+	arts_crafts = "Arts & Crafts",
+	snack_shack = "Snack Shack",
+	creek_bridge_upper = "Snack Shack Footbridge",
+	soccer_pitch = "Soccer Pitch",
+	basketball_pavilion = "Basketball Pavilion",
+	tennis_court = "Tennis Court",
+	welcome_bridge = "Athletics Footbridge",
+	campfire_ring = "Campfire Ring",
+	waterfront_dock = "Swim Dock",
+	high_dive = "High Dive",
+	water_blob = "Water Blob",
+	waterslide = "Waterslide",
+	lodge_1 = "Lodge 1",
+	lodge_2 = "Lodge 2",
+	washhouse = "Washhouse",
+	lodge_3 = "Lodge 3",
+	lodge_4 = "Lodge 4",
+	stair_a = "Stairs A",
+	cabin_1 = "Cabin 1",
+	cabin_2 = "Cabin 2",
+	cabin_3 = "Cabin 3",
+	hammocks = "Hammock Grove",
+	archery = "Archery Range",
+	stair_b = "Stairs B",
+	cabin_4 = "Cabin 4",
+	cabin_5 = "Cabin 5",
+	cabin_6 = "Cabin 6",
+	guitar_clearing = "Guitar Clearing",
+	stair_c = "Switchback Stairs",
+	cabin_7 = "Cabin 7",
+	cabin_8 = "Cabin 8",
+	stargazing = "Stargazing Deck",
+}
+
 local dataset: { Site } = {}
 local list: { Site } = {}
 local byId: { [string]: Site } = {}
@@ -91,6 +134,7 @@ for _, r in DATA do
 	local site: Site = {
 		id = r[1],
 		label = r[2],
+		name = assert(NAMES[r[1]], `{r[1]} has no display name`),
 		stretch = r[3],
 		x = r[4],
 		z = r[5],
@@ -109,6 +153,7 @@ local function spot(id: string, label: string, x: number, z: number, y: number, 
 	return add({
 		id = id,
 		label = label,
+		name = label,
 		stretch = "Main St",
 		kind = kind,
 		x = x,

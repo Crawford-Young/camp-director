@@ -34,7 +34,7 @@ type Box = { name: string, cx: number, cy: number, cz: number, sx: number, sy: n
 type Point = { x: number, z: number }
 type Site = {
 	id: string,
-	label: string,
+	name: string,
 	kind: string,
 	x: number,
 	z: number,
@@ -481,10 +481,11 @@ local function bridgeDeck(site: Site, parent: Instance)
 		return Vector3.new(x, math.max(Heightmap.height(x, site.z), surface + 0.5) + DECK_LIFT, site.z)
 	end
 	local deck = footbridge(parent, bank(site.x - site.w / 2), bank(site.x + site.w / 2), site.d)
-	CampBuilder.label(site.label, deck, 5)
+	CampBuilder.label(site.name, deck, 5)
 end
 
--- Pole, bell post and map board on the green's west side, clear of main street (x = 0) and the spawn (east).
+-- The flagpole and its flag on the green's west side, clear of main street (x = 0) and the spawn (east); the bell post
+-- and the trail maps are Decor props (beside the mess hall, at the drop-off and the terrace trail).
 local function flagpoleGreen(site: Site, parent: Instance)
 	local y = Heightmap.height(site.x, site.z)
 	local x = Sites.FLAGPOLE.x
@@ -498,29 +499,7 @@ local function flagpoleGreen(site: Site, parent: Instance)
 		Enum.Material.Fabric,
 		false
 	)
-	post(parent, "BellPost", x, site.z + 10, y + 8, 1, WOOD)
-	CampBuilder.part({
-		size = Vector3.new(1.6, 1.6, 1.6),
-		cframe = CFrame.new(x + 1.2, y + 7, site.z + 10),
-		color = TOY,
-		material = Enum.Material.Metal,
-		shape = Enum.PartType.Ball,
-		collide = false,
-		name = "Bell",
-	}, parent)
-	for _, side in { -1, 1 } do
-		post(parent, "MapPost", x + side * 3.5, site.z - 10, y + 6, 0.5, WOOD)
-	end
-	local map = block(
-		parent,
-		"MapBoard",
-		Vector3.new(8, 5, 0.4),
-		CFrame.new(x, y + 4.5, site.z - 10),
-		PLANK,
-		Enum.Material.WoodPlanks
-	)
-	CampBuilder.label("Camp Map", map, 4, 30)
-	CampBuilder.label(site.label, pole, 18)
+	CampBuilder.label(site.name, pole, 18)
 end
 
 -- Low log seats around an open middle with the fire pit, gaps between them to walk in.
@@ -559,7 +538,7 @@ local function campfireRing(site: Site, parent: Instance)
 	light.Range = 40
 	light.Brightness = 1
 	light.Parent = glow
-	CampBuilder.label(site.label, glow, 3)
+	CampBuilder.label(site.name, glow, 3)
 end
 
 -- The pitch at size along x, a halfway line and a low goal at each end.
@@ -582,7 +561,7 @@ local function soccerPitch(site: Site, parent: Instance)
 			Enum.Material.Metal
 		)
 	end
-	CampBuilder.label(site.label, pitch, 6)
+	CampBuilder.label(site.name, pitch, 6)
 end
 
 -- The court at size along z with a low net across the middle.
@@ -607,12 +586,12 @@ local function tennisCourt(site: Site, parent: Instance)
 		Color3.fromRGB(40, 40, 40),
 		Enum.Material.Fabric
 	)
-	CampBuilder.label(site.label, court, 6)
+	CampBuilder.label(site.name, court, 6)
 end
 
 -- The open pavilion (Scale's 54 x 84) with a hoop at each end.
 local function basketballPavilion(site: Site, parent: Instance)
-	building(parent, site.label, Scale.BUILDINGS.pavilion, site.x, site.z, 0)
+	building(parent, site.name, Scale.BUILDINGS.pavilion, site.x, site.z, 0)
 	local y = Heightmap.height(site.x, site.z)
 	for _, side in { -1, 1 } do
 		local edge = site.z + side * (Scale.BUILDINGS.pavilion.depth / 2 - 3)
@@ -640,7 +619,7 @@ end
 -- Arts & crafts: the pavilion's posts and roof on its own pad, its picnic tables under it.
 local function artsCrafts(site: Site, parent: Instance)
 	local spec: Building = { width = site.w, depth = site.d, ceiling = Scale.BUILDINGS.pavilion.ceiling, open = true }
-	building(parent, site.label, spec, site.x, site.z, 0, Furniture.forSite(site.id))
+	building(parent, site.name, spec, site.x, site.z, 0, Furniture.forSite(site.id))
 end
 
 local WATERFRONT_PAINT: { [string]: Color3 } = {
@@ -708,7 +687,7 @@ local function waterfront(site: Site, parent: Instance)
 			end
 		end
 	end
-	CampBuilder.label(site.label, labelled :: BasePart, 5)
+	CampBuilder.label(site.name, labelled :: BasePart, 5)
 end
 
 -- A shooting line on the west side, targets facing it and an earth berm behind them on the east edge: shoots +X.
@@ -739,7 +718,7 @@ local function archery(site: Site, parent: Instance)
 		Color3.fromRGB(110, 86, 60),
 		Enum.Material.Ground
 	)
-	CampBuilder.label(site.label, line, 6)
+	CampBuilder.label(site.name, line, 6)
 end
 
 local function hammockGrove(site: Site, parent: Instance)
@@ -759,7 +738,7 @@ local function hammockGrove(site: Site, parent: Instance)
 			false
 		)
 	end
-	CampBuilder.label(site.label, marker :: Part, 5)
+	CampBuilder.label(site.name, marker :: Part, 5)
 end
 
 -- Stump seats in a ring around an open middle.
@@ -785,7 +764,7 @@ local function guitarClearing(site: Site, parent: Instance)
 		false
 	)
 	centre.Transparency = 1
-	CampBuilder.label(site.label, centre, 5)
+	CampBuilder.label(site.name, centre, 5)
 end
 
 -- The summit deck: planks over the pad, a rail on the headwall (-Z) and west sides, the stairs arriving from the
@@ -833,7 +812,7 @@ local function stargazing(site: Site, parent: Instance)
 		CFrame.new(site.x, top + 3.6, site.z - 8) * CFrame.Angles(0, math.pi / 2, 0) * CFrame.Angles(0, 0, math.rad(30)),
 		STONE
 	)
-	CampBuilder.label(site.label, deck, 6)
+	CampBuilder.label(site.name, deck, 6)
 end
 
 -- Every non-building dataset site with something to stand on or look at, by id. The stair sites are Paths'
@@ -877,7 +856,7 @@ function CampBuilder.site(id: string, parent: Instance): Model?
 	model.Name = id
 	if kind then
 		local extras = { chimney = kind == "lodge" or kind == "messHall" }
-		building(model, site.label, Scale.BUILDINGS[kind], site.x, site.z, site.yaw or 0, Furniture.forSite(id), extras)
+		building(model, site.name, Scale.BUILDINGS[kind], site.x, site.z, site.yaw or 0, Furniture.forSite(id), extras)
 	end
 	if open then
 		open(site, model)
