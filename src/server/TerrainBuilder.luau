@@ -13,6 +13,9 @@ local Heightmap = require(Shared:WaitForChild("Heightmap") :: ModuleScript)
 local TerrainBuilder = {}
 
 local VOXEL = 4 -- WriteVoxelChannels' only resolution, and the Heightmap grid
+-- The engine draws solid ground half a voxel above the height its occupancy fills to (measured in Studio: a column
+-- filled to y stands at y + 2; water stands where it is filled to), so solid is written this much lower.
+local SOLID_RISE = VOXEL / 2
 local CHUNK = 30 -- columns per chunk side: 130 x 180 columns make 5 x 6 chunks
 local FLOOR = -8 -- bottom of every column in studs, three voxels under the lake bed
 local TOPSOIL = 12 -- studs of band material at the top of a column; rock below
@@ -63,7 +66,7 @@ local function writeChunk(
 			for k = 1, nz do
 				local height = heightColumn[k0 + k]
 				local surface = waterColumn[k0 + k]
-				local solid = math.clamp((height - bottom) / VOXEL, 0, 1)
+				local solid = math.clamp((height - SOLID_RISE - bottom) / VOXEL, 0, 1)
 				local water = if surface then math.clamp((surface - bottom) / VOXEL, 0, 1) else 0
 				solidY[k] = solid
 				-- Water only fills what the ground leaves: solid + liquid never exceeds a whole voxel.
