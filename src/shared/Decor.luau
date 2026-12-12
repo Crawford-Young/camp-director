@@ -1,8 +1,8 @@
 --!strict
 -- Where the camp's prop meshes (WorldArt.PROPS) stand, each a kind, a centre on the ground and a yaw (its front is
 -- local -Z): a for-sale sign by every lot, the fire in the campfire ring, a bell post beside the mess hall door, a
--- trail map at the drop-off and one where the terrace trail leaves main street, and lamp posts along main street and
--- the drive. Every footprint (as generated times its scale, turned by its yaw) keeps CLEAR off every built strip's
+-- trail map at the drop-off and one where the terrace trail leaves main street, and lamp posts along main street, the
+-- drive and the main trails (to the lodges, the waterfront and the campfire ring). Every footprint (as generated times its scale, turned by its yaw) keeps CLEAR off every built strip's
 -- edge, out of every walk-in's walls and porch, off every other open-air site's pad but the green's, on dry ground inside
 -- the fence, and off every other prop that stands at the same time. CampBuilder stands them: a lot's sign with the
 -- lot, a site's props with the site, the rest with the world.
@@ -25,8 +25,20 @@ local CLEAR = 1.05 -- a footprint's edge stands this far off every built strip's
 local SAMPLE = 0.5 -- spacing of the points round a footprint's edge that are checked
 local STEP, REACH = 0.5, 20 -- a free spot is searched for on a STEP grid up to REACH from where it is wanted
 local BELL_GAP = 6 -- the bell post's near edge this far beside the porch's side
-local LAMP_EVERY, LAMP_SPACING, LAMP_MAX = 40, 30, 24
-local LAMP_SHIFTS = { 0, 4, -4, 8, -8, 12, -12, 16, -16 } -- tried along the strip when a lamp's spot is taken
+local LAMP_EVERY, LAMP_SPACING, LAMP_MAX = 36, 25, 24
+-- A lamp stands LAMP_MARGIN past CLEAR off its strip: exactly CLEAR off fails the clearance checks on rounding.
+local LAMP_MARGIN = 0.25
+local LAMP_SLIDE = 8 -- a lamp stands at most this far along the strip from where it is wanted
+local LAMP_SHIFTS = { 0, 4, -4, LAMP_SLIDE, -LAMP_SLIDE } -- tried along the strip when a lamp's spot is taken
+-- The main trails lit besides main street and the drive, as runs of Paths segments' end points: the terrace 1 trail
+-- up to the lodges and on round their terrace, the waterfront trail past the dock to the waterslide, and the campfire
+-- ring's trail.
+local LAMP_TRAILS: { { { number } } } = {
+	{ { -1, 43 }, { 40, 43 }, { 40, 62 }, { 58, 50 }, { 66, 42 }, { 82, 2 }, { 66, -32 }, { 112, -40 } },
+	{ { 66, 42 }, { 112, 32 } },
+	{ { -24, 4 }, { -38, 2 }, { -44, -55 }, { -52, -98 }, { -68, -122 } },
+	{ { -2, 15 }, { 0, -33 } },
+}
 -- The drop-off's map stands on the walk from the drop-off into camp, beside main street's start; the other where the
 -- terrace 1 trail (Paths' link along the mess hall's back wall) leaves main street, the way up to staircase A.
 local DROP_OFF_WALK = 14
@@ -237,12 +249,29 @@ for _, id in Lots.PURCHASABLE do
 	forLot[id] = add("forSale", x, z, yaw, nil, id)
 end
 
--- Lamp posts along main street and the drive: chains of strip segments end to end, a lamp wanted every LAMP_EVERY
--- along each, on alternating sides, its thin side to the strip and its footprint CLEAR off the edge; a taken spot
--- tries LAMP_SHIFTS along the strip, either side, and is skipped when none is free or another lamp stands within
--- LAMP_SPACING.
+-- Lamp posts along LAMP_TRAILS, then main street and the drive: chains of strip segments end to end, a lamp wanted
+-- LAMP_EVERY on from the last one along each (the first LAMP_EVERY / 2 in), on alternating sides, its thin side to the
+-- strip and its footprint CLEAR off the edge; a taken spot tries LAMP_SHIFTS along the strip, either side, and is
+-- skipped when none is free or another lamp stands within LAMP_SPACING, the next wanted 2 * LAMP_SLIDE further on.
 do
-	local chains: { { Paths.Segment } } = {}
+	type Run = { a: Sites.Point, b: Sites.Point, width: number }
+	local chains: { { Run } } = {}
+	for _, trail in LAMP_TRAILS do
+		local chain: { Run } = {}
+		for i = 1, #trail - 1 do
+			local a, b = trail[i], trail[i + 1]
+			local found: Run? = nil
+			for _, s in Paths.SEGMENTS do
+				if s.a.x == a[1] and s.a.z == a[2] and s.b.x == b[1] and s.b.z == b[2] then
+					found = s
+				elseif s.a.x == b[1] and s.a.z == b[2] and s.b.x == a[1] and s.b.z == a[2] then
+					found = { a = s.b, b = s.a, width = s.width }
+				end
+			end
+			table.insert(chain, (assert(found, `no path from ({a[1]}, {a[2]}) to ({b[1]}, {b[2]})`)))
+		end
+		table.insert(chains, chain)
+	end
 	local last: Paths.Segment? = nil
 	for _, s in Paths.SEGMENTS do
 		if s.kind == "street" or s.kind == "drive" then
@@ -274,8 +303,9 @@ do
 			error("past the chain's end")
 		end
 		local side = 1
-		for want = LAMP_EVERY / 2, total, LAMP_EVERY do
-			local done = #lamps >= LAMP_MAX
+		local want = LAMP_EVERY / 2
+		while want <= total + LAMP_SLIDE and #lamps < LAMP_MAX do
+			local done: number? = nil
 			for _, shift in LAMP_SHIFTS do
 				for _, s in { side, -side } do
 					local t = want + shift
@@ -283,7 +313,7 @@ do
 						local cx, cz, ux, uz, half = at(t)
 						-- The normal on side s; the lamp's local X along it.
 						local nx, nz = -uz * s, ux * s
-						local off = half + hx + CLEAR
+						local off = half + hx + CLEAR + LAMP_MARGIN
 						local x, z = cx + nx * off, cz + nz * off
 						local yaw = math.atan2(-nz, nx)
 						local spaced = true
@@ -293,11 +323,12 @@ do
 						if spaced and free("lampPost", x, z, yaw) then
 							table.insert(lamps, add("lampPost", x, z, yaw))
 							side = -s
-							done = true
+							done = t
 						end
 					end
 				end
 			end
+			want = if done then done + LAMP_EVERY else want + 2 * LAMP_SLIDE
 		end
 	end
 end

@@ -745,7 +745,7 @@ end
 -- An owned cabin slot's lodge or cabin shell gets its band and name: "Lodge 1", "Cabin 3".
 local function buildCabin(folder: Instance, site: Site)
 	local shell = shellOf(site) :: Scale.Building
-	doorBand(folder, site, shell, CABIN_COLOR, Lots.name(site))
+	doorBand(folder, site, shell, CABIN_COLOR, site.name)
 end
 
 -- What each purchasable site shows now: BUILT, or the text of the lot it shows.

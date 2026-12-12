@@ -70,11 +70,6 @@ function Lots.isLot(id: string): boolean
 	return isLot[id] == true
 end
 
--- A site's label without the dataset's trailing note: "Lodge 2 (38x28)" -> "Lodge 2".
-function Lots.name(site: Sites.Site): string
-	return (string.gsub(site.label, "%s*%(.*%)$", ""))
-end
-
 -- How far (x, z) stands past the nearest built trail's edge.
 local function clearance(x: number, z: number): number
 	local best = math.huge
@@ -151,7 +146,7 @@ function Lots.lot(id: string, price: number?): Lot
 		sign = signOf(site, hx, hz)
 		signs[id] = sign
 	end
-	local text = `{Lots.name(site)}\nFor sale`
+	local text = `{site.name}\nFor sale`
 	if price then
 		text ..= ` {Format.cash(price)}`
 	end

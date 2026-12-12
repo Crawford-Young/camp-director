@@ -305,33 +305,75 @@ describe("Decor: trail maps", function()
 end)
 
 describe("Decor: lamp posts", function()
-	it("lines main street and the drive with at most 24 lamps, at least 30 apart, beside the strip", function()
+	-- The main trails lit besides main street and the drive, as runs of Paths segments' end points.
+	local TRAILS: { [string]: { { number } } } = {
+		terrace = { { -1, 43 }, { 40, 43 }, { 40, 62 }, { 58, 50 }, { 66, 42 } },
+		dock = { { -24, 4 }, { -38, 2 }, { -44, -55 } },
+		campfire = { { -2, 15 }, { 0, -33 } },
+	}
+
+	-- How far (x, z) stands past the edge of the Paths segment from a to b.
+	local function offSegment(x: number, z: number, a: { number }, b: { number }): number
+		for _, s in Paths.SEGMENTS do
+			local fwd = s.a.x == a[1] and s.a.z == a[2] and s.b.x == b[1] and s.b.z == b[2]
+			local back = s.a.x == b[1] and s.a.z == b[2] and s.b.x == a[1] and s.b.z == a[2]
+			if fwd or back then
+				return Paths.pointToSegment(x, z, s.a, s.b) - s.width / 2
+			end
+		end
+		error(`no Paths segment ({a[1]}, {a[2]}) - ({b[1]}, {b[2]})`)
+	end
+
+	it("lights the camp with 14 to 24 lamps, at least 25 apart, each within 4 of a path's edge", function()
 		local lamps = ofKind("lampPost")
-		expect(#lamps <= 24).toBe(true)
-		local by: { [string]: number } = { street = 0, drive = 0 }
+		expect(#lamps >= 14 and #lamps <= 24).toBe(true)
 		for i, a in lamps do
 			expect(a.site).toBe(nil)
+			expect(a.lot).toBe(nil)
 			for j = i + 1, #lamps do
 				local b = lamps[j]
 				local d = math.sqrt((a.x - b.x) ^ 2 + (a.z - b.z) ^ 2)
-				if d < 30 then
+				if d < 25 then
 					error(`lamps at ({a.x}, {a.z}) and ({b.x}, {b.z}) stand {d} apart`)
 				end
 			end
-			local near, kind = math.huge, ""
+			local near = math.huge
 			for _, s in Paths.SEGMENTS do
-				local d = Paths.pointToSegment(a.x, a.z, s.a, s.b) - s.width / 2
-				if (s.kind == "street" or s.kind == "drive") and d < near then
-					near, kind = d, s.kind
-				end
+				near = math.min(near, Paths.pointToSegment(a.x, a.z, s.a, s.b) - s.width / 2)
 			end
-			by[kind] += 1
-			if near > 6 then
-				error(`a lamp at ({a.x}, {a.z}) stands {near} off main street and the drive`)
+			if near > 4 then
+				error(`a lamp at ({a.x}, {a.z}) stands {near} off every path`)
 			end
 		end
-		expect(by.street >= 2).toBe(true)
-		expect(by.drive >= 1).toBe(true)
+	end)
+
+	it("lines main street, the drive and the trails to the lodges, the dock and the campfire", function()
+		local by: { [string]: number } = { street = 0, drive = 0, terrace = 0, dock = 0, campfire = 0 }
+		for _, e in ofKind("lampPost") do
+			for _, s in Paths.SEGMENTS do
+				if
+					(s.kind == "street" or s.kind == "drive")
+					and Paths.pointToSegment(e.x, e.z, s.a, s.b) - s.width / 2 <= 4
+				then
+					by[s.kind] += 1
+					break
+				end
+			end
+			for name, pts in TRAILS do
+				for i = 1, #pts - 1 do
+					if offSegment(e.x, e.z, pts[i], pts[i + 1]) <= 4 then
+						by[name] += 1
+						break
+					end
+				end
+			end
+		end
+		-- The mess hall stands across main street from z 53 to its porch: no lamp there.
+		expect(by.street >= 3).toBe(true)
+		expect(by.drive >= 2).toBe(true)
+		expect(by.terrace >= 2).toBe(true)
+		expect(by.dock >= 1).toBe(true)
+		expect(by.campfire >= 1).toBe(true)
 	end)
 
 	it("alternates sides along main street", function()

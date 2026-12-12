@@ -246,6 +246,54 @@ describe("Sites extras", function()
 	end)
 end)
 
+describe("Sites: display names", function()
+	it("gives every site a sign name: no size, no note in parentheses, no '+' list, no 'Pads'", function()
+		local bad = {}
+		for _, s in Sites.all() do
+			local n: any = (s :: any).name
+			if
+				type(n) ~= "string"
+				or n == ""
+				or string.find(n, "%d%s*[xX]%s*%d")
+				or string.find(n, "[%(%)%+]")
+				or string.find(n, "Pads")
+			then
+				table.insert(bad, `{s.id}: {n}`)
+			end
+		end
+		expect(bad).toEqual({})
+	end)
+
+	it("names every site uniquely", function()
+		local seen: { [string]: string } = {}
+		local dupes = {}
+		for _, s in Sites.all() do
+			local n = (s :: any).name
+			if seen[n] then
+				table.insert(dupes, `{seen[n]} and {s.id}: {n}`)
+			end
+			seen[n] = s.id
+		end
+		expect(dupes).toEqual({})
+	end)
+
+	it("reads as a camper would on a sign", function()
+		local want = {
+			lodge_1 = "Lodge 1",
+			cabin_3 = "Cabin 3",
+			mess_hall = "Mess Hall",
+			waterfront_dock = "Swim Dock",
+			high_dive = "High Dive",
+			camp_office = "Camp Office",
+			waterslide = "Waterslide",
+			snack_shack = "Snack Shack",
+		}
+		for id, n in want do
+			expect(`{id}: {(site(id) :: any).name}`).toBe(`{id}: {n}`)
+		end
+	end)
+end)
+
 describe("Sites named tables", function()
 	it("puts the gate at the entrance arch", function()
 		expectAt(Sites.GATE, "entrance_arch")
