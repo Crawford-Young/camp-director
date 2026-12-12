@@ -62,13 +62,13 @@ function Greybox.windows(width: number, depth: number, furniture: { Furniture.Pi
 	return out
 end
 
--- A side wall at x, `depth` long, `ceiling` tall, with its windows at `centres` (in z, ascending): a strip under the
+-- A side wall at x, `depth` long, `height` tall, with its windows at `centres` (in z, ascending): a strip under the
 -- sills, a strip over the window heads, and piers between the windows.
-local function sideWall(list: { Box }, name: string, x: number, depth: number, ceiling: number, centres: { number })
+local function sideWall(list: { Box }, name: string, x: number, depth: number, height: number, centres: { number })
 	local wall = Scale.WALL
 	local head = SILL + WINDOW
 	table.insert(list, box(`{name}Sill`, x, SILL / 2, 0, wall, SILL, depth))
-	table.insert(list, box(`{name}Head`, x, (head + ceiling) / 2, 0, wall, ceiling - head, depth))
+	table.insert(list, box(`{name}Head`, x, (head + height) / 2, 0, wall, height - head, depth))
 	local from = -depth / 2
 	for i, z in centres do
 		local to = z - WINDOW / 2
@@ -83,7 +83,7 @@ end
 
 -- Origin: centre of the interior at floor-top level (y = 0). The door wall faces -Z and has no window; each side
 -- wall has a WINDOW square opening on a SILL per WINDOW_EVERY of its length, but where a piece of `furniture`
--- stands against it (Greybox.windows). A Ceiling lines the roof inside.
+-- stands against it (Greybox.windows). A Ceiling lines the Roof deck inside; the walls run up to the deck.
 function Greybox.building(
 	width: number,
 	depth: number,
@@ -99,12 +99,13 @@ function Greybox.building(
 	local outerW, outerD = width + 2 * wall, depth + 2 * wall
 	local frontZ = -depth / 2 - wall / 2
 	local jamb = width / 2 + wall - gap.width / 2 -- front wall width either side of the door
+	local plate = ceiling + CEILING -- the walls' top: the Roof deck's underside
 	local list = {
 		box("Floor", 0, -wall / 2, 0, outerW, wall, outerD),
-		box("WallBack", 0, ceiling / 2, depth / 2 + wall / 2, outerW, ceiling, wall),
-		box("WallFrontLeft", -gap.width / 2 - jamb / 2, ceiling / 2, frontZ, jamb, ceiling, wall),
-		box("WallFrontRight", gap.width / 2 + jamb / 2, ceiling / 2, frontZ, jamb, ceiling, wall),
-		box("Lintel", 0, (gap.height + ceiling) / 2, frontZ, gap.width, ceiling - gap.height, wall),
+		box("WallBack", 0, plate / 2, depth / 2 + wall / 2, outerW, plate, wall),
+		box("WallFrontLeft", -gap.width / 2 - jamb / 2, plate / 2, frontZ, jamb, plate, wall),
+		box("WallFrontRight", gap.width / 2 + jamb / 2, plate / 2, frontZ, jamb, plate, wall),
+		box("Lintel", 0, (gap.height + plate) / 2, frontZ, gap.width, plate - gap.height, wall),
 		box("Ceiling", 0, ceiling + CEILING / 2, 0, width, CEILING, depth),
 		box("Roof", 0, ceiling + (CEILING + wall) / 2, 0, outerW, wall - CEILING, outerD),
 	}
@@ -112,8 +113,8 @@ function Greybox.building(
 	for _, w in Greybox.windows(width, depth, furniture) do
 		table.insert(if w.x < 0 then left else right, w.z)
 	end
-	sideWall(list, "WallLeft", -width / 2 - wall / 2, depth, ceiling, left)
-	sideWall(list, "WallRight", width / 2 + wall / 2, depth, ceiling, right)
+	sideWall(list, "WallLeft", -width / 2 - wall / 2, depth, plate, left)
+	sideWall(list, "WallRight", width / 2 + wall / 2, depth, plate, right)
 	return list
 end
 
@@ -131,6 +132,195 @@ function Greybox.lights(width: number, depth: number, ceiling: number): { { x: n
 		end
 	end
 	return out
+end
+
+-- A box turned `yaw` about Y, then tilted `tilt` about its own X (CFrame.new(cx, cy, cz) * CFrame.Angles(0, yaw, 0)
+-- * CFrame.Angles(tilt, 0, 0)), sized sx, sy, sz in that frame. A wedge is a WedgePart: full along its bottom and
+-- its +Z face, its slope falling to its bottom -Z edge.
+export type Solid = {
+	name: string,
+	cx: number,
+	cy: number,
+	cz: number,
+	sx: number,
+	sy: number,
+	sz: number,
+	yaw: number,
+	tilt: number,
+	wedge: boolean,
+}
+
+local OVERHANG = 2 -- the roof past the walls on every side
+local PITCH = 8 / 12 -- roof rise per run
+local RISE_MAX = 10 -- the ridge's underside over the wall top, at most
+local CORNER = 1.5 -- corner post width; it stands half a wall into the corner
+local SKIRT = 0.5 -- the stone skirt proud of the walls
+local SKIRT_TOP = 1 -- the skirt's top over the floor
+local PORCH_DEPTH = 5
+local PORCH_EXTRA = 4 -- the porch wider than the door
+local PORCH_EAVE = 0.5 -- the porch roof past the deck, front and sides
+local PORCH_PITCH = 2 / 12
+local PORCH_ROOF = 0.5 -- porch roof thickness
+local PORCH_POST = 1
+local PORCH_HEAD = 1.5 -- the porch roof's front edge over the door head, at most
+local EAVE_GAP = 0.25 -- the porch roof under the main roof
+local CHIMNEY = 4
+local CHIMNEY_OVER = 4 -- the chimney over the ridge
+local CHIMNEY_ROOT = 4 -- the chimney sunk under the floor top, into falling ground
+
+local function solid(
+	name: string,
+	cx: number,
+	cy: number,
+	cz: number,
+	sx: number,
+	sy: number,
+	sz: number,
+	yaw: number?,
+	tilt: number?,
+	wedge: boolean?
+): Solid
+	return {
+		name = name,
+		cx = cx,
+		cy = cy,
+		cz = cz,
+		sx = sx,
+		sy = sy,
+		sz = sz,
+		yaw = yaw or 0,
+		tilt = tilt or 0,
+		wedge = wedge or false,
+	}
+end
+
+-- A slab `length` wide whose underside runs `run` across from (z0, y0) on a slope of `angle`, rising towards +Z when
+-- `side` is -1 and towards -Z when 1, `thick` thick, overrunning its high end so its top face ends there.
+local function slope(
+	name: string,
+	z0: number,
+	y0: number,
+	run: number,
+	angle: number,
+	side: number,
+	length: number,
+	thick: number
+): Solid
+	local long = run / math.cos(angle) + thick * math.tan(angle)
+	local uz, uy = -side * math.cos(angle), math.sin(angle) -- up the slope
+	local nz, ny = side * math.sin(angle), math.cos(angle) -- out of its top face
+	local cz = z0 + uz * long / 2 + nz * thick / 2
+	local cy = y0 + uy * long / 2 + ny * thick / 2
+	return solid(name, 0, cy, cz, length, thick, long, 0, side * angle)
+end
+
+-- The outside of a building() shell, in its frame: a gabled roof with its ridge along the long side, OVERHANG past
+-- the walls, PITCH but at most RISE_MAX over the wall top (the Roof deck's top), gable ends closing it; log corner
+-- posts; a stone skirt round the walls, broken across the porch; a roofed porch at the door, under the main roof and
+-- over the door head (unless `porch` is false: the skirt is then broken across the doorway alone); and, when
+-- `chimney`, a stone chimney outside an end wall. Returns the pieces and the ridge top.
+function Greybox.exterior(
+	width: number,
+	depth: number,
+	ceiling: number,
+	door: Scale.Door,
+	extras: { chimney: boolean?, porch: boolean? }?
+): ({ Solid }, number)
+	local chimney = extras and extras.chimney
+	local porch = not (extras and extras.porch == false)
+	local wall = Scale.WALL
+	local gap = Scale.doorSize(door)
+	local outerW, outerD = width + 2 * wall, depth + 2 * wall
+	local top = ceiling + wall
+	local out: { Solid } = {}
+
+	-- The roof is laid out with its ridge along x, then turned a quarter when the room is deeper than wide.
+	local alongX = width >= depth
+	local length, half = math.max(outerW, outerD), math.min(outerW, outerD) / 2
+	local rise = math.min(PITCH * half, RISE_MAX)
+	local angle = math.atan(rise / half)
+	local turn = if alongX then 0 else -math.pi / 2
+	local c, s = math.cos(turn), math.sin(turn)
+	local function add(piece: Solid)
+		piece.cx, piece.cz = c * piece.cx + s * piece.cz, -s * piece.cx + c * piece.cz
+		piece.yaw += turn
+		table.insert(out, piece)
+	end
+	local eave = top - OVERHANG * math.tan(angle)
+	for i, side in { -1, 1 } do
+		add(
+			slope(
+				`RoofSlope{i}`,
+				side * (half + OVERHANG),
+				eave,
+				half + OVERHANG,
+				angle,
+				side,
+				length + 2 * OVERHANG,
+				wall
+			)
+		)
+	end
+	for i, e in { -1, 1 } do
+		local x = e * (length / 2 - wall / 2)
+		add(solid(`Gable{2 * i - 1}`, x, top + rise / 2, -half / 2, wall, rise, half, 0, 0, true))
+		add(solid(`Gable{2 * i}`, x, top + rise / 2, half / 2, wall, rise, half, math.pi, 0, true))
+	end
+	local ridge = top + rise + wall / math.cos(angle)
+	if chimney then
+		local bottom = -CHIMNEY_ROOT
+		local x = length / 2 + CHIMNEY / 2
+		add(
+			solid("Chimney", x, (bottom + ridge + CHIMNEY_OVER) / 2, 0, CHIMNEY, ridge + CHIMNEY_OVER - bottom, CHIMNEY)
+		)
+	end
+
+	-- Corner posts and the skirt.
+	local cornerX, cornerZ = outerW / 2 - wall / 2 + CORNER / 2, outerD / 2 - wall / 2 + CORNER / 2
+	for i, u in { -1, 1 } do
+		for k, v in { -1, 1 } do
+			local name = `CornerPost{2 * (i - 1) + k}`
+			table.insert(out, solid(name, u * cornerX, (top - wall) / 2, v * cornerZ, CORNER, top + wall, CORNER))
+		end
+	end
+	local skirtY, skirtH, skirtT = (SKIRT_TOP - wall) / 2, SKIRT_TOP + wall, wall / 2 + SKIRT
+	local skirtOut = (SKIRT - wall / 2) / 2 -- the skirt's centre past a wall's outer face
+	local porchW = gap.width + PORCH_EXTRA
+	local opening = if porch then porchW else gap.width
+	local front = outerW / 2 + SKIRT - opening / 2 -- each front skirt piece, beside the porch or the door
+	table.insert(out, solid("SkirtBack", 0, skirtY, outerD / 2 + skirtOut, outerW + 2 * SKIRT, skirtH, skirtT))
+	for i, u in { -1, 1 } do
+		local x = u * (outerW / 2 + skirtOut)
+		table.insert(out, solid(`SkirtSide{i}`, x, skirtY, 0, skirtT, skirtH, outerD + 2 * SKIRT))
+		local fx = u * (opening / 2 + front / 2)
+		table.insert(out, solid(`SkirtFront{i}`, fx, skirtY, -outerD / 2 - skirtOut, front, skirtH, skirtT))
+	end
+
+	if not porch then
+		return out, ridge
+	end
+	-- The porch: a deck flush with the floor, a shed roof falling away from the door wall on two posts at its front.
+	local face = -outerD / 2
+	local reach = PORCH_DEPTH + PORCH_EAVE
+	local pitch = math.atan(PORCH_PITCH)
+	local thick = PORCH_ROOF / math.cos(pitch) -- the porch roof's height through
+	local high = gap.height + PORCH_HEAD + reach * PORCH_PITCH -- its underside at the wall
+	high = math.min(high, top - EAVE_GAP - thick)
+	if alongX then -- the door wall is an eave side: stay under the eave out to its edge
+		high = math.min(high, eave + OVERHANG * PORCH_PITCH - EAVE_GAP - thick)
+	end
+	local low = high - reach * PORCH_PITCH
+	assert(low >= gap.height, `the porch roof at {low} drops below the {gap.height} door head`)
+	table.insert(out, solid("PorchDeck", 0, -wall / 2, face - PORCH_DEPTH / 2, porchW, wall, PORCH_DEPTH))
+	local roof = slope("PorchRoof", face - reach, low, reach, pitch, -1, porchW + 2 * PORCH_EAVE, PORCH_ROOF)
+	table.insert(out, roof)
+	local postZ = face - PORCH_DEPTH + PORCH_POST / 2
+	local postTop = high - (face - postZ) * PORCH_PITCH + PORCH_ROOF / 2 -- into the roof, short of its top
+	for i, u in { -1, 1 } do
+		local x = u * (porchW / 2 - PORCH_POST / 2)
+		table.insert(out, solid(`PorchPost{i}`, x, postTop / 2, postZ, PORCH_POST, postTop, PORCH_POST))
+	end
+	return out, ridge
 end
 
 -- Post centres along one edge of length `length`, corners included, at most POST_SPACING apart.

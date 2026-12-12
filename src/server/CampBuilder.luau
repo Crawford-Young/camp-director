@@ -46,11 +46,12 @@ type Building = { width: number, depth: number, ceiling: number, door: string?, 
 local WOOD = Color3.fromRGB(120, 81, 45)
 local PLANK = Color3.fromRGB(168, 124, 80)
 local FLOOR = Color3.fromRGB(150, 98, 56) -- a warm oak floor
-local WALL = Color3.fromRGB(196, 150, 104) -- honey pine walls, lighter than the floor
+local WALL = Color3.fromRGB(124, 84, 52) -- warm brown log walls and gables
+local CORNER = Color3.fromRGB(84, 56, 34) -- the darker corner posts
 local CEILING = Color3.fromRGB(232, 214, 186) -- a pale ceiling that throws the lights back down
 local LAMP = Color3.fromRGB(255, 214, 160)
 local FLOOR_CUT = 3 -- studs of terrain cut away below a shell floor's top
-local ROOF = Color3.fromRGB(112, 56, 44)
+local ROOF = Color3.fromRGB(58, 94, 62) -- forest-green shingles
 local STONE = Color3.fromRGB(128, 128, 122)
 local PAINT = Color3.fromRGB(240, 240, 232)
 local GRAVEL = Color3.fromRGB(150, 140, 124)
@@ -248,11 +249,15 @@ local function paint(name: string): (Color3, Enum.Material)
 		return FLOOR, Enum.Material.WoodPlanks
 	elseif name == "Ceiling" then
 		return CEILING, Enum.Material.WoodPlanks
-	elseif string.sub(name, 1, 4) == "Wall" or name == "Lintel" then
-		return WALL, Enum.Material.WoodPlanks
-	elseif name == "Roof" then
-		return ROOF, Enum.Material.Slate
-	elseif string.sub(name, 1, 4) == "Post" then
+	elseif string.sub(name, 1, 4) == "Wall" or name == "Lintel" or string.sub(name, 1, 5) == "Gable" then
+		return WALL, Enum.Material.Wood
+	elseif string.find(name, "Roof", 1, true) then
+		return ROOF, Enum.Material.RoofShingles
+	elseif string.sub(name, 1, 6) == "Corner" then
+		return CORNER, Enum.Material.Wood
+	elseif string.sub(name, 1, 5) == "Skirt" or name == "Chimney" then
+		return STONE, Enum.Material.Cobblestone
+	elseif string.sub(name, 1, 4) == "Post" or string.sub(name, 1, 9) == "PorchPost" then
 		return WOOD, Enum.Material.Wood
 	end
 	return PLANK, Enum.Material.WoodPlanks
@@ -269,9 +274,33 @@ local function place(parent: Instance, boxes: { Box }, origin: CFrame): { [strin
 	return parts
 end
 
+-- Greybox solids (turned, tilted, some wedges) as parts in `origin`'s frame.
+local function placeSolids(parent: Instance, solids: { Greybox.Solid }, origin: CFrame)
+	for _, s in solids do
+		local color, material = paint(s.name)
+		local size = Vector3.new(s.sx, s.sy, s.sz)
+		local cframe = origin * CFrame.new(s.cx, s.cy, s.cz) * CFrame.Angles(0, s.yaw, 0) * CFrame.Angles(s.tilt, 0, 0)
+		if s.wedge then
+			local p = Instance.new("WedgePart")
+			p.Anchored = true
+			p.Size = size
+			p.CFrame = cframe
+			p.Color = color
+			p.Material = material
+			p.TopSurface = Enum.SurfaceType.Smooth
+			p.BottomSurface = Enum.SurfaceType.Smooth
+			p.Name = s.name
+			p.Parent = parent
+		else
+			block(parent, s.name, size, cframe, color, material)
+		end
+	end
+end
+
 -- A walk-in building (or an open pavilion) centred on (x, z), its door (local -Z) turned by `yaw`, its floor top
 -- on the highest ground under it and a foundation filling down to the lowest, so no slope leaves a gap. Its furniture
 -- (Shared.Furniture, in the building's frame) stands on the floor and collides, its meshes and seats by Furnishings.
+-- A walk-in one is dressed as a log building (Greybox.exterior, `extras` its chimney and porch).
 local function building(
 	parent: Instance,
 	label: string,
@@ -279,7 +308,8 @@ local function building(
 	x: number,
 	z: number,
 	yaw: number,
-	furniture: { Furniture.Piece }?
+	furniture: { Furniture.Piece }?,
+	extras: { chimney: boolean?, porch: boolean? }?
 )
 	local wall = Scale.WALL
 	local footW = if spec.open then spec.width else spec.width + 2 * wall
@@ -297,7 +327,13 @@ local function building(
 		Vector3.new(spec.width, spec.ceiling + FLOOR_CUT, spec.depth)
 	)
 	local parts = place(parent, boxes, origin)
+	local labelOver = 4
 	if not spec.open then
+		local outside, ridge = Greybox.exterior(spec.width, spec.depth, spec.ceiling, spec.door, extras)
+		placeSolids(parent, outside, origin)
+		-- The flat Roof deck is the attic floor under the gables: its edge shows between the log walls and gables.
+		parts.Roof.Color, parts.Roof.Material = WALL, Enum.Material.Wood
+		labelOver += ridge - parts.Roof.Position.Y + origin.Position.Y
 		-- Warm ceiling lights so the furniture reads at any time of day.
 		for _, l in Greybox.lights(spec.width, spec.depth, spec.ceiling) do
 			local attachment = Instance.new("Attachment")
@@ -325,7 +361,7 @@ local function building(
 			Enum.Material.Slate
 		)
 	end
-	CampBuilder.label(label, parts.Roof, 4)
+	CampBuilder.label(label, parts.Roof, labelOver)
 end
 
 -- Sites -----------------------------------------------------------------------------------------------------------
@@ -348,7 +384,8 @@ local function entranceArch(site: Site, parent: Instance)
 	)
 	local booth: Building = Scale.BUILDINGS.gatehouse
 	local boothX = site.x + postX + ARCH_POST / 2 + 1 + booth.depth / 2 + Scale.WALL
-	building(parent, "Gatehouse", booth, boothX, site.z, math.pi / 2)
+	-- No porch: the booth's door wall stands a stud from the arch post.
+	building(parent, "Gatehouse", booth, boothX, site.z, math.pi / 2, nil, { porch = false })
 end
 
 -- The owner sign stands on the arch's beam, facing arriving cars. CampService finds Camp.Sign's OwnerLabel.
@@ -804,7 +841,8 @@ function CampBuilder.site(id: string, parent: Instance): Model?
 	local model = Instance.new("Model")
 	model.Name = id
 	if kind then
-		building(model, site.label, Scale.BUILDINGS[kind], site.x, site.z, site.yaw or 0, Furniture.forSite(id))
+		local extras = { chimney = kind == "lodge" or kind == "messHall" }
+		building(model, site.label, Scale.BUILDINGS[kind], site.x, site.z, site.yaw or 0, Furniture.forSite(id), extras)
 	end
 	if open then
 		open(site, model)
