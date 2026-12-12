@@ -1,16 +1,17 @@
 --!strict
 -- Stands Shared.Furniture's pieces in a building: each first as its boxes (Furniture.boxes), solid wood, swapped for
 -- its WorldArt.FURNITURE mesh once that has loaded; and a Seat on every spot, taken by its prompt (never by walking
--- into it, so crossing a full hall seats nobody by accident). The meshes load with InsertService:LoadAsset (yields, may fail): each id loads once per server, in
--- its own thread so no world build or purchase waits; a failed load warns once and its pieces stay boxes. A piece
+-- into it, so crossing a full hall seats nobody by accident). The meshes load through Art (once per server) in their
+-- own thread so no world build or purchase waits; a failed load warns once and its pieces stay boxes. A piece
 -- whose building was cleared before its mesh arrived is left alone.
 
-local InsertService = game:GetService("InsertService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Furniture = require(Shared:WaitForChild("Furniture") :: ModuleScript)
 local WorldArt = require(Shared:WaitForChild("WorldArt") :: ModuleScript)
+
+local Art = require(script.Parent:WaitForChild("Art") :: ModuleScript)
 
 local Furnishings = {}
 
@@ -20,54 +21,9 @@ local PROMPT_REACH = 6 -- studs from a seat at which its sit prompt shows
 -- The WorldArt.FURNITURE mesh for each piece name; other pieces stay boxes.
 local MESHES: { [string]: string } = { PicnicTable = "picnicTable", BunkDouble = "bunk" }
 
-type Template = { model: Model, size: Vector3 }
-
--- Loaded templates by id (false: failed), and the threads waiting on a load in flight.
-local templates: { [number]: Template | false } = {}
-local waiting: { [number]: { thread } } = {}
-
--- The asset as an anchored Model pivoted on the bottom centre of its bounding box, and that box's size.
-local function load(id: number): Template
-	local model = InsertService:LoadAsset(id) :: Model
-	for _, descendant in model:GetDescendants() do
-		if descendant:IsA("BasePart") then
-			descendant.Anchored = true
-		end
-	end
-	local box, size = model:GetBoundingBox()
-	model.WorldPivot = CFrame.new(box.Position - Vector3.new(0, size.Y / 2, 0))
-	return { model = model, size = size }
-end
-
--- The template for `id`, loading it on first use; a caller during the load waits for it. Nil when it failed.
-local function template(id: number): Template?
-	local cached = templates[id]
-	if cached ~= nil then
-		return cached or nil
-	end
-	local queue = waiting[id]
-	if queue then
-		table.insert(queue, coroutine.running())
-		return coroutine.yield()
-	end
-	waiting[id] = {}
-	local ok, result = pcall(load, id)
-	if not ok then
-		warn(`[World] furniture asset {id} did not load, keeping its boxes: {result}`)
-	end
-	local loaded: Template? = if ok then result else nil
-	templates[id] = loaded or false
-	local queued = waiting[id]
-	waiting[id] = nil
-	for _, thread in queued do
-		task.spawn(thread, loaded)
-	end
-	return loaded
-end
-
 -- A clone of `t` scaled so its long side is the piece's, turned a quarter if that fits the footprint better, its
 -- bounding box's bottom on the floor at the piece's centre.
-local function mesh(t: Template, p: Furniture.Piece, origin: CFrame): Model
+local function mesh(t: Art.Template, p: Furniture.Piece, origin: CFrame): Model
 	local k = math.max(p.sx, p.sz) / math.max(t.size.X, t.size.Z)
 	local straight = math.abs(p.sx - t.size.X * k) + math.abs(p.sz - t.size.Z * k)
 	local turned = math.abs(p.sx - t.size.Z * k) + math.abs(p.sz - t.size.X * k)
@@ -146,7 +102,7 @@ function Furnishings.place(parent: Instance, origin: CFrame, pieces: { Furniture
 	end
 	task.spawn(function()
 		for _, s in swaps do
-			local t = template(s.id)
+			local t = Art.template(s.id)
 			local home = s.group.Parent
 			if t and home then
 				mesh(t, s.piece, origin).Parent = home

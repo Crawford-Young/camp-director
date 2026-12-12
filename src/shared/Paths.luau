@@ -193,7 +193,9 @@ export type Rect = { xMin: number, xMax: number, zMin: number, zMax: number }
 export type Door = { id: string, start: Point, approach: Point, segments: { Segment } }
 
 local MARGIN = 1 -- a footprint's margin round a shell's outer walls
-local DOOR_OUT = 2 -- a door stub starts this far out of the door
+-- A door stub starts this far out of the door: at the outer edge of the porch deck (Greybox.exterior's, 5 deep) every
+-- walk-in here has. The gatehouse, the one shell without a porch, is CampBuilder's arch dressing, not a walk-in here.
+local DOOR_OUT = 5
 local APPROACH_OUT = 8 -- a door's approach point, straight out of the door
 local MIN_PIECE = 0.5 -- a cut piece shorter than this is dropped
 local SAMPLE = 0.5 -- spacing of the points a door stub may join the network at
