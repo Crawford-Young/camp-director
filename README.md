@@ -24,7 +24,8 @@ The layout is the transcribed valley dataset (`valley_sites.json`, embedded as l
 - `Furniture`: the furniture inside each walk-in shell, in the building's frame: the mess hall's picnic tables (18, 3 rows of 3 a side, 108 seats in a 59 x 45.8 hall) and counter, log double bunks in lodges (8 for 16: 3 a side wall, 2 on the back wall) and cabins (a double and a single on the back wall), the arts & crafts pavilion's 4 picnic tables seating 24, the snack shack's serving counter, the office's desk and three chairs, and the washhouse's stall partitions and sink counter; every seat and mattress a named spot.
 - `Waterfront`: the H-dock, swim raft and canoe rack, the three-level high dive, the water blob and the waterslide, as boxes, stair flights, landing points and the chute's line; 7 clear over every step and landing.
 - `Lots`: which sites are purchasable, and each empty lot's outline and for-sale sign.
-- `Scatter`, `WorldArt`: where trees and rocks go (4 clear of every site pad, waterfront part, prop and built path), and their mesh IDs; the picnic table and bunk mesh IDs with their as-generated sizes.
+- `Decor`: where the prop meshes stand: a for-sale sign by every lot facing its trail, the campfire, a bell post beside the mess hall door, a trail map at the drop-off and one at the terrace trail, lamp posts along main street and the drive (at most 24, 30 apart), each 1 off every path, out of every building and porch, on dry ground.
+- `Scatter`, `WorldArt`: where trees and rocks go (4 clear of every site pad, waterfront part, prop and built path), and their mesh IDs; the picnic table, bunk and camp prop mesh IDs with their as-generated sizes (and each prop's scale).
 
 A camp starts as the fixed camp (office, washhouse, waterfront, bridges, stairs) plus every purchasable site (activities, lodges, cabins) as an empty lot; buying one builds it. Things stand on the ground through `CampBuilder.ground(site)`.
 

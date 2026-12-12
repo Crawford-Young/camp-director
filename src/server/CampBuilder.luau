@@ -10,6 +10,7 @@ local Workspace = game:GetService("Workspace")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Boundary = require(Shared:WaitForChild("Boundary") :: ModuleScript)
+local Decor = require(Shared:WaitForChild("Decor") :: ModuleScript)
 local Furniture = require(Shared:WaitForChild("Furniture") :: ModuleScript)
 local Greybox = require(Shared:WaitForChild("Greybox") :: ModuleScript)
 local Heightmap = require(Shared:WaitForChild("Heightmap") :: ModuleScript)
@@ -19,7 +20,9 @@ local Props = require(Shared:WaitForChild("Props") :: ModuleScript)
 local Scale = require(Shared:WaitForChild("Scale") :: ModuleScript)
 local Sites = require(Shared:WaitForChild("Sites") :: ModuleScript)
 local Waterfront = require(Shared:WaitForChild("Waterfront") :: ModuleScript)
+local WorldArt = require(Shared:WaitForChild("WorldArt") :: ModuleScript)
 
+local Art = require(script.Parent:WaitForChild("Art") :: ModuleScript)
 local Furnishings = require(script.Parent:WaitForChild("Furnishings") :: ModuleScript)
 local Scenery = require(script.Parent:WaitForChild("Scenery") :: ModuleScript)
 local Sky = require(script.Parent:WaitForChild("Sky") :: ModuleScript)
@@ -56,6 +59,7 @@ local STONE = Color3.fromRGB(128, 128, 122)
 local PAINT = Color3.fromRGB(240, 240, 232)
 local GRAVEL = Color3.fromRGB(150, 140, 124)
 local TOY = Color3.fromRGB(245, 200, 60)
+local FIRE = Color3.fromRGB(255, 140, 60)
 
 -- Ground strips: thin, walked through (CanCollide false), each kind a hair higher so crossings don't flicker.
 local STRIPS: { [string]: { color: Color3, material: Enum.Material, lift: number } } = {
@@ -83,6 +87,10 @@ local ARCH_POST = 2
 local LOT_LINE = Vector2.new(0.5, 0.1)
 local LOT_LINE_LIFT = 0.1
 local SIGN_HEIGHT = 5
+
+-- A lamp post's lantern light this far under the top of its 12-tall mesh, and how far it reaches.
+local LANTERN_DROP = 1.5
+local LANTERN_RANGE = 24
 
 export type PartProps = {
 	size: Vector3,
@@ -364,6 +372,15 @@ local function building(
 	CampBuilder.label(label, parts.Roof, labelOver)
 end
 
+-- A Decor prop's WorldArt.PROPS mesh standing on the ground at its spot, turned by its yaw, in `parent` once it has
+-- loaded (Art): it replaces `parent`'s child of the same name, the prop's placeholder, if there is one.
+local function standProp(parent: Instance, e: Decor.Entry)
+	local art = WorldArt.PROPS[e.kind]
+	local name = string.upper(string.sub(e.kind, 1, 1)) .. string.sub(e.kind, 2)
+	local at = CFrame.new(CampBuilder.ground(e)) * CFrame.Angles(0, e.yaw, 0)
+	Art.stand(parent, name, art.id, art.scale, at, parent:FindFirstChild(name))
+end
+
 -- Sites -----------------------------------------------------------------------------------------------------------
 
 -- The arch over the county road and the gatehouse booth just east of it, its door facing the road.
@@ -383,8 +400,8 @@ local function entranceArch(site: Site, parent: Instance)
 		Enum.Material.Wood
 	)
 	local booth: Building = Scale.BUILDINGS.gatehouse
-	local boothX = site.x + postX + ARCH_POST / 2 + 1 + booth.depth / 2 + Scale.WALL
-	-- No porch: the booth's door wall stands a stud from the arch post.
+	local boothX = site.x + postX + ARCH_POST / 2 + 5 + booth.depth / 2 + Scale.WALL
+	-- No porch: the booth's door wall stands 5 from the arch post, so its 6-wide doorway is clear to walk out of.
 	building(parent, "Gatehouse", booth, boothX, site.z, math.pi / 2, nil, { porch = false })
 end
 
@@ -514,9 +531,12 @@ local function campfireRing(site: Site, parent: Instance)
 		local cf = CFrame.new(p.x, y + 0.6, p.z) * CFrame.Angles(0, p.yaw, 0)
 		block(parent, p.name, Vector3.new(p.sx, 1.2, p.sz), cf, WOOD, Enum.Material.Wood)
 	end
-	cylinder(parent, "FirePit", 0.6, 5, centre * CFrame.new(0, 0.3, 0) * UPRIGHT, STONE)
-	local embers = block(
-		parent,
+	-- The pit and embers stand until the campfire mesh (Decor, stood by CampBuilder.site) replaces them.
+	local fire = Instance.new("Model")
+	fire.Name = "Campfire"
+	cylinder(fire, "FirePit", 0.6, 5, centre * CFrame.new(0, 0.3, 0) * UPRIGHT, STONE)
+	block(
+		fire,
 		"Embers",
 		Vector3.new(2, 0.4, 2),
 		centre * CFrame.new(0, 0.5, 0),
@@ -524,7 +544,22 @@ local function campfireRing(site: Site, parent: Instance)
 		Enum.Material.Neon,
 		false
 	)
-	CampBuilder.label(site.label, embers, 6)
+	fire.Parent = parent
+	-- A steady warm light over the fire, which carries the ring's name.
+	local glow = CampBuilder.part({
+		size = Vector3.one,
+		cframe = centre * CFrame.new(0, 3, 0),
+		color = FIRE,
+		collide = false,
+		transparency = 1,
+		name = "FireGlow",
+	}, parent)
+	local light = Instance.new("PointLight")
+	light.Color = FIRE
+	light.Range = 40
+	light.Brightness = 1
+	light.Parent = glow
+	CampBuilder.label(site.label, glow, 3)
 end
 
 -- The pitch at size along x, a halfway line and a low goal at each end.
@@ -848,11 +883,15 @@ function CampBuilder.site(id: string, parent: Instance): Model?
 		open(site, model)
 	end
 	model.Parent = parent
+	for _, e in Decor.at(id) do
+		standProp(model, e)
+	end
 	return model
 end
 
--- An unbought site: a low outline of its pad on the ground, walked through, and a for-sale sign post beside the
--- trail. A Model named by the lot's id under `parent`.
+-- An unbought site: a low outline of its pad on the ground, walked through, and its for-sale sign (Decor) facing the
+-- trail, a post and board until the mesh replaces them, under its name and price. A Model named by the lot's id under
+-- `parent`.
 function CampBuilder.lot(lot: Lots.Lot, parent: Instance): Model
 	local model = Instance.new("Model")
 	model.Name = lot.id
@@ -877,20 +916,33 @@ function CampBuilder.lot(lot: Lots.Lot, parent: Instance): Model
 			false
 		)
 	end
-	local x, z = lot.sign.x, lot.sign.z
+	local sale = Decor.forLot(lot.id)
+	local x, z = sale.x, sale.z
 	local ground = Heightmap.height(x, z)
-	post(model, "SignPost", x, z, ground + SIGN_HEIGHT, 0.5, WOOD)
-	local board = block(
-		model,
+	local sign = Instance.new("Model")
+	sign.Name = "ForSale"
+	post(sign, "SignPost", x, z, ground + SIGN_HEIGHT, 0.5, WOOD)
+	block(
+		sign,
 		"SignBoard",
 		Vector3.new(4, 2.5, 0.3),
-		CFrame.new(x, ground + SIGN_HEIGHT - 1.5, z),
+		CFrame.new(x, ground + SIGN_HEIGHT - 1.5, z) * CFrame.Angles(0, sale.yaw, 0),
 		PAINT,
 		Enum.Material.Wood,
 		false
 	)
-	CampBuilder.label(lot.text, board, 3, 44)
+	sign.Parent = model
+	local anchor = CampBuilder.part({
+		size = Vector3.one,
+		cframe = CFrame.new(x, ground + SIGN_HEIGHT - 1.5, z),
+		color = PAINT,
+		collide = false,
+		transparency = 1,
+		name = "SignLabel",
+	}, model)
+	CampBuilder.label(lot.text, anchor, 3, 44)
 	model.Parent = parent
+	standProp(model, sale)
 	return model
 end
 
@@ -1075,6 +1127,32 @@ local function buildFence(parent: Instance)
 	folder.Parent = parent
 end
 
+-- The world's own Decor props (lamp posts, trail maps), each lamp with a warm light at its lantern.
+local function buildProps(parent: Instance)
+	local folder = Instance.new("Folder")
+	folder.Name = "Props"
+	for _, e in Decor.world() do
+		standProp(folder, e)
+		if e.kind == "lampPost" then
+			local art = WorldArt.PROPS.lampPost
+			local lantern = CampBuilder.part({
+				size = Vector3.one,
+				cframe = CFrame.new(CampBuilder.ground(e, art.size.y * art.scale - LANTERN_DROP)),
+				color = LAMP,
+				collide = false,
+				transparency = 1,
+				name = "Lantern",
+			}, folder)
+			local light = Instance.new("PointLight")
+			light.Color = LAMP
+			light.Range = LANTERN_RANGE
+			light.Brightness = 1
+			light.Parent = lantern
+		end
+	end
+	folder.Parent = parent
+end
+
 -- Backcountry landmarks outside the fence: a stone cairn and its name.
 local function buildLandmarks(parent: Instance)
 	local folder = Instance.new("Folder")
@@ -1133,6 +1211,7 @@ function CampBuilder.build(): Model
 	buildPaths(greybox)
 	buildDropOff(greybox)
 	buildFence(greybox)
+	buildProps(greybox)
 	buildLandmarks(greybox)
 	greybox.Parent = camp
 	local lots = Instance.new("Folder")

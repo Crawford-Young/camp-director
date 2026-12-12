@@ -67,6 +67,7 @@ local CREEK: { { number } } = {
 }
 
 local COUNTY_ROAD = { zMin = 232, zMax = 360, width = 24 }
+local PORCH_DEPTH = 5 -- Greybox.exterior's porch deck, at every walk-in's door
 local LOOP_OUTER = { cx = 0, cz = 208, rx = 32, rz = 24 }
 local MAIN_STREET: { { any } } = {
 	{ 14, { { 0, 188 }, { 0, 85 } } },
@@ -519,7 +520,7 @@ describe("Paths.BUILT", function()
 	end)
 
 	it(
-		"gives every walk-in building exactly one door stub, from 2 out of its door and joined to the network",
+		"gives every walk-in building exactly one door stub, from the porch's outer edge (5 out of its door) and joined to the network",
 		function()
 			local count: { [string]: number } = {}
 			for _, door in Paths.DOORS do
@@ -532,12 +533,12 @@ describe("Paths.BUILT", function()
 				local s, spec = siteById(id), Scale.BUILDINGS[kind]
 				local yaw = s.yaw or 0
 				local fx, fz = -math.sin(yaw), -math.cos(yaw)
-				local reach = spec.depth / 2 + Scale.WALL + 2
+				local reach = spec.depth / 2 + Scale.WALL + PORCH_DEPTH
 				for _, door in Paths.DOORS do
 					if door.id == id then
 						local first, last = door.segments[1], door.segments[#door.segments]
 						if not samePoint(first.a, { x = s.x + fx * reach, z = s.z + fz * reach }) then
-							error(`{id} stub starts at ({first.a.x}, {first.a.z}), not 2 out from its door`)
+							error(`{id} stub starts at ({first.a.x}, {first.a.z}), not at its porch's outer edge`)
 						end
 						for _, leg in door.segments do
 							expect(leg.width).toBe(Scale.FOOTPATH_WIDTH)
