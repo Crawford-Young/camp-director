@@ -289,7 +289,7 @@ local function building(
 	local origin = CFrame.new(x, high, z) * CFrame.Angles(0, yaw, 0)
 	local boxes: { Box } = if spec.open
 		then Greybox.pavilion(spec.width, spec.depth, spec.ceiling)
-		else Greybox.building(spec.width, spec.depth, spec.ceiling, spec.door)
+		else Greybox.building(spec.width, spec.depth, spec.ceiling, spec.door, furniture)
 	-- No ground pokes up through the floor or into the room.
 	-- Terrain voxels are 4 studs: start the cut FLOOR_CUT under the floor top or grass shows through the planks.
 	TerrainBuilder.clear(
@@ -565,7 +565,7 @@ local function basketballPavilion(site: Site, parent: Instance)
 	end
 end
 
--- Arts & crafts: the pavilion's posts and roof on its own pad, its benched craft tables under it.
+-- Arts & crafts: the pavilion's posts and roof on its own pad, its picnic tables under it.
 local function artsCrafts(site: Site, parent: Instance)
 	local spec: Building = { width = site.w, depth = site.d, ceiling = Scale.BUILDINGS.pavilion.ceiling, open = true }
 	building(parent, site.label, spec, site.x, site.z, 0, Furniture.forSite(site.id))

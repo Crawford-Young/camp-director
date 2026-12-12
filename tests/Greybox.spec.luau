@@ -284,6 +284,61 @@ describe("Greybox.building", function()
 			end
 		end
 	end)
+
+	it("lists every window it cuts, centred in the opening on the side wall's inside face", function()
+		for _, s in SIZES do
+			local w, d, c = s[1], s[2], s[3]
+			local boxes = Greybox.building(w, d, c, s[4])
+			local windows = Greybox.windows(w, d)
+			expect(#windows).toBe(2 * math.max(1, math.floor(d / 10)))
+			for _, side in { -1, 1 } do
+				local runs = windowRuns(boxes, side * (w / 2 + WALL / 2), d)
+				local listed = {}
+				for _, win in windows do
+					if win.x * side > 0 then
+						expect(math.abs(win.x)).toBe(w / 2)
+						table.insert(listed, win.z)
+					end
+				end
+				expect(#listed).toBe(#runs)
+				for i, r in runs do
+					expect(listed[i]).toBeCloseTo((r[1] + r[2]) / 2, 0.01)
+				end
+			end
+		end
+	end)
+
+	-- A piece of furniture in the room's frame.
+	local function piece(cx: number, cz: number, sx: number, sz: number, sy: number)
+		return { name = "Piece", cx = cx, cz = cz, sx = sx, sz = sz, sy = sy }
+	end
+
+	it("walls up a window a piece taller than the sill stands against, keeping the rest", function()
+		local w, d, c = 20, 16, 12 -- one window a side wall, centred at z = 0
+		local function runsWith(pieces): (number, number, number)
+			local boxes = Greybox.building(w, d, c, "single", pieces)
+			return #windowRuns(boxes, -w / 2 - WALL / 2, d),
+				#windowRuns(boxes, w / 2 + WALL / 2, d),
+				#Greybox.windows(w, d, pieces)
+		end
+		local left, right, listed = runsWith({ piece(-w / 2 + 2, 1.5, 4, 0.5, SILL + 3) })
+		expect(left).toBe(0)
+		expect(right).toBe(1)
+		expect(listed).toBe(1)
+		-- Low enough to sit under the sill, set back from the wall, or beside the window: the window stays.
+		for _, p in
+			{ piece(-w / 2 + 1, 0, 2, 8, SILL), piece(-w / 2 + 3, 0, 2, 8, SILL + 3), piece(-w / 2 + 2, 4, 4, 4, 9) }
+		do
+			left, right, listed = runsWith({ p })
+			expect(left).toBe(1)
+			expect(right).toBe(1)
+			expect(listed).toBe(2)
+		end
+		local boxes = Greybox.building(w, d, c, "single", { piece(-w / 2 + 2, 1.5, 4, 0.5, SILL + 3) })
+		for _, b in boxes do
+			expect(b.sx > 0 and b.sy > 0 and b.sz > 0).toBe(true)
+		end
+	end)
 end)
 
 describe("Greybox.lights", function()

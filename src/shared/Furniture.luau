@@ -1,6 +1,8 @@
 --!strict
 -- Furniture inside the walk-in shells, sized from the people each must hold (Scale.CAPACITY): the mess hall's picnic
--- tables and serving counter, the log bunks in lodges and small cabins. Each piece is in its building's frame
+-- tables and serving counter, the log bunks in lodges and small cabins, the arts & crafts pavilion's picnic tables,
+-- the snack shack's counter, the office's desk and chairs, the washhouse's stalls and sinks. Each piece is in its
+-- building's frame
 -- (Greybox's origin: the inside's centre at floor level, the door in the -Z wall); CampBuilder turns it with the
 -- building, stands WorldArt's mesh for it where there is one, and a Seat on each of its spots.
 
@@ -15,7 +17,6 @@ export type Piece = { name: string, cx: number, cz: number, sx: number, sz: numb
 
 local Furniture = {}
 
-local BENCH_HEIGHT = 2.5
 local TABLE_HEIGHT = 3.5
 local COUNTER_HEIGHT = 4
 local SINGLE_HEIGHT = 3
@@ -41,18 +42,25 @@ end
 -- The picnic table's bench centres sit this far either side of its middle: a 2 deep seat flush with its outer edge.
 local SEAT_IN = Scale.PICNIC_TABLE.depth / 2 - 1
 
--- A picnic table centred on (cx, cz), its benches along x, a seat spot every length / seats facing across it.
-local function picnicTable(list: { Piece }, cx: number, cz: number)
+-- A picnic table centred on (cx, cz), its benches along x (along z when `turned`), a seat spot every length / seats
+-- facing across it.
+local function picnicTable(list: { Piece }, cx: number, cz: number, turned: boolean?)
 	local t = Scale.PICNIC_TABLE
 	local pitch = t.length / t.seats
 	local seats: { Spot } = {}
 	for _, side in { -1, 1 } do
 		for i = 1, t.seats do
-			local x = cx - t.length / 2 + (i - 0.5) * pitch
-			table.insert(seats, spot("Seat", x, t.bench, cz + side * SEAT_IN, 0, -side))
+			local along = -t.length / 2 + (i - 0.5) * pitch
+			table.insert(
+				seats,
+				if turned
+					then spot("Seat", cx + side * SEAT_IN, t.bench, cz + along, -side, 0)
+					else spot("Seat", cx + along, t.bench, cz + side * SEAT_IN, 0, -side)
+			)
 		end
 	end
-	piece(list, "PicnicTable", cx, cz, t.length, t.depth, t.height, table.freeze(seats))
+	local sx, sz = if turned then t.depth else t.length, if turned then t.length else t.depth
+	piece(list, "PicnicTable", cx, cz, sx, sz, t.height, table.freeze(seats))
 end
 
 -- The boxes CampBuilder stands for a piece until (or unless) its mesh loads: a picnic table as a table between two
@@ -64,9 +72,16 @@ function Furniture.boxes(p: Piece): { Piece }
 	local t = Scale.PICNIC_TABLE
 	local list: { Piece } = {}
 	local benchDepth = 2 * (t.depth / 2 - SEAT_IN)
-	piece(list, "Table", p.cx, p.cz, t.length, Scale.TABLE_WIDTH, t.height)
-	for _, side in { -1, 1 } do
-		piece(list, "Bench", p.cx, p.cz + side * SEAT_IN, t.length, benchDepth, t.bench)
+	if math.abs(p.sx - t.length) > 1e-9 then -- turned: benches along z
+		piece(list, "Table", p.cx, p.cz, Scale.TABLE_WIDTH, t.length, t.height)
+		for _, side in { -1, 1 } do
+			piece(list, "Bench", p.cx + side * SEAT_IN, p.cz, benchDepth, t.length, t.bench)
+		end
+	else
+		piece(list, "Table", p.cx, p.cz, t.length, Scale.TABLE_WIDTH, t.height)
+		for _, side in { -1, 1 } do
+			piece(list, "Bench", p.cx, p.cz + side * SEAT_IN, t.length, benchDepth, t.bench)
+		end
 	end
 	return list
 end
@@ -150,32 +165,79 @@ local function bunkRoom(spec: Scale.Building, sleepers: number, aisle: number): 
 	return list
 end
 
--- A bench, a table and a bench across z from `z`, `length` long and centred on x = 0; returns the far edge.
-local function tableUnit(list: { Piece }, z: number, length: number): number
-	piece(list, "Bench", 0, z + Scale.BENCH_DEPTH / 2, length, Scale.BENCH_DEPTH, BENCH_HEIGHT)
-	piece(list, "Table", 0, z + Scale.BENCH_DEPTH + Scale.TABLE_WIDTH / 2, length, Scale.TABLE_WIDTH, TABLE_HEIGHT)
-	local far = z + 2 * Scale.BENCH_DEPTH + Scale.TABLE_WIDTH
-	piece(list, "Bench", 0, far - Scale.BENCH_DEPTH / 2, length, Scale.BENCH_DEPTH, BENCH_HEIGHT)
-	return far
-end
-
--- The open arts & crafts pavilion seating `people` on its `width` x `depth` pad (origin its centre): benched
--- tables along x, a ROW_AISLE in from the open sides, ROW_AISLE between them, centred in z. Errors when they would
--- come nearer the posted edges than ARTS_EDGE.
+-- The open arts & crafts pavilion seating `people` on its `width` x `depth` pad (origin its centre): picnic tables
+-- turned so their benches run along z, end to end in columns no nearer the z edges than ARTS_EDGE, the columns a
+-- ROW_AISLE apart and centred, at least a ROW_AISLE in from the x edges. Errors when they do not fit.
 local ARTS_EDGE = 3
 function Furniture.artsCrafts(people: number, width: number, depth: number): { Piece }
-	local perSide = math.floor((width - 2 * Scale.ROW_AISLE) / Scale.SEAT_WIDTH)
-	local tables = math.ceil(people / (2 * perSide))
-	local unit = Scale.TABLE_WIDTH + 2 * Scale.BENCH_DEPTH
-	local total = tables * unit + (tables - 1) * Scale.ROW_AISLE
-	if total > depth - 2 * ARTS_EDGE then
-		error(`{people} crafters need {total} of depth, which does not fit a {depth} deep pavilion`)
+	local t = Scale.PICNIC_TABLE
+	local tables = math.ceil(people / (2 * t.seats))
+	local perColumn = math.floor((depth - 2 * ARTS_EDGE) / t.length + 1e-9)
+	if perColumn < 1 then
+		error(`a {t.length} long picnic table does not fit a {depth} deep pavilion`)
+	end
+	local columns = math.ceil(tables / perColumn)
+	local total = columns * t.depth + (columns - 1) * Scale.ROW_AISLE
+	if total > width - 2 * Scale.ROW_AISLE + 1e-9 then
+		error(`{people} crafters need {total} of width, which does not fit a {width} wide pavilion`)
 	end
 	local list: { Piece } = {}
-	local z = -total / 2
-	for _ = 1, tables do
-		z = tableUnit(list, z, perSide * Scale.SEAT_WIDTH) + Scale.ROW_AISLE
+	local placed = 0
+	for c = 1, columns do
+		local n = math.min(perColumn, tables - placed)
+		local x = -total / 2 + (c - 0.5) * t.depth + (c - 1) * Scale.ROW_AISLE
+		for i = 1, n do
+			picnicTable(list, x, (i - 0.5 - n / 2) * t.length, true)
+		end
+		placed += n
 	end
+	return list
+end
+
+-- The snack shack: a serving counter across the room from one side wall, leaving a ROW_AISLE pass at its other end
+-- and a ROW_AISLE behind it for the staff, and the rest of the room on the door side for the queue.
+function Furniture.snackShack(): { Piece }
+	local s = Scale.BUILDINGS.snackShack
+	local length = s.width - Scale.ROW_AISLE
+	local list: { Piece } = {}
+	local cz = s.depth / 2 - Scale.ROW_AISLE - Scale.COUNTER_DEPTH / 2
+	piece(list, "Counter", -s.width / 2 + length / 2, cz, length, Scale.COUNTER_DEPTH, COUNTER_HEIGHT)
+	return list
+end
+
+-- The camp office: a desk across the room a ROW_AISLE in from the back wall, its chair behind it facing the door and
+-- two visitor chairs in front facing it; the floor by the door stays clear for the buy pads.
+local DESK_LENGTH, DESK_DEPTH = 6, 3
+local CHAIR = 2 -- a chair's footprint each way; its seat is a picnic bench's height
+function Furniture.office(): { Piece }
+	local s = Scale.BUILDINGS.office
+	local seat = Scale.PICNIC_TABLE.bench
+	local list: { Piece } = {}
+	local back = s.depth / 2 - Scale.ROW_AISLE
+	piece(list, "Desk", 0, back - DESK_DEPTH / 2, DESK_LENGTH, DESK_DEPTH, TABLE_HEIGHT)
+	local z = back + CHAIR / 2
+	piece(list, "Chair", 0, z, CHAIR, CHAIR, seat, table.freeze({ spot("Seat", 0, seat, z, 0, -1) }))
+	z = back - DESK_DEPTH - CHAIR / 2
+	for _, side in { -1, 1 } do
+		local x = side * DESK_LENGTH / 4
+		piece(list, "Chair", x, z, CHAIR, CHAIR, seat, table.freeze({ spot("Seat", x, seat, z, 0, 1) }))
+	end
+	return list
+end
+
+-- The washhouse: stall partitions out from one side wall, a stall STALL_WIDTH wide each from the back wall forward
+-- while a ROW_AISLE is left by the front wall; a sink counter along the other side wall; the middle clear.
+local STALL_WIDTH, STALL_DEPTH, STALL_HEIGHT, PARTITION = 3, 4, 7, 0.25
+local SINK_DEPTH, SINK_HEIGHT = 2, 3
+function Furniture.washhouse(): { Piece }
+	local s = Scale.BUILDINGS.washhouse
+	local list: { Piece } = {}
+	for k = 1, math.floor((s.depth - Scale.ROW_AISLE) / STALL_WIDTH + 1e-9) do
+		local cz = s.depth / 2 - k * STALL_WIDTH
+		piece(list, "Stall", -s.width / 2 + STALL_DEPTH / 2, cz, STALL_DEPTH, PARTITION, STALL_HEIGHT)
+	end
+	local length = s.depth - 2 * Scale.ROW_AISLE
+	piece(list, "Sinks", s.width / 2 - SINK_DEPTH / 2, 0, SINK_DEPTH, length, SINK_HEIGHT)
 	return list
 end
 
@@ -198,6 +260,12 @@ function Furniture.forSite(id: string): { Piece }
 		return Furniture.lodge(Scale.CAPACITY.lodgeStart)
 	elseif kind == "cabin" then
 		return Furniture.cabin(Scale.CAPACITY.cabin)
+	elseif kind == "snackShack" then
+		return Furniture.snackShack()
+	elseif kind == "office" then
+		return Furniture.office()
+	elseif kind == "washhouse" then
+		return Furniture.washhouse()
 	elseif id == "arts_crafts" then
 		for _, site in Sites.all() do
 			if site.id == id then

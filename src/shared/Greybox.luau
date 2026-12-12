@@ -1,10 +1,13 @@
 --!strict
 -- Pure part lists for walk-in greybox buildings, open pavilions and stairs; CampBuilder turns each Box into a Part.
 
+local Furniture = require("./Furniture")
 local Scale = require("./Scale")
 
 -- Centre and full size, axis-aligned, in the caller's local frame.
 export type Box = { name: string, cx: number, cy: number, cz: number, sx: number, sy: number, sz: number }
+-- A window opening's centre along its side wall: x the wall's inside face (-width / 2 or width / 2), z along it.
+export type Window = { x: number, z: number }
 
 local Greybox = {}
 
@@ -13,6 +16,7 @@ local POST_SPACING = 14 -- at most this far between pavilion posts along an edge
 local SILL = 4 -- a window's sill over the floor
 local WINDOW = 4 -- a window's width and height
 local WINDOW_EVERY = 10 -- one window per this much side wall, at least one
+local AGAINST = 1 -- a piece this near a side wall stands against its windows
 local CEILING = 0.25 -- the ceiling lining under the roof
 local LIGHT_SPACING = 20 -- at most this far between ceiling lights each way
 
@@ -32,15 +36,41 @@ local function windowCentres(depth: number): { number }
 	return out
 end
 
--- A side wall at x, `depth` long, `ceiling` tall, with its windows: a strip under the sills, a strip over the
--- window heads, and piers between the windows.
-local function sideWall(list: { Box }, name: string, x: number, depth: number, ceiling: number)
+-- True when `p` is taller than the sill and stands within AGAINST of the side wall at `x` across a window at `z`.
+local function blocks(p: Furniture.Piece, x: number, z: number): boolean
+	return p.sy > SILL + 1e-9
+		and p.cx * x > 0
+		and math.abs(x) - (math.abs(p.cx) + p.sx / 2) < AGAINST
+		and math.abs(p.cz - z) < (p.sz + WINDOW) / 2 - 1e-9
+end
+
+-- The side-wall windows of a `width` x `depth` room: one per WINDOW_EVERY of each side wall, evenly spaced, less any
+-- a piece of `furniture` (in building()'s frame) taller than the sill stands against; the wall runs on behind it.
+function Greybox.windows(width: number, depth: number, furniture: { Furniture.Piece }?): { Window }
+	local out: { Window } = {}
+	for _, x in { -width / 2, width / 2 } do
+		for _, z in windowCentres(depth) do
+			local open = true
+			for _, p in furniture or {} do
+				open = open and not blocks(p, x, z)
+			end
+			if open then
+				table.insert(out, { x = x, z = z })
+			end
+		end
+	end
+	return out
+end
+
+-- A side wall at x, `depth` long, `ceiling` tall, with its windows at `centres` (in z, ascending): a strip under the
+-- sills, a strip over the window heads, and piers between the windows.
+local function sideWall(list: { Box }, name: string, x: number, depth: number, ceiling: number, centres: { number })
 	local wall = Scale.WALL
 	local head = SILL + WINDOW
 	table.insert(list, box(`{name}Sill`, x, SILL / 2, 0, wall, SILL, depth))
 	table.insert(list, box(`{name}Head`, x, (head + ceiling) / 2, 0, wall, ceiling - head, depth))
 	local from = -depth / 2
-	for i, z in windowCentres(depth) do
+	for i, z in centres do
 		local to = z - WINDOW / 2
 		table.insert(list, box(`{name}Pier{i}`, x, SILL + WINDOW / 2, (from + to) / 2, wall, WINDOW, to - from))
 		from = z + WINDOW / 2
@@ -52,8 +82,15 @@ local function sideWall(list: { Box }, name: string, x: number, depth: number, c
 end
 
 -- Origin: centre of the interior at floor-top level (y = 0). The door wall faces -Z and has no window; each side
--- wall has a WINDOW square opening on a SILL per WINDOW_EVERY of its length. A Ceiling lines the roof inside.
-function Greybox.building(width: number, depth: number, ceiling: number, door: Scale.Door): { Box }
+-- wall has a WINDOW square opening on a SILL per WINDOW_EVERY of its length, but where a piece of `furniture`
+-- stands against it (Greybox.windows). A Ceiling lines the roof inside.
+function Greybox.building(
+	width: number,
+	depth: number,
+	ceiling: number,
+	door: Scale.Door,
+	furniture: { Furniture.Piece }?
+): { Box }
 	local wall = Scale.WALL
 	local gap = Scale.doorSize(door)
 	assert(width >= gap.width + 2 and depth >= gap.width + 2, `a {width} x {depth} room is too small for its door`)
@@ -71,8 +108,12 @@ function Greybox.building(width: number, depth: number, ceiling: number, door: S
 		box("Ceiling", 0, ceiling + CEILING / 2, 0, width, CEILING, depth),
 		box("Roof", 0, ceiling + (CEILING + wall) / 2, 0, outerW, wall - CEILING, outerD),
 	}
-	sideWall(list, "WallLeft", -width / 2 - wall / 2, depth, ceiling)
-	sideWall(list, "WallRight", width / 2 + wall / 2, depth, ceiling)
+	local left, right = {}, {}
+	for _, w in Greybox.windows(width, depth, furniture) do
+		table.insert(if w.x < 0 then left else right, w.z)
+	end
+	sideWall(list, "WallLeft", -width / 2 - wall / 2, depth, ceiling, left)
+	sideWall(list, "WallRight", width / 2 + wall / 2, depth, ceiling, right)
 	return list
 end
 
