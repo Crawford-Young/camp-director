@@ -1,7 +1,7 @@
 --!strict
 -- Stands Shared.Furniture's pieces in a building: each first as its boxes (Furniture.boxes), solid wood, swapped for
--- its WorldArt.FURNITURE mesh once that has loaded; and a Seat on every spot, so a player who walks onto a bench or a
--- mattress sits. The meshes load with InsertService:LoadAsset (yields, may fail): each id loads once per server, in
+-- its WorldArt.FURNITURE mesh once that has loaded; and a Seat on every spot, taken by its prompt (never by walking
+-- into it, so crossing a full hall seats nobody by accident). The meshes load with InsertService:LoadAsset (yields, may fail): each id loads once per server, in
 -- its own thread so no world build or purchase waits; a failed load warns once and its pieces stay boxes. A piece
 -- whose building was cleared before its mesh arrived is left alone.
 
@@ -16,6 +16,7 @@ local Furnishings = {}
 
 local WOOD = Color3.fromRGB(120, 81, 45)
 local SEAT_SIZE = Vector3.new(2, 0.5, 2)
+local PROMPT_REACH = 6 -- studs from a seat at which its sit prompt shows
 -- The WorldArt.FURNITURE mesh for each piece name; other pieces stay boxes.
 local MESHES: { [string]: string } = { PicnicTable = "picnicTable", BunkDouble = "bunk" }
 
@@ -94,16 +95,30 @@ local function box(parent: Instance, b: Furniture.Piece, origin: CFrame)
 	part.Parent = parent
 end
 
--- An invisible Seat whose top is the spot's height, facing the spot's way.
+-- An invisible Seat whose top is the spot's height, facing the spot's way, with the prompt that sits a player on it.
 local function seat(parent: Instance, s: Furniture.Spot, origin: CFrame)
 	local part = Instance.new("Seat")
 	part.Name = s.name
 	part.Anchored = true
 	part.CanCollide = false
 	part.Transparency = 1
+	part.CanTouch = false
 	part.Size = SEAT_SIZE
 	local at = Vector3.new(s.x, s.y - SEAT_SIZE.Y / 2, s.z)
 	part.CFrame = origin * CFrame.lookAt(at, at + Vector3.new(s.faceX, 0, s.faceZ))
+	local prompt = Instance.new("ProximityPrompt")
+	prompt.ActionText = if s.name == "Seat" then "Sit" else "Lie down"
+	prompt.ObjectText = if s.name == "Seat" then "" else `{s.name} bunk`
+	prompt.MaxActivationDistance = PROMPT_REACH
+	prompt.RequiresLineOfSight = false
+	prompt.Triggered:Connect(function(player)
+		local character = player.Character
+		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+		if humanoid and humanoid.Health > 0 and not part.Occupant then
+			part:Sit(humanoid)
+		end
+	end)
+	prompt.Parent = part
 	part.Parent = parent
 end
 

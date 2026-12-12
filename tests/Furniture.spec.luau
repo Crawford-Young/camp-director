@@ -2,6 +2,7 @@
 -- Furniture inside the walk-in shells, sized from the people each must hold at full camp (Scale.CAPACITY). Every
 -- piece is in its building's frame: the origin the inside's centre at floor level, the door in the -Z wall.
 local Furniture = require("../src/shared/Furniture")
+local Greybox = require("../src/shared/Greybox")
 local Harness = require("./harness")
 local Scale = require("../src/shared/Scale")
 local Sites = require("../src/shared/Sites")
@@ -52,17 +53,6 @@ local function count(pieces: { Piece }, name: string): number
 	for _, p in pieces do
 		if p.name == name then
 			n += 1
-		end
-	end
-	return n
-end
-
--- A seat is SEAT_WIDTH of bench.
-local function seats(pieces: { Piece }): number
-	local n = 0
-	for _, p in pieces do
-		if p.name == "Bench" then
-			n += math.floor(math.max(p.sx, p.sz) / Scale.SEAT_WIDTH + 1e-9)
 		end
 	end
 	return n
@@ -326,6 +316,61 @@ describe("Furniture.forSite", function()
 		expect(#Furniture.forSite("flagpole_green")).toBe(0)
 	end)
 
+	it("furnishes every walk-in shell", function()
+		for _, s in Sites.all() do
+			if Sites.shellKind(s.id) and #Furniture.forSite(s.id) == 0 then
+				error(`{s.id} is an empty shell`)
+			end
+		end
+	end)
+
+	-- Windows are 4 wide on a sill 4 up (Greybox); a piece stands against one when it is taller than the sill and
+	-- within AGAINST of the window's wall across the window's span.
+	local SILL, WINDOW, AGAINST = 4, 4, 1
+
+	it("keeps every site's furniture in its room, apart, out of the door lane and from in front of a window", function()
+		local furnished = 0
+		for _, s in Sites.all() do
+			local pieces = Furniture.forSite(s.id)
+			if #pieces > 0 then
+				furnished += 1
+				local kind = Sites.shellKind(s.id)
+				local spec = if kind then Scale.BUILDINGS[kind] else nil
+				local w, d = if spec then spec.width else s.w, if spec then spec.depth else s.d
+				for i, p in pieces do
+					if math.abs(p.cx) + p.sx / 2 > w / 2 + 1e-9 or math.abs(p.cz) + p.sz / 2 > d / 2 + 1e-9 then
+						error(`{s.id} {p.name} {i} leaves the {w} x {d} room`)
+					end
+					for j = i + 1, #pieces do
+						if overlaps(p, pieces[j]) then
+							error(`{s.id} {p.name} {i} overlaps {pieces[j].name} {j}`)
+						end
+					end
+				end
+				if spec then
+					local door = Scale.doorSize(spec.door :: Scale.Door).width
+					local windows = Greybox.windows(w, d, pieces)
+					expect(#windows >= 1).toBe(true)
+					for i, p in pieces do
+						if inRect(p, -door / 2, door / 2, -d / 2, -d / 2 + Scale.CROWD_AISLE) then
+							error(`{s.id} {p.name} {i} stands in the door lane`)
+						end
+						for _, win in windows do
+							local against = p.cx * win.x > 0 and math.abs(win.x) - (math.abs(p.cx) + p.sx / 2) < AGAINST
+							local across = math.abs(p.cz - win.z) < (p.sz + WINDOW) / 2 - 1e-9
+							if p.sy > SILL + 1e-9 and against and across then
+								error(
+									`{s.id} {p.name} {i} ({p.sy} tall) stands against the window at ({win.x}, {win.z})`
+								)
+							end
+						end
+					end
+				end
+			end
+		end
+		expect(furnished >= 4 + 8 + 5).toBe(true)
+	end)
+
 	it("fits every walk-in shell plus its walls on its site's pad", function()
 		for _, s in Sites.all() do
 			local kind = Sites.shellKind(s.id)
@@ -340,14 +385,79 @@ describe("Furniture.forSite", function()
 	end)
 end)
 
+-- Every picnic table: Scale.PICNIC_TABLE's footprint either way round, its seats on its two benches facing across it,
+-- seats to a bench each side.
+local function expectPicnicTables(label: string, pieces: { Piece })
+	local t = Scale.PICNIC_TABLE
+	for _, p in pieces do
+		if p.name == "PicnicTable" then
+			expect(math.min(p.sx, p.sz)).toBe(math.min(t.length, t.depth))
+			expect(math.max(p.sx, p.sz)).toBe(math.max(t.length, t.depth))
+			expect(p.sy).toBe(t.height)
+			local sides = {}
+			for _, s in p.spots :: { Furniture.Spot } do
+				expectOver(label, s, p)
+				expect(s.y).toBe(t.bench)
+				expect((p.cx - s.x) * s.faceX + (p.cz - s.z) * s.faceZ > 0).toBe(true)
+				local key = `{s.faceX},{s.faceZ}`
+				sides[key] = (sides[key] or 0) + 1
+			end
+			local n = 0
+			for _, k in sides do
+				expect(k).toBe(t.seats)
+				n += 1
+			end
+			expect(n).toBe(2)
+		end
+	end
+end
+
 describe("Furniture.artsCrafts", function()
 	local Props = require("../src/shared/Props")
 	local site = siteById("arts_crafts")
 	local pieces = Furniture.forSite("arts_crafts")
+	local t = Scale.PICNIC_TABLE
 
-	it("seats the craft hut's 24 on benches, both sides of every table", function()
-		expect(seats(pieces) >= Scale.CAPACITY.craftHut).toBe(true)
-		expect(count(pieces, "Bench")).toBe(2 * count(pieces, "Table"))
+	it("seats the craft hut's 24 at picnic tables, a bench each side of every table", function()
+		expect(#spots(pieces, "Seat") >= Scale.CAPACITY.craftHut).toBe(true)
+		expect(count(pieces, "PicnicTable")).toBe(#pieces)
+		expect(count(pieces, "Bench") + count(pieces, "Table")).toBe(0)
+		expectPicnicTables("arts & crafts", pieces)
+	end)
+
+	it("falls back to a table and two benches under every seat when the tables are turned", function()
+		for _, p in pieces do
+			local boxes = Furniture.boxes(p)
+			expect(count(boxes, "Table")).toBe(1)
+			expect(count(boxes, "Bench")).toBe(2)
+			for _, b in boxes do
+				expect(math.abs(b.cx - p.cx) + b.sx / 2 <= p.sx / 2 + 1e-9).toBe(true)
+				expect(math.abs(b.cz - p.cz) + b.sz / 2 <= p.sz / 2 + 1e-9).toBe(true)
+			end
+			for _, s in p.spots :: { Furniture.Spot } do
+				local under = 0
+				for _, b in boxes do
+					if
+						b.name == "Bench"
+						and math.abs(s.x - b.cx) <= b.sx / 2 + 1e-9
+						and math.abs(s.z - b.cz) <= b.sz / 2 + 1e-9
+						and math.abs(b.sy - s.y) < 1e-9
+					then
+						under += 1
+					end
+				end
+				expect(under).toBe(1)
+			end
+		end
+	end)
+
+	it("refuses more crafters than the pavilion seats", function()
+		expect(function()
+			Furniture.artsCrafts(60, site.w, site.d)
+		end).toThrow("does not fit")
+		expect(function()
+			Furniture.artsCrafts(6, site.w, t.length)
+		end).toThrow("does not fit")
 	end)
 
 	it("stands every piece on the pad, off the pavilion posts and every other piece", function()
@@ -372,27 +482,152 @@ describe("Furniture.artsCrafts", function()
 		end
 	end)
 
-	it("keeps a row aisle between tables' benches and a row aisle in from the pad's edges", function()
-		for i, p in pieces do
-			for j = i + 1, #pieces do
-				local q = pieces[j]
-				local apart = math.abs(p.cz - q.cz) - (p.sz + q.sz) / 2
-				local tableBetween = false -- benches either side of one table face across it
-				for _, t in pieces do
-					if
-						t.name == "Table"
-						and (t.cz - p.cz) * (t.cz - q.cz) < 0
-						and apart <= Scale.TABLE_WIDTH + 1e-9
-					then
-						tableBetween = true
+	it(
+		"stands tables end to end along their benches, a row aisle between benches and in from the pad's edges",
+		function()
+			for i, p in pieces do
+				local benchesAlongZ = (p.spots :: { Furniture.Spot })[1].faceX ~= 0
+				for j = i + 1, #pieces do
+					local q = pieces[j]
+					local gapX = math.abs(p.cx - q.cx) - (p.sx + q.sx) / 2
+					local gapZ = math.abs(p.cz - q.cz) - (p.sz + q.sz) / 2
+					local endToEnd = if benchesAlongZ
+						then math.abs(p.cx - q.cx) < 1e-9 and math.abs(gapZ) < 1e-9
+						else math.abs(p.cz - q.cz) < 1e-9 and math.abs(gapX) < 1e-9
+					if not endToEnd and math.max(gapX, gapZ) < Scale.ROW_AISLE - 1e-9 then
+						error(`tables {i} and {j} are {math.max(gapX, gapZ)} apart`)
 					end
 				end
-				if p.name == "Bench" and q.name == "Bench" and not tableBetween and apart < Scale.ROW_AISLE - 1e-9 then
-					error(`benches {i} and {j} are {apart} apart`)
+				expect(site.w / 2 - (math.abs(p.cx) + p.sx / 2) >= Scale.ROW_AISLE - 1e-9).toBe(true)
+				expect(site.d / 2 - (math.abs(p.cz) + p.sz / 2) >= 3 - 1e-9).toBe(true)
+			end
+		end
+	)
+end)
+
+local function only(pieces: { Piece }, name: string): { Piece }
+	local out = {}
+	for _, p in pieces do
+		if p.name == name then
+			table.insert(out, p)
+		end
+	end
+	return out
+end
+
+describe("Furniture snack shack", function()
+	local spec = Scale.BUILDINGS.snackShack
+	local pieces = Furniture.forSite("snack_shack")
+
+	it("runs a serving counter across the room, customers on the door side and staff behind it", function()
+		expect(#pieces).toBe(1)
+		local c = pieces[1]
+		expect(c.name).toBe("Counter")
+		expect(c.spots).toBe(nil)
+		expect(c.sx > spec.width / 2).toBe(true)
+		expect(c.sz).toBe(Scale.COUNTER_DEPTH)
+		expect(c.sy >= 3 and c.sy <= 4).toBe(true)
+		expect(c.cz - c.sz / 2 + spec.depth / 2 >= Scale.CROWD_AISLE - 1e-9).toBe(true) -- the customers' side
+		expect(spec.depth / 2 - (c.cz + c.sz / 2) >= Scale.ROW_AISLE - 1e-9).toBe(true) -- the staff side
+	end)
+
+	it("leaves a pass a row aisle wide at one end of the counter, the other end on the wall", function()
+		local c = pieces[1]
+		local left, right = c.cx - c.sx / 2 + spec.width / 2, spec.width / 2 - (c.cx + c.sx / 2)
+		expect(math.min(left, right)).toBeCloseTo(0, 1e-9)
+		expect(math.max(left, right) >= Scale.ROW_AISLE - 1e-9).toBe(true)
+	end)
+end)
+
+describe("Furniture camp office", function()
+	local spec = Scale.BUILDINGS.office
+	local site = siteById("camp_office")
+	local pieces = Furniture.forSite("camp_office")
+
+	it("stands a desk with a chair behind it facing the door and two visitor chairs in front facing it", function()
+		local desks, chairs = only(pieces, "Desk"), only(pieces, "Chair")
+		expect(#desks).toBe(1)
+		expect(#chairs).toBe(3)
+		expect(#pieces).toBe(4)
+		local desk = desks[1]
+		expect(desk.spots).toBe(nil)
+		expect(desk.sx > desk.sz).toBe(true)
+		local behind, before = 0, 0
+		for _, c in chairs do
+			local list = c.spots :: { Furniture.Spot }
+			expect(#list).toBe(1)
+			local s = list[1]
+			expect(s.name).toBe("Seat")
+			expectOver("office", s, c)
+			expect(s.y).toBe(c.sy)
+			expect(c.sy < desk.sy).toBe(true)
+			expect(math.abs(s.x - desk.cx) < desk.sx / 2).toBe(true) -- at the desk, not off its end
+			if s.z > desk.cz + desk.sz / 2 then
+				behind += 1
+				expect(s.faceZ).toBe(-1)
+			elseif s.z < desk.cz - desk.sz / 2 then
+				before += 1
+				expect(s.faceZ).toBe(1)
+			end
+		end
+		expect(behind).toBe(1)
+		expect(before).toBe(2)
+	end)
+
+	it("keeps the furniture off the buy pads inside the door", function()
+		local yaw = site.yaw or 0
+		for id, pad in Sites.PADS do
+			local dx, dz = pad.x - site.x, pad.z - site.z
+			-- A buy pad is 6 x 6 (CampService); into the office's frame.
+			local padBox: Piece = {
+				name = id,
+				cx = dx * math.cos(yaw) - dz * math.sin(yaw),
+				cz = dx * math.sin(yaw) + dz * math.cos(yaw),
+				sx = 6,
+				sz = 6,
+				sy = 1,
+			}
+			expect(math.abs(padBox.cx) < spec.width / 2 and math.abs(padBox.cz) < spec.depth / 2).toBe(true)
+			for i, p in pieces do
+				if overlaps(p, padBox) then
+					error(`office {p.name} {i} stands on the {id} pad`)
 				end
 			end
-			expect(site.w / 2 - (math.abs(p.cx) + p.sx / 2) >= Scale.ROW_AISLE - 1e-9).toBe(true)
-			expect(site.d / 2 - (math.abs(p.cz) + p.sz / 2) >= 3 - 1e-9).toBe(true)
+		end
+	end)
+end)
+
+describe("Furniture washhouse", function()
+	local spec = Scale.BUILDINGS.washhouse
+	local pieces = Furniture.forSite("washhouse")
+
+	it("lines one side wall with stall partitions and the other with a sink counter, the centre aisle clear", function()
+		local stalls, sinks = only(pieces, "Stall"), only(pieces, "Sinks")
+		expect(#stalls >= 3).toBe(true)
+		expect(#sinks).toBe(1)
+		expect(#pieces).toBe(#stalls + 1)
+		local side = math.sign(stalls[1].cx)
+		local zs = {}
+		for _, p in stalls do
+			expect(math.sign(p.cx)).toBe(side)
+			expect(math.abs(p.cx) + p.sx / 2).toBeCloseTo(spec.width / 2, 1e-9) -- on the wall
+			expect(p.sx > p.sz).toBe(true) -- a partition sticks out from the wall
+			expect(p.sy > 5.5).toBe(true) -- taller than a character
+			table.insert(zs, p.cz)
+		end
+		table.sort(zs)
+		for i = 2, #zs do
+			expect(zs[i] - zs[i - 1] >= 3 - 1e-9).toBe(true) -- a stall a seat wide at least
+		end
+		local s = sinks[1]
+		expect(math.sign(s.cx)).toBe(-side)
+		expect(math.abs(s.cx) + s.sx / 2).toBeCloseTo(spec.width / 2, 1e-9)
+		expect(s.sz > s.sx).toBe(true)
+		expect(s.sy <= 4).toBe(true)
+		for i, p in pieces do
+			if inRect(p, -Scale.CROWD_AISLE / 2, Scale.CROWD_AISLE / 2, -spec.depth / 2, spec.depth / 2) then
+				error(`washhouse {p.name} {i} stands in the centre aisle`)
+			end
 		end
 	end)
 end)
