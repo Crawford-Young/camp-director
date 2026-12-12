@@ -203,6 +203,22 @@ describe("Greybox.building", function()
 		end
 	end)
 
+	it("runs every wall up to the Roof deck, leaving no slit under it", function()
+		for _, s in SIZES do
+			local w, d, c = s[1], s[2], s[3]
+			local boxes = Greybox.building(w, d, c, s[4])
+			local y = c + 0.1 -- between the ceiling height and the deck
+			for _, p in
+				{ { w / 2 + WALL / 2, 0 }, { -w / 2 - WALL / 2, 0 }, { 0, d / 2 + WALL / 2 }, { 0, -d / 2 - WALL / 2 } }
+			do
+				local hit = anyIntersects(boxes, p[1] - 0.05, p[1] + 0.05, y - 0.05, y + 0.05, p[2] - 0.05, p[2] + 0.05)
+				if not hit then
+					error(`the {w}x{d} wall at ({p[1]}, {p[2]}) stops short of the Roof deck`)
+				end
+			end
+		end
+	end)
+
 	it("closes the front wall beside the door gap and over the door, to the ceiling", function()
 		for _, s in SIZES do
 			local w, d, c = s[1], s[2], s[3]
@@ -337,6 +353,426 @@ describe("Greybox.building", function()
 		local boxes = Greybox.building(w, d, c, "single", { piece(-w / 2 + 2, 1.5, 4, 0.5, SILL + 3) })
 		for _, b in boxes do
 			expect(b.sx > 0 and b.sy > 0 and b.sz > 0).toBe(true)
+		end
+	end)
+end)
+
+describe("Greybox.exterior", function()
+	type Solid = Greybox.Solid
+
+	-- Inside width, depth, ceiling, door: a cabin, a lodge, the office, the gatehouse, the mess hall (its rise capped)
+	-- and a room deeper than wide (its ridge along z).
+	local CASES: { { any } } = {
+		{ 20, 16, 12, "single" },
+		{ 36, 26, 12, "double" },
+		{ 30, 22, 12, "single" },
+		{ 12, 10, 12, "single" },
+		{ 59, 45.8, 20, "double" },
+		{ 16, 24, 12, "single" },
+	}
+	local OVERHANG, PITCH, RISE_MAX = 2, 8 / 12, 10
+	local PORCH_DEPTH, PORCH_EXTRA = 5, 4
+
+	-- A building-frame point in s's own frame: s is CFrame.new(c) * CFrame.Angles(0, yaw, 0) * CFrame.Angles(tilt, 0, 0).
+	local function toLocal(s: Solid, x: number, y: number, z: number): (number, number, number)
+		local dx, dy, dz = x - s.cx, y - s.cy, z - s.cz
+		local c, n = math.cos(s.yaw), math.sin(s.yaw)
+		local ax, az = c * dx - n * dz, n * dx + c * dz
+		local ct, st = math.cos(s.tilt), math.sin(s.tilt)
+		return ax, ct * dy + st * az, -st * dy + ct * az
+	end
+
+	local function toWorld(s: Solid, lx: number, ly: number, lz: number): (number, number, number)
+		local ct, st = math.cos(s.tilt), math.sin(s.tilt)
+		local y1, z1 = ct * ly - st * lz, st * ly + ct * lz
+		local c, n = math.cos(s.yaw), math.sin(s.yaw)
+		return s.cx + c * lx + n * z1, s.cy + y1, s.cz - n * lx + c * z1
+	end
+
+	-- True when the point is in s (faces included). A wedge is Roblox's WedgePart: full along its bottom and its +Z
+	-- face, its slope falling to its bottom -Z edge.
+	local function contains(s: Solid, x: number, y: number, z: number): boolean
+		local lx, ly, lz = toLocal(s, x, y, z)
+		local tol = 1e-6
+		if math.abs(lx) > s.sx / 2 + tol or math.abs(ly) > s.sy / 2 + tol or math.abs(lz) > s.sz / 2 + tol then
+			return false
+		end
+		return not s.wedge or (ly + s.sy / 2) / s.sy <= (lz + s.sz / 2) / s.sz + tol
+	end
+
+	-- An (n + 1)^3 grid of points through s, a wedge's under its slope only.
+	local function samples(s: Solid, n: number): { { number } }
+		local out = {}
+		for i = 0, n do
+			for j = 0, n do
+				for k = 0, n do
+					if not s.wedge or j <= k then
+						local x, y, z = toWorld(s, s.sx * (i / n - 0.5), s.sy * (j / n - 0.5), s.sz * (k / n - 0.5))
+						table.insert(out, { x, y, z })
+					end
+				end
+			end
+		end
+		return out
+	end
+
+	local function pieces(list: { Solid }, fragment: string): { Solid }
+		local out = {}
+		for _, s in list do
+			if string.find(s.name, fragment, 1, true) then
+				table.insert(out, s)
+			end
+		end
+		return out
+	end
+
+	local function anyContains(list: { Solid }, x: number, y: number, z: number): string?
+		for _, s in list do
+			if contains(s, x, y, z) then
+				return s.name
+			end
+		end
+		return nil
+	end
+
+	-- The roof's frame: `along` the ridge (the long side), `across` it; L the outer length, h the outer half-span.
+	type Frame =
+		{ L: number, h: number, top: number, at: (a: number, y: number, b: number) -> (number, number, number) }
+	local function frame(case: { any }): Frame
+		local w, d = case[1], case[2]
+		local alongX = w >= d
+		return {
+			L = math.max(w, d) + 2 * WALL,
+			h = (math.min(w, d) + 2 * WALL) / 2,
+			top = case[3] + WALL, -- the wall plate: the Roof deck's top
+			at = function(a: number, y: number, b: number)
+				if alongX then
+					return a, y, b
+				end
+				return b, y, a
+			end,
+		}
+	end
+
+	local function build(case: { any }, chimney: boolean?, porch: boolean?): ({ Solid }, number)
+		return Greybox.exterior(
+			case[1],
+			case[2],
+			case[3],
+			case[4],
+			{ chimney = if chimney == nil then true else chimney, porch = porch }
+		)
+	end
+
+	it("returns positive-size pieces, wedges only at the gables, tilted only in the roofs", function()
+		for _, case in CASES do
+			for _, s in build(case) do
+				expect(s.sx > 0 and s.sy > 0 and s.sz > 0).toBe(true)
+				expect(s.wedge).toBe(string.find(s.name, "Gable", 1, true) ~= nil)
+				if s.tilt ~= 0 then
+					expect(string.find(s.name, "Roof", 1, true) ~= nil).toBe(true)
+				end
+			end
+		end
+	end)
+
+	it("pitches two slopes 8 in 12 down onto the wall top's outer edges, the rise capped at 10", function()
+		local capped, uncapped = 0, 0
+		for _, case in CASES do
+			local f = frame(case)
+			local slopes = pieces(build(case), "RoofSlope")
+			expect(#slopes).toBe(2)
+			local tan = math.tan(math.abs(slopes[1].tilt))
+			expect(math.tan(math.abs(slopes[2].tilt))).toBeCloseTo(tan, 1e-6)
+			local rise = f.h * tan
+			expect(rise <= RISE_MAX + EPS).toBe(true)
+			if PITCH * f.h <= RISE_MAX then
+				expect(tan).toBeCloseTo(PITCH, 1e-6)
+				uncapped += 1
+			else
+				expect(rise).toBeCloseTo(RISE_MAX, 1e-6)
+				capped += 1
+			end
+			for _, side in { -1, 1 } do
+				for a = -f.L / 2, f.L / 2, f.L / 4 do
+					local x, y, z = f.at(a, f.top, side * f.h)
+					local onUnderside = false
+					for _, s in slopes do
+						local lx, ly, lz = toLocal(s, x, y, z)
+						onUnderside = onUnderside
+							or (
+								math.abs(ly + s.sy / 2) < 1e-6
+								and math.abs(lx) <= s.sx / 2
+								and math.abs(lz) <= s.sz / 2
+							)
+					end
+					if not onUnderside then
+						error(`no slope rests on the wall top at ({x}, {y}, {z})`)
+					end
+				end
+			end
+		end
+		expect(capped >= 1 and uncapped >= 1).toBe(true)
+	end)
+
+	it("meets the slopes at a ridge along the long side, its top the second value", function()
+		for _, case in CASES do
+			local f = frame(case)
+			local list, ridge = build(case)
+			for _, s in pieces(list, "RoofSlope") do
+				local corners = {}
+				for _, u in { -1, 1 } do
+					for _, v in { -1, 1 } do
+						local x, y, z = toWorld(s, u * s.sx / 2, s.sy / 2, v * s.sz / 2)
+						table.insert(corners, { x, y, z })
+					end
+				end
+				table.sort(corners, function(p, q)
+					return p[2] > q[2]
+				end)
+				local ends = {}
+				for i = 1, 2 do
+					local p = corners[i]
+					expect(p[2]).toBeCloseTo(ridge, 1e-6)
+					local x, _, z = f.at(p[1], 0, p[3]) -- the swap is its own inverse
+					expect(z).toBeCloseTo(0, 1e-6)
+					table.insert(ends, x)
+				end
+				table.sort(ends)
+				expect(ends[1]).toBeCloseTo(-f.L / 2 - OVERHANG, 1e-6)
+				expect(ends[2]).toBeCloseTo(f.L / 2 + OVERHANG, 1e-6)
+			end
+		end
+	end)
+
+	it("overhangs the walls by 2 on every side and no further than its thickness past that", function()
+		for _, case in CASES do
+			local f = frame(case)
+			local list, ridge = build(case)
+			local slopes = pieces(list, "RoofSlope")
+			local n = 12
+			for i = 0, n do
+				for k = 0, n do
+					local a = (f.L / 2 + OVERHANG - 0.05) * (2 * i / n - 1)
+					local b = (f.h + OVERHANG - 0.05) * (2 * k / n - 1)
+					local covered = false
+					for y = f.top - OVERHANG, ridge, 0.25 do
+						local x, yy, z = f.at(a, y, b)
+						covered = covered or anyContains(slopes, x, yy, z) ~= nil
+					end
+					if not covered then
+						error(`no roof over ({a}, {b}) of {case[1]}x{case[2]} (along, across)`)
+					end
+				end
+			end
+			for _, s in slopes do
+				for _, p in samples(s, 1) do
+					local a, _, b = f.at(p[1], 0, p[3])
+					expect(math.abs(a) <= f.L / 2 + OVERHANG + EPS).toBe(true)
+					expect(math.abs(b) <= f.h + OVERHANG + WALL + EPS).toBe(true)
+				end
+			end
+		end
+	end)
+
+	it("closes each gable end from the wall top up to the slopes, and no higher", function()
+		for _, case in CASES do
+			local f = frame(case)
+			local list = build(case)
+			local tan = math.tan(math.abs(pieces(list, "RoofSlope")[1].tilt))
+			local gables = pieces(list, "Gable")
+			expect(#gables >= 2).toBe(true)
+			for _, e in { -1, 1 } do
+				local a = e * (f.L / 2 - WALL / 2)
+				for k = 0, 10 do
+					local b = (f.h - 0.1) * (k / 5 - 1)
+					local under = f.top + (f.h - math.abs(b)) * tan
+					if under - f.top > 0.2 then
+						for j = 0, 4 do
+							local x, y, z = f.at(a, f.top + 0.05 + (under - f.top - 0.1) * j / 4, b)
+							if not anyContains(gables, x, y, z) then
+								error(`the {case[1]}x{case[2]} gable end is open at ({x}, {y}, {z})`)
+							end
+						end
+					end
+				end
+			end
+			for _, g in gables do
+				for _, p in samples(g, 4) do
+					local a, y, b = f.at(p[1], p[2], p[3])
+					expect(y >= f.top - EPS and y <= f.top + (f.h - math.abs(b)) * tan + EPS).toBe(true)
+					expect(math.abs(a) >= f.L / 2 - WALL - EPS and math.abs(a) <= f.L / 2 + EPS).toBe(true)
+				end
+			end
+		end
+	end)
+
+	it("keeps every piece out of the room and over it no lower than the wall top", function()
+		for _, case in CASES do
+			local w, d = case[1], case[2]
+			local f = frame(case)
+			for _, s in build(case) do
+				for _, p in samples(s, 6) do
+					if math.abs(p[1]) < w / 2 - EPS and math.abs(p[3]) < d / 2 - EPS and p[2] < f.top - EPS then
+						error(`{s.name} dips into the {w}x{d} room at ({p[1]}, {p[2]}, {p[3]})`)
+					end
+				end
+			end
+		end
+	end)
+
+	it("lays a porch deck the door's width + 4 wide and 5 deep at the door, flush with the floor", function()
+		for _, case in CASES do
+			local door = doorOf(case[4])
+			local decks = pieces(build(case), "PorchDeck")
+			expect(#decks).toBe(1)
+			local deck = decks[1]
+			local face = -case[2] / 2 - WALL
+			expect(deck.cy + deck.sy / 2).toBeCloseTo(0, EPS)
+			expect(deck.cx).toBeCloseTo(0, EPS)
+			expect(deck.sx).toBeCloseTo(door.width + PORCH_EXTRA, EPS)
+			expect(deck.cz + deck.sz / 2).toBeCloseTo(face, EPS)
+			expect(deck.cz - deck.sz / 2).toBeCloseTo(face - PORCH_DEPTH, EPS)
+		end
+	end)
+
+	it("roofs the porch on two posts beside the door, over the door head and under the main roof", function()
+		for _, case in CASES do
+			local f = frame(case)
+			local door = doorOf(case[4])
+			local list = build(case)
+			local slopes = pieces(list, "RoofSlope")
+			local deck = pieces(list, "PorchDeck")[1]
+			local roofs = pieces(list, "PorchRoof")
+			expect(#roofs).toBe(1)
+			local roof = roofs[1]
+			for _, p in samples(roof, 6) do
+				expect(p[2] >= door.height - EPS and p[2] < f.top).toBe(true)
+				local hit = anyContains(slopes, p[1], p[2], p[3])
+				if hit then
+					error(`the {case[1]}x{case[2]} porch roof runs into {hit}`)
+				end
+			end
+			for i = 0, 6 do
+				for k = 0, 6 do
+					local x = deck.sx * (i / 6 - 0.5)
+					local z = deck.cz + deck.sz * (k / 6 - 0.5)
+					local covered = false
+					for y = door.height, f.top, 0.1 do
+						covered = covered or contains(roof, x, y, z)
+					end
+					if not covered then
+						error(`the {case[1]}x{case[2]} porch roof leaves ({x}, {z}) open`)
+					end
+				end
+			end
+			local posts = pieces(list, "PorchPost")
+			expect(#posts).toBe(2)
+			for _, p in posts do
+				expect(p.cy - p.sy / 2 <= EPS and p.cy - p.sy / 2 >= -WALL - EPS).toBe(true)
+				expect(math.abs(p.cx) - p.sx / 2 >= door.width / 2 - EPS).toBe(true)
+				expect(math.abs(p.cz - deck.cz) + p.sz / 2 <= deck.sz / 2 + EPS).toBe(true)
+				expect(contains(roof, p.cx, p.cy + p.sy / 2 - 0.05, p.cz)).toBe(true)
+			end
+		end
+	end)
+
+	it("keeps the doorway clear its full width and height, from 6 out to inside", function()
+		for _, case in CASES do
+			local d = case[2]
+			local door = doorOf(case[4])
+			local list = build(case)
+			for x = -door.width / 2 + EPS, door.width / 2 - EPS, 0.5 do
+				for y = EPS, door.height - EPS, 0.5 do
+					for z = -d / 2 - WALL - 6, -d / 2, 0.5 do
+						local hit = anyContains(list, x, y, z)
+						if hit then
+							error(`{hit} blocks the {case[1]}x{d} doorway at ({x}, {y}, {z})`)
+						end
+					end
+				end
+			end
+		end
+	end)
+
+	it("builds no porch when told not to, the skirt then broken across the doorway alone", function()
+		for _, case in CASES do
+			local door = doorOf(case[4])
+			local list = build(case, true, false)
+			expect(#pieces(list, "Porch")).toBe(0)
+			local skirt = pieces(list, "Skirt")
+			local z = -case[2] / 2 - WALL - 0.25
+			expect(anyContains(skirt, 0, 0.5, z)).toBe(nil)
+			expect(anyContains(skirt, door.width / 2 - 0.05, 0.5, z)).toBe(nil)
+			expect(anyContains(skirt, door.width / 2 + 0.05, 0.5, z) ~= nil).toBe(true)
+			expect(anyContains(skirt, -door.width / 2 - 0.05, 0.5, z) ~= nil).toBe(true)
+		end
+	end)
+
+	it("rings the walls with a stone skirt 0.5 proud and 1 up, broken across the porch", function()
+		for _, case in CASES do
+			local W, D = case[1] + 2 * WALL, case[2] + 2 * WALL
+			local porch = doorOf(case[4]).width + PORCH_EXTRA
+			local skirt = pieces(build(case), "Skirt")
+			local function covered(x: number, z: number, out: number, y: number): boolean
+				local sx = if math.abs(x) >= W / 2 - EPS then (if x > 0 then 1 else -1) else 0
+				local sz = if sx == 0 then (if z > 0 then 1 else -1) else 0
+				return anyContains(skirt, x + sx * out, y, z + sz * out) ~= nil
+			end
+			local n = 20
+			for i = 0, n do
+				local t = i / n - 0.5
+				for _, p in { { W * t, D / 2 }, { W * t, -D / 2 }, { W / 2, D * t }, { -W / 2, D * t } } do
+					local broken = p[2] < 0 and math.abs(p[1]) < porch / 2 - EPS
+					if covered(p[1], p[2], 0.25, 0.5) == broken then
+						error(`the {W}x{D} skirt at ({p[1]}, {p[2]}) is wrong: broken {broken}`)
+					end
+					expect(covered(p[1], p[2], 0.55, 0.5)).toBe(false)
+					expect(covered(p[1], p[2], 0.25, 1.05)).toBe(false)
+				end
+			end
+		end
+	end)
+
+	it("stands a 1.5 square corner post just outside each corner, the full wall height", function()
+		for _, case in CASES do
+			local f = frame(case)
+			local W, D = case[1] + 2 * WALL, case[2] + 2 * WALL
+			local posts = pieces(build(case), "CornerPost")
+			expect(#posts).toBe(4)
+			for _, u in { -1, 1 } do
+				for _, v in { -1, 1 } do
+					local x, z = u * (W / 2 + 0.5), v * (D / 2 + 0.5)
+					expect(anyContains(posts, x, 0.5, z) ~= nil).toBe(true)
+					expect(anyContains(posts, x, f.top - 0.05, z) ~= nil).toBe(true)
+				end
+			end
+			for _, p in posts do
+				expect(p.sx).toBeCloseTo(1.5, EPS)
+				expect(p.sz).toBeCloseTo(1.5, EPS)
+				expect(math.abs(p.cx) > W / 2 and math.abs(p.cz) > D / 2).toBe(true)
+				expect(p.cy - p.sy / 2 <= EPS).toBe(true)
+				expect(p.cy + p.sy / 2).toBeCloseTo(f.top, EPS)
+			end
+		end
+	end)
+
+	it("adds a chimney 4 square outside an end wall, 4 over the ridge, only when asked", function()
+		for _, case in CASES do
+			local f = frame(case)
+			expect(#pieces(build(case, false), "Chimney")).toBe(0)
+			local list, ridge = build(case, true)
+			local chimneys = pieces(list, "Chimney")
+			expect(#chimneys).toBe(1)
+			local c = chimneys[1]
+			expect(c.tilt).toBe(0)
+			expect(c.sx).toBeCloseTo(4, EPS)
+			expect(c.sz).toBeCloseTo(4, EPS)
+			expect(c.cy + c.sy / 2).toBeCloseTo(ridge + 4, EPS)
+			expect(c.cy - c.sy / 2 <= -WALL + EPS).toBe(true)
+			local a, _, b = f.at(c.cx, 0, c.cz)
+			expect(math.abs(a) - 2 >= f.L / 2 - EPS).toBe(true)
+			expect(math.abs(b) + 2 <= f.h).toBe(true)
 		end
 	end)
 end)
