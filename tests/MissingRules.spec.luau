@@ -4,6 +4,7 @@ local Boundary = require("../src/shared/Boundary")
 local Heightmap = require("../src/shared/Heightmap")
 local MissingRules = require("../src/shared/MissingRules")
 local Paths = require("../src/shared/Paths")
+local Routes = require("../src/shared/Routes")
 local Scale = require("../src/shared/Scale")
 local Sites = require("../src/shared/Sites")
 
@@ -201,6 +202,101 @@ describe("MissingRules.exitFor", function()
 				-- it is reached round the creek's north end (worst: snack shack -> -112, 232 walks 8.59 times).
 				if walked > 9 * straight then
 					error(`{walked} walked for {straight} from {s.x}, {s.z} to {h.x}, {h.z}`)
+				end
+			end
+		end
+	end)
+end)
+
+describe("MissingRules.stage", function()
+	it("is inside just inside the fence and within the margin past it", function()
+		-- The fence's east edge runs x = 202 from z -210 to 145.
+		expect(MissingRules.stage(201, 0)).toBe("inside")
+		expect(MissingRules.stage(202 + MissingRules.OUTSIDE_MARGIN / 2, 0)).toBe("inside")
+		expect(MissingRules.stage(0, 0)).toBe("inside")
+	end)
+	it("is outside more than OUTSIDE_MARGIN past the fence", function()
+		expect(MissingRules.stage(202 + MissingRules.OUTSIDE_MARGIN + 0.5, 0)).toBe("outside")
+		expect(MissingRules.stage(250, 0)).toBe("outside")
+	end)
+	it("is outside at every hideout", function()
+		for _, h in MissingRules.hideouts() do
+			expect(MissingRules.stage(h.x, h.z)).toBe("outside")
+		end
+	end)
+end)
+
+describe("MissingRules.walkOut", function()
+	-- Real starts: the mess hall and lodge 1 stops, the campfire ring's middle, the swim dock's network stop on shore.
+	local starts: { [string]: Sites.Point } = {
+		messHall = Routes.stop("mess_hall"),
+		lodge1 = Routes.stop("lodge_1"),
+		campfire = Sites.ACTIVITIES.campfire,
+		dockShore = Routes.nearest(-75.5, -55),
+	}
+	-- And every other camper stop: the road out under the arch must not take a walk out and back in.
+	for _, id in Routes.STOP_IDS do
+		starts[id] = Routes.stop(id)
+	end
+	it("starts where the camper stands and ends at the hideout", function()
+		for name, s in starts do
+			expect(Heightmap.water(s.x, s.z)).toBe(nil)
+			for _, h in MissingRules.hideouts() do
+				local route = MissingRules.walkOut(s.x, s.z, h)
+				expect(#route >= 2).toBe(true)
+				if route[1].x ~= s.x or route[1].z ~= s.z then
+					error(`{name}'s walk out starts at {route[1].x}, {route[1].z}`)
+				end
+				local last = route[#route]
+				expect(last.x == h.x and last.z == h.z).toBe(true)
+			end
+		end
+	end)
+	it("crosses from inside to outside exactly once", function()
+		for name, s in starts do
+			for _, h in MissingRules.hideouts() do
+				local route = MissingRules.walkOut(s.x, s.z, h)
+				local stage = MissingRules.stage(s.x, s.z)
+				expect(stage).toBe("inside")
+				local flips = 0
+				for i = 2, #route do
+					local a, b = route[i - 1], route[i]
+					local n = math.max(1, math.ceil(math.sqrt((b.x - a.x) ^ 2 + (b.z - a.z) ^ 2)))
+					for k = 1, n do
+						local now = MissingRules.stage(a.x + (b.x - a.x) * k / n, a.z + (b.z - a.z) * k / n)
+						if now ~= stage then
+							flips += 1
+							stage = now
+						end
+					end
+				end
+				if flips ~= 1 or stage ~= "outside" then
+					error(`{name} -> {h.x}, {h.z}: {flips} flips, ends {stage}`)
+				end
+			end
+		end
+	end)
+	it("never wades: every step is dry ground or on a trail (bridges cross the creek)", function()
+		local function onTrail(x: number, z: number): boolean
+			for _, seg in Paths.BUILT do
+				if Paths.pointToSegment(x, z, seg.a, seg.b) <= seg.width / 2 + 1 then
+					return true
+				end
+			end
+			return false
+		end
+		for name, s in starts do
+			for _, h in MissingRules.hideouts() do
+				local route = MissingRules.walkOut(s.x, s.z, h)
+				for i = 2, #route do
+					local a, b = route[i - 1], route[i]
+					local n = math.max(1, math.ceil(math.sqrt((b.x - a.x) ^ 2 + (b.z - a.z) ^ 2)))
+					for k = 0, n do
+						local x, z = a.x + (b.x - a.x) * k / n, a.z + (b.z - a.z) * k / n
+						if Heightmap.water(x, z) ~= nil and not onTrail(x, z) then
+							error(`{name} -> {h.x}, {h.z} wades at {x}, {z}`)
+						end
+					end
 				end
 			end
 		end
