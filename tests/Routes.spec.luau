@@ -328,7 +328,7 @@ describe("Routes.between", function()
 			end
 		end
 	end)
-	it("walks at most 7 times the straight line between the drop-off, main street and terrace 1 stops", function()
+	it("walks at most 6 times the straight line between the drop-off, main street and terrace 1 stops", function()
 		local common: { [string]: boolean } = {
 			[Routes.DROP_OFF] = true,
 			mess_hall = true,
@@ -343,13 +343,55 @@ describe("Routes.between", function()
 			if common[r.from] and common[r.to] then
 				local straight = dist(Routes.stop(r.from), Routes.stop(r.to))
 				local ratio = Routes.length(r.route) / straight
-				-- 7: routes keep to the built network, and lodge 4's front is reached only from the north, round the
-				-- south loop from lodge 3 (lodge_4 -> lodge_3 walks 6.80).
-				if ratio > 7 then
+				-- 6: routes keep to the built network, and lodge 3's front reaches lodge 4's only round the south loop:
+				-- the washhouse leaves 9 between its back and lodge 3's front (lodge_4 -> lodge_3 walks 5.73).
+				if ratio > 6 then
 					error(`{r.from} -> {r.to}: {ratio} times the straight line`)
 				end
 			end
 		end
+	end)
+
+	-- Walk-ins within 60 of each other walk at most 3.5 times the straight line between their door stops, but for the
+	-- pairs no legal link joins, each held to its own ceiling so it can only get shorter.
+	it("walks at most 3.5 times the straight line between walk-ins within 60 studs, named exceptions aside", function()
+		local EXCEPTIONS: { [string]: number } = {
+			-- lodge 2's door reaches cabin 1 only by the grove: the bank below the grove's south edge drops 5 in 5,
+			-- and cabin 1's corner stands 8 off where a flight down it would start
+			["cabin_1|lodge_2"] = 8,
+			-- the washhouse's back and lodge 3's front leave 9 between them, under a trail's 8 and its 1 off each:
+			-- lodge 3 and the washhouse reach lodge 4 round the south loop
+			["lodge_4|washhouse"] = 6.7,
+			["lodge_3|lodge_4"] = 5.9,
+			-- cabin 4 and cabin 5 leave 8 between them: cabin 6's front reaches cabin 5's round staircase B's pad
+			["cabin_5|cabin_6"] = 4,
+			-- lodge 1, lodge 2 and the washhouse leave no gap a trail fits between terrace 1's two trails
+			["lodge_2|washhouse"] = 3.6,
+		}
+		local ids = {}
+		for _, door in Paths.DOORS do
+			table.insert(ids, door.id)
+		end
+		table.sort(ids)
+		local problems, near = {}, 0
+		for i = 1, #ids do
+			for j = i + 1, #ids do
+				local a, b = ids[i], ids[j]
+				local straight = dist(Routes.stop(a), Routes.stop(b))
+				if straight <= 60 then
+					near += 1
+					local ratio = Routes.length(Routes.between(a, b)) / straight
+					local bound = EXCEPTIONS[`{a}|{b}`] or 3.5
+					if ratio > bound then
+						table.insert(problems, `{a} -> {b}: {ratio} times the straight line (at most {bound})`)
+					end
+				end
+			end
+		end
+		if #problems > 0 then
+			error(table.concat(problems, "\n"))
+		end
+		expect(near).toBe(18)
 	end)
 end)
 

@@ -106,13 +106,14 @@ local TRAILS: { { pts: { { number } }, stairs: { number }? } } = {
 	{ pts = { { 44, 25 }, { 43, -4 }, { 47, -8 }, { 64, -8 } } },
 	{ pts = { { 43, -4 }, { 40, -14 }, { 40, -52 }, { 48, -62 }, { 68, -72 } } },
 	{ pts = { { 68, -72 }, { 80, -78 } } },
-	-- the south loop round lodge 4 up to staircase A, and back down to lodge 4's front from the north: its front sits in
-	-- a cut below cabin 3's bank, too steep to reach from the east
+	-- the south loop round lodge 4 up to staircase A, and back down to lodge 4's front from the north; its front sits in
+	-- a cut below cabin 3's bank, so from the east a flight climbs out of it to the loop
 	{
 		pts = { { 68, -72 }, { 90, -64 }, { 136, -64 }, { 140, -60 }, { 140, 2 }, { 138, 10 }, { 148, 22 } },
 		stairs = { 6 },
 	},
 	{ pts = { { 140, 2 }, { 108, 2 }, { 100, -4 }, { 100, -10 }, { 104, -14 }, { 112, -14 } } },
+	{ pts = { { 112, -14 }, { 126, -14 }, { 140, -14 } }, stairs = { 2 } },
 	-- terrace 2A: cabins 1 and 2 face each other across one trail; cabin 3's front
 	{ pts = { { 148, 22 }, { 154, 24 }, { 168, 24 } } },
 	{ pts = { { 148, 22 }, { 150, 16 }, { 150, -3 }, { 154, -7.5 }, { 158, -7.5 } } },
