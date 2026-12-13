@@ -3,8 +3,8 @@
 -- local -Z): a for-sale sign by every lot, the fire in the campfire ring, a bell post beside the mess hall door, a
 -- trail map at the drop-off and one where the terrace trail leaves main street, and lamp posts along main street, the
 -- drive and the main trails (to the lodges, the waterfront and the campfire ring). Every footprint (as generated times its scale, turned by its yaw) keeps CLEAR off every built strip's
--- edge, out of every walk-in's walls and porch, off every other open-air site's pad but the green's, on dry ground inside
--- the fence, and off every other prop that stands at the same time. CampBuilder stands them: a lot's sign with the
+-- edge, out of every walk-in's walls and porch, off every other open-air site's pad but the green's, out of every
+-- waterfront part, on dry ground inside the fence, and off every other prop that stands at the same time. CampBuilder stands them: a lot's sign with the
 -- lot, a site's props with the site, the rest with the world.
 
 local Boundary = require("./Boundary")
@@ -13,6 +13,7 @@ local Lots = require("./Lots")
 local Paths = require("./Paths")
 local Scale = require("./Scale")
 local Sites = require("./Sites")
+local Waterfront = require("./Waterfront")
 local WorldArt = require("./WorldArt")
 
 -- `site`: built with that site (gone while it is a lot); `lot`: built with that lot (gone once it is bought).
@@ -25,24 +26,27 @@ local CLEAR = 1.05 -- a footprint's edge stands this far off every built strip's
 local SAMPLE = 0.5 -- spacing of the points round a footprint's edge that are checked
 local STEP, REACH = 0.5, 20 -- a free spot is searched for on a STEP grid up to REACH from where it is wanted
 local BELL_GAP = 6 -- the bell post's near edge this far beside the porch's side
+-- How far its near edge stands out of the door wall, tried in order: out past the porch, then against the wall.
+local BELL_OUTS = { 6, 8, 10, 2 }
 local LAMP_EVERY, LAMP_SPACING, LAMP_MAX = 36, 25, 24
 -- A lamp stands LAMP_MARGIN past CLEAR off its strip: exactly CLEAR off fails the clearance checks on rounding.
 local LAMP_MARGIN = 0.25
 local LAMP_SLIDE = 8 -- a lamp stands at most this far along the strip from where it is wanted
 local LAMP_SHIFTS = { 0, 4, -4, LAMP_SLIDE, -LAMP_SLIDE } -- tried along the strip when a lamp's spot is taken
--- The main trails lit besides main street and the drive, as runs of Paths segments' end points: the terrace 1 trail
--- up to the lodges and on round their terrace, the waterfront trail past the dock to the waterslide, and the campfire
--- ring's trail.
+-- The main trails lit besides main street and the drive, as runs of Paths segments' end points: the terrace 1 trails
+-- along the lodges' fronts and past the washhouse to lodge 3, the waterfront trail past the dock to the creek mouth,
+-- and the campfire ring's trail.
 local LAMP_TRAILS: { { { number } } } = {
-	{ { -1, 43 }, { 40, 43 }, { 40, 62 }, { 58, 50 }, { 66, 42 }, { 82, 2 }, { 66, -32 }, { 112, -40 } },
-	{ { 66, 42 }, { 112, 32 } },
-	{ { -24, 4 }, { -38, 2 }, { -44, -55 }, { -52, -98 }, { -68, -122 } },
-	{ { -2, 15 }, { 0, -33 } },
+	{ { 44, 66 }, { 70, 66 }, { 92, 66 }, { 102, 57 }, { 112, 55 } },
+	{ { 44, 47 }, { 44, 25 }, { 48, 21 }, { 82, 21 } },
+	{ { 44, 25 }, { 43, -4 }, { 47, -8 }, { 64, -8 } },
+	{ { -24, 4 }, { -34, 2 }, { -39, -4 }, { -42, -55 }, { -43, -88 }, { -48, -100 } },
+	{ { -2, 17 }, { 0, -3 } },
 }
 -- The drop-off's map stands on the walk from the drop-off into camp, beside main street's start; the other where the
--- terrace 1 trail (Paths' link along the mess hall's back wall) leaves main street, the way up to staircase A.
+-- terrace 1 trail leaves main street's corridor east of the mess hall, the way up to staircase A.
 local DROP_OFF_WALK = 14
-local TERRACE_JUNCTION = { x = -1, z = 43 }
+local TERRACE_JUNCTION = { x = 44, z = 47 }
 local GREEN = "flagpole_green"
 
 local byId: { [string]: Sites.Site } = {}
@@ -50,9 +54,12 @@ for _, s in Sites.all() do
 	byId[s.id] = s
 end
 
--- Every walk-in shell's outer walls, the door side grown by the porch.
+-- Every walk-in shell's outer walls, the door side grown by the porch's depth along the whole wall (`band`); its own
+-- props (the bell post) keep out of just the walls and the porch deck itself, since the mess hall's front has no room
+-- past a full-width band before main street.
 type Rect = { xMin: number, xMax: number, zMin: number, zMax: number }
-local buildings: { Rect } = {}
+type Shell = { id: string, band: Rect, walls: Rect, porch: Rect }
+local buildings: { Shell } = {}
 for _, s in Sites.all() do
 	local kind = Sites.shellKind(s.id)
 	if kind then
@@ -62,11 +69,19 @@ for _, s in Sites.all() do
 		local fx, fz = -math.sin(yaw), -math.cos(yaw)
 		local turned = math.abs(fx) > 0.7
 		local hx, hz = if turned then hd else hw, if turned then hw else hd
+		local deck = (Scale.doorSize(shell.door :: Scale.Door).width + PORCH_EXTRA) / 2
+		local cx, cz = s.x + fx * (hd + PORCH_DEPTH / 2), s.z + fz * (hd + PORCH_DEPTH / 2)
+		local px, pz = if turned then PORCH_DEPTH / 2 else deck, if turned then deck else PORCH_DEPTH / 2
 		table.insert(buildings, {
-			xMin = s.x - hx - (if fx < -0.7 then PORCH_DEPTH else 0),
-			xMax = s.x + hx + (if fx > 0.7 then PORCH_DEPTH else 0),
-			zMin = s.z - hz - (if not turned and fz < 0 then PORCH_DEPTH else 0),
-			zMax = s.z + hz + (if not turned and fz > 0 then PORCH_DEPTH else 0),
+			id = s.id,
+			band = {
+				xMin = s.x - hx - (if fx < -0.7 then PORCH_DEPTH else 0),
+				xMax = s.x + hx + (if fx > 0.7 then PORCH_DEPTH else 0),
+				zMin = s.z - hz - (if not turned and fz < 0 then PORCH_DEPTH else 0),
+				zMax = s.z + hz + (if not turned and fz > 0 then PORCH_DEPTH else 0),
+			},
+			walls = { xMin = s.x - hx, xMax = s.x + hx, zMin = s.z - hz, zMax = s.z + hz },
+			porch = { xMin = cx - px, xMax = cx + px, zMin = cz - pz, zMax = cz + pz },
 		})
 	end
 end
@@ -144,9 +159,16 @@ local function free(kind: string, x: number, z: number, yaw: number, own: string
 		if Heightmap.water(px, pz) ~= nil or not Boundary.inside(px, pz) then
 			return false
 		end
-		for _, b in buildings do
-			if px > b.xMin and px < b.xMax and pz > b.zMin and pz < b.zMax then
+		for _, w in Waterfront.PARTS do
+			if math.abs(px - w.cx) < w.sx / 2 and math.abs(pz - w.cz) < w.sz / 2 then
 				return false
+			end
+		end
+		for _, b in buildings do
+			for _, rect in if b.id == own then { b.walls, b.porch } else { b.band } do
+				if px > rect.xMin and px < rect.xMax and pz > rect.zMin and pz < rect.zMax then
+					return false
+				end
 			end
 		end
 		for _, s in Sites.all() do
@@ -207,8 +229,8 @@ local ring = byId.campfire_ring
 assert(free("campfire", ring.x, ring.z, 0, ring.id), "the campfire has no room at the ring's centre")
 add("campfire", ring.x, ring.z, 0, ring.id)
 
--- The bell post facing out of the mess hall door, BELL_GAP beside the porch, the first side and distance out that
--- is free.
+-- The bell post facing out of the mess hall door, BELL_GAP beside the porch's side, its near edge BELL_OUTS out of the
+-- door wall: the first side and distance that is free.
 do
 	local hall = byId.mess_hall
 	local shell = Scale.BUILDINGS.messHall
@@ -217,10 +239,10 @@ do
 	local ax, az = -fz, fx
 	local hx, hz = halves("bellPost")
 	local along = Scale.doorSize(shell.door :: Scale.Door).width / 2 + PORCH_EXTRA / 2 + BELL_GAP + hx
-	local face = shell.depth / 2 + Scale.WALL + PORCH_DEPTH + hz
+	local face = shell.depth / 2 + Scale.WALL + hz
 	local placed = false
-	for _, side in { 1, -1 } do
-		for out = 0, 12, STEP do
+	for _, out in BELL_OUTS do
+		for _, side in { 1, -1 } do
 			local x = hall.x + ax * side * along + fx * (face + out)
 			local z = hall.z + az * side * along + fz * (face + out)
 			if not placed and free("bellPost", x, z, yaw, hall.id) then

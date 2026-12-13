@@ -34,19 +34,20 @@ local DATA: { { any } } = {
 	{ "parking_bay", "Staff/Visitor Parking", "Mouth", 42, 212, 15, 22, 28, "road" },
 	{ "flagpole_green", "Flagpole Green + Bell & Map", "Main St", 0, 150, 18, 46, 34, "hub" },
 	{ "camp_office", "Camp Office & Shop Pads", "Main St", 44, 142, 18.5, 32, 24, "building", NORTH },
-	-- The mess hall grew from 44 x 32 to seat the full camp at picnic tables (Scale.messHall): its door wall stays on the
-	-- athletics trail at z 101; x -23.5 to 37.5 is all the room there is between the creek channel and the trail
-	-- corner at (40, 62) (x 6.5 or 7.5 fails Heightmap/Paths specs); the arts & crafts pavilion moved 6 east.
+	-- The mess hall grew from 44 x 32 to seat the full camp at picnic tables (Scale.messHall): it stands across main
+	-- street's old line, its door wall at z 101 facing the trail main street turns onto; x -23.5 to 37.5 is all the room
+	-- there is between the creek channel and the corridor east of it, which the arts & crafts pavilion (x 74) and lodge 1
+	-- (x 70) moved east to open.
 	{ "mess_hall", "Mess Hall (10x10 Doors)", "Main St", 7, 77.1, 21, 61, 47.8, "building", NORTH },
-	{ "arts_crafts", "Arts & Crafts Pavilion", "Main St", 54, 88, 21, 28, 22, "activity" },
+	{ "arts_crafts", "Arts & Crafts Pavilion", "Main St", 74, 88, 21, 28, 22, "activity" },
 	-- The snack shack's door faces the athletics trail: its -X side is the creek.
 	{ "snack_shack", "Snack Shack", "Main St", -40, 98, 19.5, 18, 16, "activity", NORTH },
-	-- The dataset's two creek bridges stood on dry ground (0, 182 and 32, -142): they span the creek where the trails
-	-- from main street to the snack shack and to the athletics cross it, deck along x (w) over the water.
-	{ "creek_bridge_upper", "Snack Shack Footbridge", "Main St", -26.5, 97, 19.5, 7, 10, "bridge" },
 	{ "soccer_pitch", "Soccer Pitch", "Athletic", -168, 118, 18, 92, 62, "court" },
 	{ "basketball_pavilion", "Open Basketball Pavilion", "Athletic", -82, 118, 18, 54, 84, "court" },
 	{ "tennis_court", "Tennis Court", "Athletic", -142, 45, 18, 44, 72, "court" },
+	-- The dataset's creek bridges stood on dry ground (0, 182 and 32, -142): this one spans the creek where the trail from
+	-- main street to the athletics and the snack shack crosses it, deck along x (w) over the water. The other led into
+	-- the snack shack's side wall and is gone.
 	{ "welcome_bridge", "Athletics Creek Footbridge", "Athletic", -26.5, 112.5, 18, 16, 10, "bridge" },
 	-- The ring seats the full camp (Props.campfireLogs): its 60 x 60 pad left the dataset's (-38, 2) between the creek
 	-- mouth and the dock trail for the dry shore east of the beach, south of where main street ends.
@@ -55,7 +56,7 @@ local DATA: { { any } } = {
 	{ "high_dive", "High Dive Tower (S2)", "Waterfront", -172, -61.25, 16, 28, 22.5, "water" },
 	{ "water_blob", "Water Blob (S2)", "Waterfront", -131.5, -53, 16, 23, 50, "water" },
 	{ "waterslide", "Waterslide (S3)", "Waterfront", -124, -129, 20, 76, 56, "water" },
-	{ "lodge_1", "Lodge 1 (38x28)", "Terrace 1", 66, 42, 26, 38, 28, "lodge", NORTH },
+	{ "lodge_1", "Lodge 1 (38x28)", "Terrace 1", 70, 42, 26, 38, 28, "lodge", NORTH },
 	{ "lodge_2", "Lodge 2 (38x28)", "Terrace 1", 112, 32, 26, 38, 28, "lodge", NORTH },
 	{ "washhouse", "Timber Washhouse", "Terrace 1", 82, 2, 26, 22, 18, "building", NORTH },
 	{ "lodge_3", "Lodge 3 (38x28)", "Terrace 1", 66, -32, 26, 38, 28, "lodge", NORTH },
@@ -87,7 +88,6 @@ local NAMES: { [string]: string } = {
 	mess_hall = "Mess Hall",
 	arts_crafts = "Arts & Crafts",
 	snack_shack = "Snack Shack",
-	creek_bridge_upper = "Snack Shack Footbridge",
 	soccer_pitch = "Soccer Pitch",
 	basketball_pavilion = "Basketball Pavilion",
 	tennis_court = "Tennis Court",
