@@ -564,6 +564,125 @@ describe("Paths.BUILT", function()
 	)
 end)
 
+describe("Paths.surface and Paths.raster", function()
+	-- The terrain painter's grid: TerrainBuilder's column centres, one per Heightmap.GRID cell.
+	local GRID = { size = Heightmap.GRID, xHalf = Heightmap.X_HALF, zMin = Heightmap.Z_MIN, zMax = Heightmap.Z_MAX }
+	local NX, NZ = (2 * GRID.xHalf) // GRID.size, (GRID.zMax - GRID.zMin) // GRID.size
+	local function centre(i: number, k: number): (number, number)
+		return -GRID.xHalf + (i - 0.5) * GRID.size, GRID.zMin + (k - 0.5) * GRID.size
+	end
+	local cache: { [number]: Paths.Kind }? = nil
+	local function raster(): { [number]: Paths.Kind }
+		cache = cache or Paths.raster(GRID)
+		return cache :: { [number]: Paths.Kind }
+	end
+
+	local function firstOf(kind: string): Seg
+		for _, s in Paths.BUILT do
+			if s.kind == kind then
+				return s
+			end
+		end
+		error(`no built {kind}`)
+	end
+	local function mid(s: Seg): (number, number)
+		return (s.a.x + s.b.x) / 2, (s.a.z + s.b.z) / 2
+	end
+
+	it("names the kind under a leg's midpoint and nothing far from every leg", function()
+		for _, kind in { "road", "drive", "street", "path" } do
+			local s = firstOf(kind)
+			local x, z = mid(s)
+			local found = Paths.surface(x, z)
+			-- a wider kind may cover a narrow leg's midpoint, never a narrower one
+			expect(found ~= nil).toBe(true)
+		end
+		expect(Paths.surface(0, 300)).toBe("road")
+		expect(Paths.surface(-250, -350)).toBe(nil)
+	end)
+
+	it("lets the more important kind win where two overlap: the road over the drop-off loop's top", function()
+		-- (0, 230): 2 past the road's end (half width 12) and 5 off the loop's top drive (half width 8)
+		expect(Paths.surface(0, 230)).toBe("road")
+	end)
+
+	it("leaves a stairs flight to its built part: nil on a flight clear of every other leg", function()
+		local tested = false
+		for _, s in Paths.BUILT do
+			if s.kind == "stairs" then
+				local x, z = mid(s)
+				local other = false
+				for _, o in Paths.BUILT do
+					if o.kind ~= "stairs" and Paths.pointToSegment(x, z, o.a, o.b) <= o.width / 2 then
+						other = true
+					end
+				end
+				if not other then
+					expect(Paths.surface(x, z)).toBe(nil)
+					tested = true
+				end
+			end
+		end
+		expect(tested).toBe(true)
+	end)
+
+	it("agrees with surface() on every column surface() covers, sampled", function()
+		local checked = 0
+		for i = 1, NX, 3 do
+			for k = 1, NZ, 3 do
+				local x, z = centre(i, k)
+				local want = Paths.surface(x, z)
+				if want ~= nil and inside(FOOTPRINTS, x, z) == nil then
+					checked += 1
+					local got = raster()[Paths.columnKey(i, k)]
+					if got ~= want then
+						error(`column {i}, {k} at ({x}, {z}) rasters {got}, surface says {want}`)
+					end
+				end
+			end
+		end
+		expect(checked > 100).toBe(true)
+	end)
+
+	it("marks only path kinds, and no column inside a walk-in footprint", function()
+		local count = 0
+		for i = 1, NX do
+			for k = 1, NZ do
+				local kind = raster()[Paths.columnKey(i, k)]
+				if kind ~= nil then
+					count += 1
+					expect(kind ~= "stairs").toBe(true)
+					local x, z = centre(i, k)
+					local id = inside(FOOTPRINTS, x, z)
+					if id then
+						error(`column {i}, {k} at ({x}, {z}) is painted inside {id}`)
+					end
+				end
+			end
+		end
+		expect(count > 0).toBe(true)
+	end)
+
+	it("paints every leg's centreline end to end: no unpainted column along any built strip", function()
+		for li, s in Paths.BUILT do
+			if s.kind ~= "stairs" then
+				local n = math.max(1, math.ceil(length(s)))
+				for step = 0, n do
+					local x, z = s.a.x + (s.b.x - s.a.x) * step / n, s.a.z + (s.b.z - s.a.z) * step / n
+					local i = math.floor((x + GRID.xHalf) / GRID.size) + 1
+					local k = math.floor((z - GRID.zMin) / GRID.size) + 1
+					local cx, cz = centre(i, k)
+					-- a column whose centre stands inside a walk-in footprint is the building's, never painted
+					local inGrid = i >= 1 and i <= NX and k >= 1 and k <= NZ
+					if inGrid and inside(FOOTPRINTS, cx, cz) == nil and raster()[Paths.columnKey(i, k)] == nil then
+						error(`built segment {li} ({s.kind}) is unpainted at ({x}, {z}), column {i}, {k}`)
+					end
+				end
+			end
+		end
+	end)
+end)
+
 describe("Paths: the drop-off", function()
 	it("stands at the drop-off loop's -Z apex, on main street's line", function()
 		expect(Paths.DROP_OFF.x).toBeCloseTo(0, 1e-6)

@@ -18,7 +18,7 @@ The layout is the transcribed valley dataset (`valley_sites.json`, embedded as l
 - `Sites`: every site's id, dataset label and display name (what signs and labels show), position, pad height and size, and the door's facing.
 - `Heightmap`: the one height function: terraced valley, flat pads and door aprons, path profiles, the lake and the creek. `TerrainBuilder` writes it to Terrain.
 - `Boundary`: the camp fence polygon.
-- `Paths`: the trail network, and what gets built: cut out of the walk-in shells, ended at prop sites, a stub to every door (lodge 2's and cabin 8's end in a flight to the next terrace).
+- `Paths`: the trail network, and what gets built: cut out of the walk-in shells, ended at prop sites, a stub to every door (lodge 2's and cabin 8's end in a flight to the next terrace); `surface`/`raster` name the strip kind over a point or every terrain column, for a terrain painter.
 - `Routes`: the walk graph campers follow between their stops (the built strips plus dry, walkable links clear of every shell and prop), Dijkstra's shortest routes between stops, cached.
 - `MissingRules`: when a camper counts as missing (more than 6 past the fence, or unhappy and unsupervised), supervision slots, the wander roll and rescue range; 10 hideouts 25 to 90 outside the fence and each camper's dry exit route to one.
 - `Greybox`: part lists for walk-in buildings (a 4 x 4 window on a sill 4 up per 10 studs of each side wall, walled up where furniture taller than the sill stands against it, none in the door wall, a lined ceiling and its warm ceiling lights), open pavilions and stair flights.
