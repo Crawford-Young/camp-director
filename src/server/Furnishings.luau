@@ -1,7 +1,7 @@
 --!strict
 -- Stands Shared.Furniture's pieces in a building: each first as its boxes (Furniture.boxes), solid wood, swapped for
--- its WorldArt.FURNITURE mesh once that has loaded; and a Seat on every spot, taken by its prompt (never by walking
--- into it, so crossing a full hall seats nobody by accident). The meshes load through Art (once per server) in their
+-- its WorldArt.FURNITURE mesh once that has loaded; and a spot on every seat and mattress, taken by its prompt (never by
+-- walking into it, so crossing a full hall seats nobody by accident): sit at a table, lie flat in a bunk. The meshes load through Art (once per server) in their
 -- own thread so no world build or purchase waits; a failed load warns once and its pieces stay boxes. A piece
 -- whose building was cleared before its mesh arrived is left alone.
 
@@ -51,22 +51,42 @@ local function box(parent: Instance, b: Furniture.Piece, origin: CFrame)
 	part.Parent = parent
 end
 
--- An invisible Seat whose top is the spot's height, facing the spot's way, with the prompt that sits a player on it.
-local function seat(parent: Instance, s: Furniture.Spot, origin: CFrame)
-	local part = Instance.new("Seat")
+-- Stands a player's character upright on the floor `out` studs from `part` along its local `way`.
+local STAND_UP = 3.5 -- studs from a spot's surface up to a standing character's middle
+local function standBeside(character: Model, part: BasePart, way: Vector3, drop: number)
+	character:PivotTo(part.CFrame * CFrame.new(way) * CFrame.new(0, STAND_UP - drop, 0))
+end
+
+local function spotPart(className: string, s: Furniture.Spot, origin: CFrame): BasePart
+	local part = Instance.new(className) :: BasePart
 	part.Name = s.name
 	part.Anchored = true
 	part.CanCollide = false
-	part.Transparency = 1
 	part.CanTouch = false
+	part.Transparency = 1
 	part.Size = SEAT_SIZE
 	local at = Vector3.new(s.x, s.y - SEAT_SIZE.Y / 2, s.z)
 	part.CFrame = origin * CFrame.lookAt(at, at + Vector3.new(s.faceX, 0, s.faceZ))
+	return part
+end
+
+local function spotPrompt(part: BasePart, action: string, object: string): ProximityPrompt
 	local prompt = Instance.new("ProximityPrompt")
-	prompt.ActionText = if s.name == "Seat" then "Sit" else "Lie down"
-	prompt.ObjectText = if s.name == "Seat" then "" else `{s.name} bunk`
+	prompt.ActionText = action
+	prompt.ObjectText = object
 	prompt.MaxActivationDistance = PROMPT_REACH
 	prompt.RequiresLineOfSight = false
+	prompt.Parent = part
+	return prompt
+end
+
+-- An invisible Seat whose top is the spot's height, facing the spot's way, taken by its prompt. Whoever gets up is
+-- stood in the aisle behind the seat, not on the bench.
+local SEAT_BACK = 2.5
+local function seat(parent: Instance, s: Furniture.Spot, origin: CFrame)
+	local part = spotPart("Seat", s, origin) :: Seat
+	local prompt = spotPrompt(part, "Sit", "")
+	local sitter: Model? = nil
 	prompt.Triggered:Connect(function(player)
 		local character = player.Character
 		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
@@ -74,7 +94,88 @@ local function seat(parent: Instance, s: Furniture.Spot, origin: CFrame)
 			part:Sit(humanoid)
 		end
 	end)
-	prompt.Parent = part
+	part:GetPropertyChangedSignal("Occupant"):Connect(function()
+		local occupant = part.Occupant
+		prompt.Enabled = occupant == nil
+		if occupant then
+			sitter = occupant.Parent :: Model
+			return
+		end
+		local left = sitter
+		sitter = nil
+		if left and left.Parent then
+			task.defer(function()
+				if left.Parent then
+					standBeside(left, part, Vector3.new(0, 0, SEAT_BACK), s.y)
+				end
+			end)
+		end
+	end)
+	part.Parent = parent
+end
+
+-- A bunk mattress: its prompt lays a player flat on it, head to the wall, and the same prompt gets them up again and
+-- stands them in the aisle at the bunk's foot. (A Seat would sit them upright through the bunk above.)
+local LIE_LIFT = 0.6 -- a lying character's middle above the mattress
+local FOOT_OUT = 6 -- from the mattress middle to where a sleeper stands when they get up
+local function bed(parent: Instance, s: Furniture.Spot, origin: CFrame)
+	local part = spotPart("Part", s, origin)
+	local prompt = spotPrompt(part, "Lie down", `{s.name} bunk`)
+	local sleeper: Player? = nil
+	local died: RBXScriptConnection? = nil
+
+	local function release(stand: boolean)
+		local player = sleeper
+		sleeper = nil
+		prompt.ActionText = "Lie down"
+		if died then
+			died:Disconnect()
+			died = nil
+		end
+		local character = player and player.Character
+		local root = character and character:FindFirstChild("HumanoidRootPart") :: BasePart?
+		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+		if character and root and humanoid then
+			root.Anchored = false
+			humanoid.PlatformStand = false
+			if stand then
+				standBeside(character, part, Vector3.new(0, 0, -FOOT_OUT), s.y)
+			end
+		end
+	end
+
+	prompt.Triggered:Connect(function(player)
+		if sleeper then
+			if sleeper == player then
+				release(true)
+			end
+			return
+		end
+		local character = player.Character
+		local root = character and character:FindFirstChild("HumanoidRootPart") :: BasePart?
+		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+		if not (character and root and humanoid) or humanoid.Health <= 0 or root.Anchored then
+			return
+		end
+		sleeper = player
+		prompt.ActionText = "Get up"
+		humanoid.Sit = false
+		humanoid.PlatformStand = true
+		-- Flat on the back: the character's up runs along the bunk to the wall (away from the way the spot faces).
+		local top = part.CFrame * CFrame.new(0, SEAT_SIZE.Y / 2 + LIE_LIFT, 0)
+		local head = -part.CFrame.LookVector
+		root.CFrame = CFrame.fromMatrix(top.Position, head:Cross(Vector3.new(0, -1, 0)), head, Vector3.new(0, -1, 0))
+		root.AssemblyLinearVelocity = Vector3.zero
+		root.Anchored = true
+		died = humanoid.Died:Connect(function()
+			release(false)
+		end)
+	end)
+	part.Destroying:Connect(function()
+		if sleeper then
+			release(false)
+		end
+	end)
 	part.Parent = parent
 end
 
@@ -90,7 +191,11 @@ function Furnishings.place(parent: Instance, origin: CFrame, pieces: { Furniture
 		end
 		group.Parent = parent
 		for _, s in p.spots or {} do
-			seat(parent, s, origin)
+			if s.name == "Seat" then
+				seat(parent, s, origin)
+			else
+				bed(parent, s, origin)
+			end
 		end
 		local key = MESHES[p.name]
 		if key then

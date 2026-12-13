@@ -252,12 +252,13 @@ local function expectBunks(label: string, pieces: { Piece }, spec: Scale.Buildin
 			expectOver(label, s, p)
 			names[s.name] = s.y
 		end
-		expect(names.Lower).toBe(b.lower)
 		if p.name == "BunkDouble" then
+			expect(names.Lower).toBe(b.lower)
 			expect(names.Upper).toBe(b.upper)
 			expect(#(p.spots :: { Furniture.Spot })).toBe(2)
 			expect(p.sy).toBe(b.height)
 		else
+			expect(names.Lower).toBe(p.sy) -- a single cot is slept on top
 			expect(#(p.spots :: { Furniture.Spot })).toBe(1)
 		end
 	end
