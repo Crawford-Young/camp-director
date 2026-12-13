@@ -1,7 +1,8 @@
 --!strict
 -- Builds the valley on Workspace.Terrain from Shared.Heightmap at server start: one smooth column per 4-stud
 -- voxel over x in [-X_HALF, X_HALF], z in [Z_MIN, Z_MAX] (the height band's material on top, rock below), with
--- water from Heightmap.water (the lake and the creek) filling each column's air up to its surface. Written in
+-- water from Heightmap.water (the lake and the creek) filling each column's air up to its surface. The walkable
+-- network is painted in: a dry column Paths.raster marks takes its kind's Paths.MATERIAL as topsoil. Written in
 -- chunks with Terrain:WriteVoxelChannels (resolution 4, grid-aligned regions under 4,194,304 voxels).
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -9,6 +10,7 @@ local Workspace = game:GetService("Workspace")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Heightmap = require(Shared:WaitForChild("Heightmap") :: ModuleScript)
+local Paths = require(Shared:WaitForChild("Paths") :: ModuleScript)
 
 local TerrainBuilder = {}
 
@@ -25,23 +27,24 @@ for _, edge in { Heightmap.X_HALF, Heightmap.Z_MIN, Heightmap.Z_MAX } do
 	assert(edge % VOXEL == 0, "the Heightmap's world edges must sit on the voxel grid")
 end
 
-local bands: { [string]: Enum.Material } = {}
-local function band(height: number): Enum.Material
-	local name = Heightmap.material(height)
-	local material = bands[name]
-	if not material then
-		material = (Enum.Material :: any)[name] :: Enum.Material
-		bands[name] = material
+local materials: { [string]: Enum.Material } = {}
+local function material(name: string): Enum.Material
+	local found = materials[name]
+	if not found then
+		found = (Enum.Material :: any)[name] :: Enum.Material
+		materials[name] = found
 	end
-	return material
+	return found
 end
 
 -- Writes the columns [i0 + 1, i0 + nx] x [k0 + 1, k0 + nz], from FLOOR up to the chunk's highest ground or water.
--- heights[i][k] is the ground at a column's centre; waters[i][k] its water surface, or false when it is dry.
+-- heights[i][k] is the ground at a column's centre; waters[i][k] its water surface, or false when it is dry;
+-- topsoils[i][k] its top TOPSOIL studs' material.
 local function writeChunk(
 	terrain: Terrain,
 	heights: { { number } },
 	waters: { { number | false } },
+	topsoils: { { Enum.Material } },
 	i0: number,
 	k0: number,
 	nx: number,
@@ -58,7 +61,7 @@ local function writeChunk(
 	-- Channel arrays are indexed [x][y][z], matching the region's size in voxels.
 	local solidMaterial, solidOccupancy, liquidOccupancy = table.create(nx), table.create(nx), table.create(nx)
 	for i = 1, nx do
-		local heightColumn, waterColumn = heights[i0 + i], waters[i0 + i]
+		local heightColumn, waterColumn, topsoilColumn = heights[i0 + i], waters[i0 + i], topsoils[i0 + i]
 		local materialX, solidX, liquidX = table.create(ny), table.create(ny), table.create(ny)
 		for j = 1, ny do
 			local bottom = FLOOR + (j - 1) * VOXEL
@@ -73,7 +76,7 @@ local function writeChunk(
 				liquidY[k] = math.min(water, 1 - solid)
 				materialY[k] = if solid == 0
 					then Enum.Material.Air
-					elseif bottom + VOXEL > height - TOPSOIL then band(height)
+					elseif bottom + VOXEL > height - TOPSOIL then topsoilColumn[k0 + k]
 					else Enum.Material.Rock
 			end
 			materialX[j], solidX[j], liquidX[j] = materialY, solidY, liquidY
@@ -94,26 +97,44 @@ function TerrainBuilder.build()
 	local started = os.clock()
 	local terrain = Workspace.Terrain
 	terrain:Clear()
+	-- Packed dirt: the engine's default Ground is too dark to tell a footpath from the grass beside it.
+	terrain:SetMaterialColor(Enum.Material.Ground, Color3.fromRGB(196, 160, 110))
 
 	local columnsX = (2 * Heightmap.X_HALF) // VOXEL
 	local columnsZ = (Heightmap.Z_MAX - Heightmap.Z_MIN) // VOXEL
-	-- Ground height and water surface at each column's centre, [x][z].
+	-- The painted network, by Paths.columnKey over these same columns.
+	local painted =
+		Paths.raster({ size = VOXEL, xHalf = Heightmap.X_HALF, zMin = Heightmap.Z_MIN, zMax = Heightmap.Z_MAX })
+	-- Ground height, water surface and topsoil at each column's centre, [x][z]: a wet column keeps its band.
 	local heights: { { number } } = table.create(columnsX)
 	local waters: { { number | false } } = table.create(columnsX)
+	local topsoils: { { Enum.Material } } = table.create(columnsX)
 	for i = 1, columnsX do
 		local x = -Heightmap.X_HALF + (i - 0.5) * VOXEL
-		local heightRow, waterRow = table.create(columnsZ), table.create(columnsZ)
+		local heightRow, waterRow, topsoilRow = table.create(columnsZ), table.create(columnsZ), table.create(columnsZ)
 		for k = 1, columnsZ do
 			local z = Heightmap.Z_MIN + (k - 0.5) * VOXEL
-			heightRow[k] = Heightmap.height(x, z)
-			waterRow[k] = Heightmap.water(x, z) or false
+			local height, water = Heightmap.height(x, z), Heightmap.water(x, z)
+			local kind = if water then nil else painted[Paths.columnKey(i, k)]
+			heightRow[k] = height
+			waterRow[k] = water or false
+			topsoilRow[k] = material(if kind then Paths.MATERIAL[kind] else Heightmap.material(height))
 		end
-		heights[i], waters[i] = heightRow, waterRow
+		heights[i], waters[i], topsoils[i] = heightRow, waterRow, topsoilRow
 	end
 
 	for i0 = 0, columnsX - 1, CHUNK do
 		for k0 = 0, columnsZ - 1, CHUNK do
-			writeChunk(terrain, heights, waters, i0, k0, math.min(CHUNK, columnsX - i0), math.min(CHUNK, columnsZ - k0))
+			writeChunk(
+				terrain,
+				heights,
+				waters,
+				topsoils,
+				i0,
+				k0,
+				math.min(CHUNK, columnsX - i0),
+				math.min(CHUNK, columnsZ - k0)
+			)
 		end
 		task.wait()
 	end

@@ -61,16 +61,6 @@ local GRAVEL = Color3.fromRGB(150, 140, 124)
 local TOY = Color3.fromRGB(245, 200, 60)
 local FIRE = Color3.fromRGB(255, 140, 60)
 
--- Ground strips: thin, walked through (CanCollide false), each kind a hair higher so crossings don't flicker.
-local STRIPS: { [string]: { color: Color3, material: Enum.Material, lift: number } } = {
-	road = { color = Color3.fromRGB(72, 72, 76), material = Enum.Material.Asphalt, lift = 0.3 },
-	drive = { color = GRAVEL, material = Enum.Material.Pebble, lift = 0.32 },
-	street = { color = Color3.fromRGB(150, 112, 74), material = Enum.Material.Ground, lift = 0.34 },
-	path = { color = Color3.fromRGB(162, 124, 84), material = Enum.Material.Ground, lift = 0.36 },
-}
-local STRIP_THICKNESS = 0.4
-local PIECE = 12 -- longest straight piece of a ground strip, so it bends with the ground
-local WET_STEP = 2 -- studs between water checks along a path; the creek channel is wider
 local DECK_LIFT = 0.3 -- a deck's top above the ground it starts from: a step any character takes
 local RAIL_HEIGHT = 3.5
 local FENCE_SPAN = 20
@@ -455,23 +445,6 @@ local function footbridge(parent: Instance, from: Vector3, to: Vector3, width: n
 		)
 	end
 	return deck
-end
-
--- The bridge sites over the creek: a path's wet run under one is carried by its deck, not an auto footbridge.
-local BRIDGES: { Site } = {}
-for _, site in Sites.all() do
-	if site.kind == "bridge" then
-		table.insert(BRIDGES, site)
-	end
-end
-
-local function underBridge(x: number, z: number): boolean
-	for _, b in BRIDGES do
-		if math.abs(x - b.x) <= b.w / 2 and math.abs(z - b.z) <= b.d / 2 then
-			return true
-		end
-	end
-	return false
 end
 
 -- A bridge site's footbridge along x across its span (w), site.d wide, each end on the bank above the water.
@@ -935,69 +908,6 @@ end
 
 -- Paths -----------------------------------------------------------------------------------------------------------
 
--- A walked segment as ground strip pieces tilted with the ground; a run of pieces over water becomes a
--- footbridge whose ends rest on the dry ground either side, above the water, unless a bridge site's deck spans it.
-local function groundStrip(parent: Instance, s: Segment)
-	local style = STRIPS[s.kind] or STRIPS.path
-	local dx, dz = s.b.x - s.a.x, s.b.z - s.a.z
-	local length = math.sqrt(dx * dx + dz * dz)
-	local n = math.max(1, math.ceil(length / PIECE))
-	local function at(t: number): (number, number)
-		return s.a.x + dx * t, s.a.z + dz * t
-	end
-
-	-- Per piece: the highest water surface along it, or false when it stays dry.
-	local wet: { number | false } = table.create(n)
-	local samples = math.max(1, math.ceil(length / n / WET_STEP))
-	for k = 1, n do
-		local surface: number | false = false
-		for m = 0, samples do
-			local x, z = at((k - 1 + m / samples) / n)
-			local water = Heightmap.water(x, z)
-			if water then
-				surface = math.max(surface or water, water)
-			end
-		end
-		wet[k] = surface
-	end
-
-	local k = 1
-	while k <= n do
-		local surface = wet[k]
-		if surface then
-			local j = k
-			while j < n and wet[j + 1] do
-				j += 1
-				surface = math.max(surface, wet[j] :: number)
-			end
-			local x0, z0 = at((k - 1) / n)
-			local x1, z1 = at(j / n)
-			local y0 = math.max(Heightmap.height(x0, z0), surface + 0.5) + DECK_LIFT
-			local y1 = math.max(Heightmap.height(x1, z1), surface + 0.5) + DECK_LIFT
-			if not underBridge((x0 + x1) / 2, (z0 + z1) / 2) then
-				footbridge(parent, Vector3.new(x0, y0, z0), Vector3.new(x1, y1, z1), s.width + 2)
-			end
-			k = j + 1
-		else
-			local x0, z0 = at((k - 1) / n)
-			local x1, z1 = at(k / n)
-			local drop = style.lift - STRIP_THICKNESS / 2
-			local from = Vector3.new(x0, Heightmap.height(x0, z0) + drop, z0)
-			local to = Vector3.new(x1, Heightmap.height(x1, z1) + drop, z1)
-			block(
-				parent,
-				s.kind,
-				Vector3.new(s.width, STRIP_THICKNESS, (to - from).Magnitude + 0.5),
-				CFrame.lookAt((from + to) / 2, to),
-				style.color,
-				style.material,
-				false
-			)
-			k += 1
-		end
-	end
-end
-
 -- A stairs segment as a Greybox flight from its lower end's ground climbing to its upper end's: each step solid
 -- down to the ground under it, a top landing carrying on to the upper end when the flight is shorter than the
 -- segment, and the terrain cleared above it so no bank buries a tread.
@@ -1042,17 +952,14 @@ local function flight(parent: Instance, s: Segment, index: number)
 	model.Parent = parent
 end
 
--- The built network: Paths.BUILT, cut out of the walk-in shells and with a stub to every door. A flight left with
--- under half a step to climb is laid as a path strip.
+-- The built network's flights (Paths.BUILT's stairs legs): every other leg is painted into the terrain by
+-- TerrainBuilder, and a wet run is carried by a bridge site's deck.
 local function buildPaths(parent: Instance)
 	local folder = Instance.new("Folder")
 	folder.Name = "Paths"
 	for index, s in Paths.BUILT do
-		local rise = math.abs(Heightmap.height(s.b.x, s.b.z) - Heightmap.height(s.a.x, s.a.z))
-		if s.kind == "stairs" and rise >= Scale.STEP_RISE / 2 then
+		if s.kind == "stairs" then
 			flight(folder, s, index)
-		else
-			groundStrip(folder, s)
 		end
 	end
 	folder.Parent = parent
