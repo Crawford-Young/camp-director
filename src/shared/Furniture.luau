@@ -155,7 +155,8 @@ local function bunkRoom(spec: Scale.Building, sleepers: number, aisle: number): 
 		local alongX = s[3] > s[4]
 		local fx, fz = if alongX then -math.sign(cx) else 0, if alongX then 0 else -1
 		local single = i == bunks and sleepers % 2 == 1
-		local spots = { spot("Lower", cx, b.lower, cz, fx, fz) }
+		-- A single is a plain cot: its sleeper lies on its top.
+		local spots = { spot("Lower", cx, if single then SINGLE_HEIGHT else b.lower, cz, fx, fz) }
 		if not single then
 			table.insert(spots, spot("Upper", cx, b.upper, cz, fx, fz))
 		end

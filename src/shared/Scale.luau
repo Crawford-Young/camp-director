@@ -56,7 +56,7 @@ Scale.WALL_CLEAR = 4 -- kept clear along a room's walls
 Scale.COUNTER_DEPTH = 3
 -- The log double bunk (WorldArt.FURNITURE.bunk scaled 2.35): its footprint head to the wall, 8.2 long and 5.1 across,
 -- 7 tall; the mattress tops a camper lies on; gap, the floor kept clear along one long side to climb in from.
-Scale.BUNK = table.freeze({ width = 5.1, depth = 8.2, height = 7, lower = 1.5, upper = 4.6, gap = 4 })
+Scale.BUNK = table.freeze({ width = 5.1, depth = 8.2, height = 7, lower = 2.2, upper = 6.15, gap = 4 })
 -- The picnic-style mess table (WorldArt.FURNITURE.picnicTable as generated): a bench fixed along each long side,
 -- `length` along the benches, `depth` across both, `seats` to a bench, `bench` the seat top above the floor.
 Scale.PICNIC_TABLE = table.freeze({ length = 7.5, depth = 7.6, height = 3.5, seats = 3, bench = 2 })
