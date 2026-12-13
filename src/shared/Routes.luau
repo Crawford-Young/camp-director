@@ -1,15 +1,11 @@
 --!strict
--- The walk graph campers follow between their stops, built from what CampBuilder builds (Paths.BUILT): nodes at
--- every strip's ends, junctions and crossings (points within MERGE are one node), strips cut into legs of at most
--- SPAN, flights left whole. Paths cuts the strips out of every walk-in shell and off every prop site's pad and lets
--- people walk round, so a loose strip end, a corner CORNER out from every shell and every open stop also link
--- straight to any node within REACH over dry, walkable ground clear of every shell and prop (weighted OFF_PATH, so a
--- strip wins a near tie). A walk-in's stop is INSIDE studs in from its door, reached from its door stub's start.
--- Routes are Dijkstra's shortest, built on first use and cached.
+-- The walk graph campers follow between their stops: the built network (Paths.BUILT) and nothing else. Nodes sit at
+-- every leg's ends, junctions, crossings and stops (points within MERGE are one node); legs are cut into edges of at
+-- most SPAN, flights left whole. Every stop is on the network: a walk-in's is its door leg's porch end, the drop-off's
+-- Paths.DROP_OFF, any other site's the network point nearest its pad's middle. Routes are Dijkstra's shortest, built on
+-- first use and cached; Routes.path wraps one in a camper's hops onto and off the network.
 
-local Heightmap = require("./Heightmap")
 local Paths = require("./Paths")
-local Props = require("./Props")
 local Scale = require("./Scale")
 local Sites = require("./Sites")
 
@@ -21,19 +17,11 @@ local Routes = {}
 
 -- The drop-off's stop id: Paths.DROP_OFF, where arriving cars stop.
 Routes.DROP_OFF = "drop_off"
--- Steepest rise over run a leg off the strips may climb, sampled a terrain voxel apart (TerrainBuilder smooths any
--- step within one).
-Routes.MAX_GRADE = 0.9
 
 local MERGE = 1.5
 local SPAN = 20
-local REACH = 55
-local CORNER = 3
-local INSIDE = 3
-local SHELL_CLEAR = 1 -- a link keeps this far off a shell's outer walls: Paths cuts strips this far off them
-local PROP_CLEAR = 1 -- and off a prop
-local OFF_PATH = 1.25
-local GRADE_STEP = Heightmap.GRID
+local INSIDE = 3 -- a camper inside a walk-in leaves by the point this far in from its door, on the door's line
+local ON_LEG = Scale.FOOTPATH_WIDTH / 2 -- a point this near a leg is on it
 
 local function dist(ax: number, az: number, bx: number, bz: number): number
 	return math.sqrt((ax - bx) ^ 2 + (az - bz) ^ 2)
@@ -41,6 +29,14 @@ end
 
 local function point(x: number, z: number): Point
 	return table.freeze({ x = x, z = z })
+end
+
+-- The point on a -> b nearest (x, z), and its parameter along a -> b.
+local function project(x: number, z: number, a: Point, b: Point): (Point, number)
+	local dx, dz = b.x - a.x, b.z - a.z
+	local len2 = dx * dx + dz * dz
+	local t = if len2 == 0 then 0 else math.clamp(((x - a.x) * dx + (z - a.z) * dz) / len2, 0, 1)
+	return point(a.x + t * dx, a.z + t * dz), t
 end
 
 -- Stops ---------------------------------------------------------------------------------------------------------------
@@ -70,8 +66,13 @@ end
 table.sort(stopIds)
 Routes.STOP_IDS = table.freeze(stopIds)
 
--- Every walk-in shell: its outer walls, and its stop INSIDE in from the door wall's inner face on the door's line.
-type Shell = { id: string, walls: Rect, stop: Point }
+-- Every walk-in: its outer walls, its door leg's porch end, and the point INSIDE in from the door wall's inner face on
+-- the door's line that a camper inside walks out by.
+type Shell = { id: string, walls: Rect, door: Point, exit: Point }
+local doorStarts: { [string]: Point } = {}
+for _, door in Paths.DOORS do
+	doorStarts[door.id] = door.start
+end
 local shells: { Shell } = {}
 for _, site in Sites.all() do
 	local kind = Sites.shellKind(site.id)
@@ -86,39 +87,40 @@ for _, site in Sites.all() do
 		table.insert(shells, {
 			id = site.id,
 			walls = { xMin = site.x - hx, xMax = site.x + hx, zMin = site.z - hz, zMax = site.z + hz },
-			stop = point(site.x - math.sin(yaw) * reach, site.z - math.cos(yaw) * reach),
+			door = assert(doorStarts[site.id], `{site.id} has no door leg`),
+			exit = point(site.x - math.sin(yaw) * reach, site.z - math.cos(yaw) * reach),
 		})
 	end
 end
 
+-- The point on the built network nearest (x, z).
+local function onNetwork(x: number, z: number): Point
+	local best, bestDistance = point(x, z), math.huge
+	for _, s in Paths.BUILT do
+		local p = project(x, z, s.a, s.b)
+		local d = dist(p.x, p.z, x, z)
+		if d < bestDistance then
+			best, bestDistance = p, d
+		end
+	end
+	return best
+end
+
 local stops: { [string]: Point } = {}
 for _, id in stopIds do
-	stops[id] = if id == Routes.DROP_OFF then Paths.DROP_OFF else point(byId[id].x, byId[id].z)
-end
-for _, s in shells do
-	if stops[s.id] then
-		stops[s.id] = s.stop
+	if id == Routes.DROP_OFF then
+		stops[id] = Paths.DROP_OFF
+	elseif doorStarts[id] then
+		stops[id] = doorStarts[id]
+	else
+		stops[id] = onNetwork(byId[id].x, byId[id].z)
 	end
 end
 
 -- The stop a camper heads for at a site (see STOP_IDS).
 function Routes.stop(id: string): Point
-	return assert(stops[id], `no stop for {id}`)
-end
-
--- Obstacles -------------------------------------------------------------------------------------------------------
-
-local function grown(r: Rect, by: number): Rect
-	return { xMin = r.xMin - by, xMax = r.xMax + by, zMin = r.zMin - by, zMax = r.zMax + by }
-end
-
-local blocks: { Rect } = {}
-for _, s in shells do
-	table.insert(blocks, grown(s.walls, SHELL_CLEAR))
-end
-for _, p in Props.all() do
-	local hx, hz = Props.halves(p)
-	table.insert(blocks, grown({ xMin = p.x - hx, xMax = p.x + hx, zMin = p.z - hz, zMax = p.z + hz }, PROP_CLEAR))
+	-- parenthesised: assert returns its message too, which would land in a table constructor
+	return (assert(stops[id], `no stop for {id}`))
 end
 
 -- Whether a -> b passes through the open rectangle (Liang-Barsky).
@@ -140,47 +142,29 @@ local function hits(ax: number, az: number, bx: number, bz: number, r: Rect): bo
 	return t1 - t0 > 1e-9
 end
 
--- Whether a camper can walk straight from a to b off the strips.
-local function walkable(a: Point, b: Point): boolean
-	for _, r in blocks do
-		if hits(a.x, a.z, b.x, b.z, r) then
-			return false
+local function crossesShell(a: Point, b: Point): boolean
+	for _, s in shells do
+		if hits(a.x, a.z, b.x, b.z, s.walls) then
+			return true
 		end
 	end
-	local len = dist(a.x, a.z, b.x, b.z)
-	local n = math.max(1, math.ceil(len / GRADE_STEP))
-	local prev = Heightmap.height(a.x, a.z)
-	for k = 1, n do
-		local x, z = a.x + (b.x - a.x) * k / n, a.z + (b.z - a.z) * k / n
-		local h = Heightmap.height(x, z)
-		if math.abs(h - prev) / (len / n) > Routes.MAX_GRADE then
-			return false
-		end
-		prev = h
-	end
-	local m = math.max(1, math.ceil(len))
-	for k = 0, m do
-		if Heightmap.water(a.x + (b.x - a.x) * k / m, a.z + (b.z - a.z) * k / m) ~= nil then
-			return false
-		end
-	end
-	return true
+	return false
 end
 
 -- The graph ---------------------------------------------------------------------------------------------------------
 
 type Edge = { to: number, w: number }
+type Leg = { i: number, j: number }
 local nodes: { Node } = {}
 local edges: { { Edge } } = {}
+local legs: { Leg } = {}
 local stopNode: { [string]: number } = {}
-local insideNode: { [number]: boolean } = {}
+local doorNode: { [string]: number } = {}
 
-local function add(x: number, z: number, merge: boolean): number
-	if merge then
-		for i, n in nodes do
-			if not insideNode[i] and dist(n.x, n.z, x, z) <= MERGE then
-				return i
-			end
+local function add(x: number, z: number): number
+	for i, n in nodes do
+		if dist(n.x, n.z, x, z) <= MERGE then
+			return i
 		end
 	end
 	table.insert(nodes, table.freeze({ id = #nodes + 1, x = x, z = z }))
@@ -188,7 +172,7 @@ local function add(x: number, z: number, merge: boolean): number
 	return #nodes
 end
 
-local function link(i: number, j: number, weight: number)
+local function link(i: number, j: number)
 	if i == j then
 		return
 	end
@@ -197,12 +181,10 @@ local function link(i: number, j: number, weight: number)
 			return
 		end
 	end
-	table.insert(edges[i], { to = j, w = weight })
-	table.insert(edges[j], { to = i, w = weight })
-end
-
-local function edgeLength(i: number, j: number): number
-	return dist(nodes[i].x, nodes[i].z, nodes[j].x, nodes[j].z)
+	local w = dist(nodes[i].x, nodes[i].z, nodes[j].x, nodes[j].z)
+	table.insert(edges[i], { to = j, w = w })
+	table.insert(edges[j], { to = i, w = w })
+	table.insert(legs, { i = i, j = j })
 end
 
 -- The parameter along a -> b where it properly crosses c -> d, if it does.
@@ -226,32 +208,25 @@ local function build()
 		return
 	end
 	built = true
-	-- Stops first, so a strip end on an open stop merges into it and the stop keeps its exact point.
+	-- Stops first, so a leg's point on a stop merges into it and the stop keeps its exact point.
 	for _, id in stopIds do
-		local p = stops[id]
-		local inside = false
-		for _, s in shells do
-			inside = inside or s.id == id
-		end
-		stopNode[id] = add(p.x, p.z, not inside)
-		if inside then
-			insideNode[stopNode[id]] = true
-		end
+		stopNode[id] = add(stops[id].x, stops[id].z)
 	end
-	-- Every strip, split at the junctions on it and into legs of at most SPAN; a flight is never split.
+	-- Every leg, split at the junctions, crossings and stops on it and into edges of at most SPAN; a flight is whole.
 	local strips = Paths.BUILT
 	for i, s in strips do
 		local ts = { 0, 1 }
 		if s.kind ~= "stairs" then
-			local len2 = (s.b.x - s.a.x) ^ 2 + (s.b.z - s.a.z) ^ 2
+			local function cut(p: Point)
+				if Paths.pointToSegment(p.x, p.z, s.a, s.b) <= MERGE then
+					local _, t = project(p.x, p.z, s.a, s.b)
+					table.insert(ts, t)
+				end
+			end
 			for j, o in strips do
 				if j ~= i then
-					for _, e in { o.a, o.b } do
-						if Paths.pointToSegment(e.x, e.z, s.a, s.b) <= MERGE then
-							local t = ((e.x - s.a.x) * (s.b.x - s.a.x) + (e.z - s.a.z) * (s.b.z - s.a.z)) / len2
-							table.insert(ts, math.clamp(t, 0, 1))
-						end
-					end
+					cut(o.a)
+					cut(o.b)
 					if o.kind ~= "stairs" then
 						local t = crossAt(s.a, s.b, o.a, o.b)
 						if t then
@@ -260,83 +235,33 @@ local function build()
 					end
 				end
 			end
+			for _, id in stopIds do
+				cut(stops[id])
+			end
 		end
 		table.sort(ts)
 		local len = dist(s.a.x, s.a.z, s.b.x, s.b.z)
-		local prev = add(s.a.x, s.a.z, true)
+		local prev = add(s.a.x, s.a.z)
 		for k = 2, #ts do
 			local t0, t1 = ts[k - 1], ts[k]
 			local parts = if s.kind == "stairs" then 1 else math.max(1, math.ceil((t1 - t0) * len / SPAN))
 			for q = 1, parts do
 				local t = t0 + (t1 - t0) * q / parts
-				local here = add(s.a.x + (s.b.x - s.a.x) * t, s.a.z + (s.b.z - s.a.z) * t, true)
-				link(prev, here, edgeLength(prev, here))
+				local here = add(s.a.x + (s.b.x - s.a.x) * t, s.a.z + (s.b.z - s.a.z) * t)
+				link(prev, here)
 				prev = here
 			end
 		end
 	end
-	-- Walk-in stops: in from the door stub's start.
-	for _, door in Paths.DOORS do
-		local id = stopNode[door.id]
-		if id then
-			local start = add(door.start.x, door.start.z, true)
-			link(start, id, edgeLength(start, id))
-		end
-	end
-	-- Links over open ground from loose strip ends, shell corners and open stops.
-	local from: { number } = {}
-	for i in nodes do
-		if #edges[i] <= 1 and not insideNode[i] then
-			table.insert(from, i)
-		end
-	end
 	for _, s in shells do
-		local r = grown(s.walls, CORNER)
-		for _, c in { { r.xMin, r.zMin }, { r.xMin, r.zMax }, { r.xMax, r.zMin }, { r.xMax, r.zMax } } do
-			if Heightmap.water(c[1], c[2]) == nil then
-				table.insert(from, add(c[1], c[2], true))
-			end
-		end
-	end
-	-- An open stop, and the middle of each side of its pad when props stand on it (a way out between them).
-	for _, id in stopIds do
-		if not insideNode[stopNode[id]] then
-			table.insert(from, stopNode[id])
-			local site = byId[id]
-			if site and #Props.at(id) > 0 then
-				local hx, hz = Sites.halves(site)
-				hx, hz = hx + CORNER, hz + CORNER
-				for _, c in
-					{
-						{ site.x - hx, site.z },
-						{ site.x + hx, site.z },
-						{ site.x, site.z - hz },
-						{ site.x, site.z + hz },
-					}
-				do
-					if Heightmap.water(c[1], c[2]) == nil then
-						table.insert(from, add(c[1], c[2], true))
-					end
-				end
-			end
-		end
-	end
-	for _, i in from do
-		local a = nodes[i]
-		for j, b in nodes do
-			if j ~= i and not insideNode[j] then
-				local d = dist(a.x, a.z, b.x, b.z)
-				if d <= REACH and walkable(a, b) then
-					link(i, j, d * OFF_PATH)
-				end
-			end
-		end
+		doorNode[s.id] = add(s.door.x, s.door.z)
 	end
 end
 
--- Dijkstra from one node: each node's previous node on its shortest route.
-local trees: { [number]: { [number]: number } } = {}
-local function tree(source: number): { [number]: number }
+-- Dijkstra from one node: each node's previous node on its shortest route, and its cost.
+type Tree = { prev: { [number]: number }, cost: { [number]: number } }
+local trees: { [number]: Tree } = {}
+local function tree(source: number): Tree
 	local cached = trees[source]
 	if cached then
 		return cached
@@ -355,23 +280,21 @@ local function tree(source: number): { [number]: number }
 			break
 		end
 		done[best] = true
-		-- A walk-in's inside stop is an end, never a way through.
-		if best == source or not insideNode[best] then
-			for _, e in edges[best] do
-				local c = bestCost + e.w
-				if c < (cost[e.to] or math.huge) then
-					cost[e.to], prev[e.to] = c, best
-				end
+		for _, e in edges[best] do
+			local c = bestCost + e.w
+			if c < (cost[e.to] or math.huge) then
+				cost[e.to], prev[e.to] = c, best
 			end
 		end
 	end
-	trees[source] = prev
-	return prev
+	local t = { prev = prev, cost = cost }
+	trees[source] = t
+	return t
 end
 
 local function walk(from: number, to: number): { Point }
 	local out: { Point } = {}
-	local prev = tree(from)
+	local prev = tree(from).prev
 	local at: number? = to
 	while at ~= nil do
 		local n = nodes[at]
@@ -411,36 +334,138 @@ end
 -- The node nearest (x, z) that a straight walk reaches without crossing a shell; the nearest of all if none does.
 function Routes.nearest(x: number, z: number): Node
 	build()
+	local here = point(x, z)
 	local best, bestDistance = 1, math.huge
 	local clear, clearDistance = nil :: number?, math.huge
 	for i, n in nodes do
-		if not insideNode[i] then
-			local d = dist(n.x, n.z, x, z)
-			if d < bestDistance then
-				best, bestDistance = i, d
-			end
-			if d < clearDistance then
-				local ok = true
-				for _, s in shells do
-					ok = ok and not hits(x, z, n.x, n.z, s.walls)
-				end
-				if ok then
-					clear, clearDistance = i, d
-				end
-			end
+		local d = dist(n.x, n.z, x, z)
+		if d < bestDistance then
+			best, bestDistance = i, d
+		end
+		if d < clearDistance and not crossesShell(here, n) then
+			clear, clearDistance = i, d
 		end
 	end
 	return nodes[clear or best]
 end
 
--- Waypoints from a camper standing at (x, z) to a stop: from inside a walk-in, out through its door from its stop;
+-- Waypoints from a camper standing at (x, z) to a stop: from inside a walk-in, out through its door to its door leg;
 -- otherwise from the nearest node.
 function Routes.from(x: number, z: number, toId: string): { Point }
 	Routes.stop(toId)
 	build()
 	local shell = inWalls(x, z)
-	local start = if shell and stopNode[shell.id] then stopNode[shell.id] else Routes.nearest(x, z).id
-	return walk(start, stopNode[toId])
+	if shell then
+		local route = walk(doorNode[shell.id], stopNode[toId])
+		table.insert(route, 1, shell.exit)
+		return route
+	end
+	return walk(Routes.nearest(x, z).id, stopNode[toId])
+end
+
+-- One end of a walk: a network node and the waypoints between it and the camper's spot (nearest the spot first).
+type End = { node: number, via: { Point } }
+
+-- Where a camper at (x, z) joins the network: out through its door from inside a walk-in; otherwise the point on the
+-- network nearest it that a straight hop reaches without crossing a shell, then either end of the edge it is on.
+local function ends(x: number, z: number): { End }
+	local shell = inWalls(x, z)
+	if shell then
+		return { { node = doorNode[shell.id], via = { shell.exit } } }
+	end
+	local here = point(x, z)
+	local best: Leg?, bestPoint, bestDistance = nil, here, math.huge
+	local clear: Leg?, clearPoint, clearDistance = nil, here, math.huge
+	for _, l in legs do
+		local a, b = nodes[l.i], nodes[l.j]
+		local p = project(x, z, a, b)
+		local d = dist(p.x, p.z, x, z)
+		if d < bestDistance then
+			best, bestPoint, bestDistance = l, p, d
+		end
+		if d < clearDistance and not crossesShell(here, p) then
+			clear, clearPoint, clearDistance = l, p, d
+		end
+	end
+	local leg, p = (clear or best) :: Leg, if clear then clearPoint else bestPoint
+	return { { node = leg.i, via = { p } }, { node = leg.j, via = { p } } }
+end
+
+local function hops(via: { Point }, n: Node, spot: Point): number
+	local total, at = 0, spot
+	for _, p in via do
+		total += dist(at.x, at.z, p.x, p.z)
+		at = p
+	end
+	return total + dist(at.x, at.z, n.x, n.z)
+end
+
+-- Waypoints for a camper at (fromX, fromZ) walking to (toX, toZ): a hop onto the network (out through the door from
+-- inside a walk-in), along it to the site's stop when siteId is given (else to the network point nearest the target),
+-- then the last hop to the target. A target on the network's last edge ends the walk there instead of past it and
+-- back; points within a stud of the one before are dropped. Starts at the from point, ends at the target.
+function Routes.path(fromX: number, fromZ: number, toX: number, toZ: number, siteId: string?): { Point }
+	if siteId then
+		Routes.stop(siteId)
+	end
+	local from, to = point(fromX, fromZ), point(toX, toZ)
+	if dist(fromX, fromZ, toX, toZ) < 1 then
+		return if fromX == toX and fromZ == toZ then { from } else { from, to }
+	end
+	build()
+	local starts = ends(fromX, fromZ)
+	local finishes = if siteId then { { node = stopNode[siteId], via = {} } } else ends(toX, toZ)
+	local route: { Point } = {}
+	local bestCost = math.huge
+	-- Both ends on one edge: straight along it.
+	if not siteId and #starts == 2 and #finishes == 2 then
+		local a, b = starts[1], finishes[1]
+		if
+			(a.node == b.node and starts[2].node == finishes[2].node)
+			or (a.node == finishes[2].node and starts[2].node == b.node)
+		then
+			route, bestCost = { a.via[1], b.via[1] }, 0
+		end
+	end
+	if bestCost > 0 then
+		for _, s in starts do
+			for _, f in finishes do
+				local cost = hops(s.via, nodes[s.node], from)
+					+ (tree(s.node).cost[f.node] or math.huge)
+					+ hops(f.via, nodes[f.node], to)
+				if cost < bestCost then
+					bestCost = cost
+					route = table.clone(s.via)
+					for _, p in walk(s.node, f.node) do
+						table.insert(route, p)
+					end
+					for k = #f.via, 1, -1 do
+						table.insert(route, f.via[k])
+					end
+				end
+			end
+		end
+	end
+	-- A target on the last edge: stop on it there rather than walk on to the stop and back.
+	local n = #route
+	if n >= 2 then
+		local last, before = route[n], route[n - 1]
+		local turn = (last.x - before.x) * (toX - last.x) + (last.z - before.z) * (toZ - last.z)
+		if turn < 0 and Paths.pointToSegment(toX, toZ, before, last) <= ON_LEG then
+			table.remove(route)
+		end
+	end
+	local out = { from }
+	for _, p in route do
+		if dist(p.x, p.z, out[#out].x, out[#out].z) >= 1 then
+			table.insert(out, p)
+		end
+	end
+	while #out > 1 and dist(toX, toZ, out[#out].x, out[#out].z) < 1 do
+		table.remove(out)
+	end
+	table.insert(out, to)
+	return out
 end
 
 -- The distance walked along the waypoints.

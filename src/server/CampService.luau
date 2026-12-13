@@ -8,7 +8,6 @@
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
-local TweenService = game:GetService("TweenService")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Boundary = require(Shared:WaitForChild("Boundary") :: ModuleScript)
@@ -22,6 +21,7 @@ local Needs = require(Shared:WaitForChild("Needs") :: ModuleScript)
 local Paths = require(Shared:WaitForChild("Paths") :: ModuleScript)
 local Plots = require(Shared:WaitForChild("Plots") :: ModuleScript)
 local Rating = require(Shared:WaitForChild("Rating") :: ModuleScript)
+local Routes = require(Shared:WaitForChild("Routes") :: ModuleScript)
 local SaveData = require(Shared:WaitForChild("SaveData") :: ModuleScript)
 local Scale = require(Shared:WaitForChild("Scale") :: ModuleScript)
 local Sites = require(Shared:WaitForChild("Sites") :: ModuleScript)
@@ -32,6 +32,8 @@ local config = Economy.DEFAULT
 
 local TICK = 0.5
 local WALK_SPEED = 8
+-- Studs between the ground heights a walk follows, so a camper climbs slopes and stairs instead of gliding level.
+local WALK_STEP = 2
 local ACTIVITY_SECONDS = 8
 local STAY_SECONDS = { 150, 240 }
 local ACTION_COOLDOWN = 0.2
@@ -119,7 +121,6 @@ type Camper = {
 	needs: Needs,
 	state: CamperState,
 	moving: boolean,
-	tween: Tween?,
 	activityId: string?,
 	activityLeft: number,
 	stayLeft: number,
@@ -383,29 +384,69 @@ local function setStatus(camper: Camper, status: string)
 	camper.model:SetAttribute("Status", status)
 end
 
-local function walkTo(camper: Camper, target: CFrame)
-	if camper.tween then
-		camper.tween:Cancel()
-	end
-	local distance = (target.Position - camper.root.Position).Magnitude
-	local facing = CFrame.lookAt(camper.root.Position, Vector3.new(target.X, camper.root.Position.Y, target.Z))
-	if distance > 0.1 then
-		camper.root.CFrame = facing
-	end
-	local tween = TweenService:Create(
-		camper.root,
-		TweenInfo.new(math.max(distance / WALK_SPEED, 0.1), Enum.EasingStyle.Linear),
-		{ CFrame = CFrame.new(target.Position) * facing.Rotation }
-	)
-	camper.tween = tween
-	camper.moving = true
-	tween.Completed:Connect(function(playbackState)
-		if camper.tween == tween and playbackState == Enum.PlaybackState.Completed then
-			camper.moving = false
-			camper.tween = nil
+-- A walk in progress: body-centre points on the ground (WALK_STEP apart along each Routes leg), the point it last
+-- passed and how far past it, in studs over the ground plan.
+type Walk = { points: { Vector3 }, leg: number, along: number }
+local walks: { [Camper]: Walk } = {}
+
+local function flatDistance(a: Vector3, b: Vector3): number
+	return math.sqrt((b.X - a.X) ^ 2 + (b.Z - a.Z) ^ 2)
+end
+
+-- Ends a camper's walk where it stands; one Heartbeat step (stepWalks) moves every walking camper, so a dropped
+-- walk leaves no tween, connection or callback behind.
+local function stopWalking(camper: Camper)
+	walks[camper] = nil
+	camper.moving = false
+end
+
+-- Walks the camper along the path network (Routes.path) to `target`, through the stop of `siteId` when the
+-- destination is a site; `moving` stays true until it arrives. A new walk replaces the one in progress.
+local function walkTo(camper: Camper, target: Point, siteId: string?)
+	stopWalking(camper)
+	local here = camper.root.Position
+	local route = Routes.path(here.X, here.Z, target.x, target.z, siteId)
+	local points = { here }
+	for i = 2, #route do
+		local a, b = route[i - 1], route[i]
+		local n = math.max(1, math.ceil(math.sqrt((b.x - a.x) ^ 2 + (b.z - a.z) ^ 2) / WALK_STEP))
+		for k = 1, n do
+			local t = k / n
+			table.insert(points, standAt(a.x + (b.x - a.x) * t, a.z + (b.z - a.z) * t).Position)
 		end
-	end)
-	tween:Play()
+	end
+	if #points < 2 then
+		return
+	end
+	walks[camper] = { points = points, leg = 1, along = 0 }
+	camper.moving = true
+end
+
+-- Moves every walking camper WALK_SPEED * dt along its walk, facing along the leg it is on.
+local function stepWalks(dt: number)
+	for camper, w in walks do
+		local left = WALK_SPEED * dt
+		local a, b = w.points[w.leg], w.points[w.leg + 1]
+		local span = flatDistance(a, b)
+		while left >= span - w.along do
+			left -= span - w.along
+			w.leg += 1
+			w.along = 0
+			if w.leg >= #w.points then
+				break
+			end
+			a, b = w.points[w.leg], w.points[w.leg + 1]
+			span = flatDistance(a, b)
+		end
+		if w.leg >= #w.points then
+			camper.root.CFrame = CFrame.new(w.points[#w.points]) * camper.root.CFrame.Rotation
+			stopWalking(camper)
+		else
+			w.along += left
+			local at = a:Lerp(b, w.along / span)
+			camper.root.CFrame = CFrame.lookAt(at, at + Vector3.new(b.X - a.X, 0, b.Z - a.Z))
+		end
+	end
 end
 
 local function makeBody(camp: Camp, name: string): (Model, BasePart)
@@ -440,14 +481,13 @@ local function makeBody(camp: Camp, name: string): (Model, BasePart)
 end
 
 -- A random idle point on the open valley floor (main street and the athletics meadow).
-local function randomIdle(camp: Camp): CFrame
-	local p = pick(WANDER, camp.rng)
-	return standAt(p.x, p.z)
+local function randomIdle(camp: Camp): Point
+	return pick(WANDER, camp.rng)
 end
 
--- The nearest of a few random woods points to `from`. Campers tween in straight lines until slope walking (#7),
--- so the walk may clip a hillside or a building.
-local function randomInWoods(camp: Camp, from: Vector3): CFrame
+-- The nearest of a few random woods points to `from`; the camper walks the paths to the node nearest it, then
+-- straight off them into the woods.
+local function randomInWoods(camp: Camp, from: Vector3): Point
 	local best: Point? = nil
 	local bestDistance = math.huge
 	for _ = 1, WOODS_CHOICES do
@@ -457,8 +497,7 @@ local function randomInWoods(camp: Camp, from: Vector3): CFrame
 			best, bestDistance = p, distance
 		end
 	end
-	local at = best :: Point
-	return standAt(at.x, at.z)
+	return best :: Point
 end
 
 -- Where a camper stands at an activity: in front of a walk-in building's door (never through its wall), or in a
@@ -500,7 +539,7 @@ local function rescue(camp: Camp, camper: Camper)
 	camper.state = "returning"
 	camper.graceLeft = MissingRules.RESCUE_GRACE
 	setStatus(camper, "Heading back to camp")
-	walkTo(camper, standAt(RESCUE_TO.x, RESCUE_TO.z))
+	walkTo(camper, RESCUE_TO)
 	notify(camp, `{camper.name} is back at camp`)
 end
 
@@ -578,7 +617,6 @@ local function spawnCamper(camp: Camp)
 		needs = Needs.full(),
 		state = "idle",
 		moving = false,
-		tween = nil,
 		activityId = nil,
 		activityLeft = 0,
 		stayLeft = camp.rng:NextNumber(STAY_SECONDS[1], STAY_SECONDS[2]),
@@ -589,13 +627,11 @@ local function spawnCamper(camp: Camp)
 	model:SetAttribute("Missing", false)
 	setStatus(camper, "Arriving")
 	table.insert(camp.campers, camper)
-	walkTo(camper, standAt(ARRIVE_AT.x, ARRIVE_AT.z))
+	walkTo(camper, ARRIVE_AT, GREEN.id)
 end
 
 local function removeCamper(camp: Camp, camper: Camper)
-	if camper.tween then
-		camper.tween:Cancel()
-	end
+	stopWalking(camper)
 	camper.model:Destroy()
 	local index = table.find(camp.campers, camper)
 	if index then
@@ -613,7 +649,7 @@ local function nextStop(camp: Camp, camper: Camper)
 		camper.state = "walking"
 		setStatus(camper, `Going to {if activity then activity.name else activityId}`)
 		local spot = activitySpot(camp, activityId)
-		walkTo(camper, standAt(spot.x, spot.z))
+		walkTo(camper, spot, ACTIVITY_SITES[activityId].id)
 	else
 		camper.state = "idle"
 		setStatus(camper, "Bored: nothing to do")
@@ -1045,7 +1081,7 @@ local function tickCamp(camp: Camp, dt: number)
 			elseif camper.stayLeft <= 0 then
 				camper.state = "leaving"
 				setStatus(camper, "Going home")
-				walkTo(camper, standAt(LEAVE_TO.x, LEAVE_TO.z))
+				walkTo(camper, LEAVE_TO)
 			else
 				present += 1
 				happiness += Needs.happiness(camper.needs)
@@ -1289,6 +1325,7 @@ function CampService.start()
 	end)
 
 	Players.PlayerRemoving:Connect(CampService.close)
+	RunService.Heartbeat:Connect(stepWalks)
 
 	task.spawn(function()
 		while true do

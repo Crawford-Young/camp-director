@@ -166,6 +166,16 @@ local function alongStrip(a: Point, b: Point): boolean
 	return false
 end
 
+-- Whether p is on the built network: within half a strip's width (and half a stud) of its centreline.
+local function onStrip(p: Point): boolean
+	for _, s in Paths.BUILT do
+		if Paths.pointToSegment(p.x, p.z, s.a, s.b) <= s.width / 2 + 0.5 then
+			return true
+		end
+	end
+	return false
+end
+
 describe("Routes stops", function()
 	it("has a stop for the drop-off, every activity and every cabin slot", function()
 		expect(#STOPS).toBe(1 + 6 + 12)
@@ -187,33 +197,34 @@ describe("Routes stops", function()
 			expect(listed[id]).toBe(true)
 		end
 	end)
-	it("stands a walk-in's stop a few studs inside its door, on the door's line", function()
-		for _, s in SHELLS do
-			if table.find(STOPS, s.id) then
-				local site = byId[s.id]
-				local p = Routes.stop(s.id)
-				expect(inside(s, p)).toBe(true)
-				local along = (p.x - site.x) * s.fx + (p.z - site.z) * s.fz
-				local side = (p.x - site.x) * -s.fz + (p.z - site.z) * s.fx
-				local reach = math.abs((s.xMax - s.xMin) * s.fx + (s.zMax - s.zMin) * s.fz) / 2
-				-- 2 to 5 inside the door wall's inner face
-				local inward = reach - Scale.WALL - along
-				expect(inward >= 2 and inward <= 5).toBe(true)
-				expect(math.abs(side) < 1e-6).toBe(true)
+	it("stands every stop on the built network", function()
+		for _, id in Routes.STOP_IDS do
+			local p = Routes.stop(id)
+			if not onStrip(p) then
+				error(`{id}'s stop {p.x}, {p.z} is off the paths`)
 			end
 		end
 	end)
-	it("stands an open site's stop on its pad, clear of its props", function()
-		for _, id in STOPS do
+	it("stands a walk-in's stop on its door leg's porch end", function()
+		local doors = 0
+		for _, door in Paths.DOORS do
+			if table.find(Routes.STOP_IDS, door.id) then
+				doors += 1
+				local p = Routes.stop(door.id)
+				expect(p.x == door.start.x and p.z == door.start.z).toBe(true)
+			end
+		end
+		expect(doors >= 12).toBe(true)
+	end)
+	it("stands an open site's stop at the network point nearest its pad's middle", function()
+		for _, id in Routes.STOP_IDS do
 			local site = byId[id]
 			if site and not Sites.shellKind(id) then
-				local p = Routes.stop(id)
-				local hx, hz = Sites.halves(site)
-				expect(math.abs(p.x - site.x) <= hx and math.abs(p.z - site.z) <= hz).toBe(true)
-				for _, prop in Props.at(id) do
-					local px, pz = Props.halves(prop)
-					expect(math.abs(p.x - prop.x) > px + 1 or math.abs(p.z - prop.z) > pz + 1).toBe(true)
+				local nearest = math.huge
+				for _, s in Paths.BUILT do
+					nearest = math.min(nearest, Paths.pointToSegment(site.x, site.z, s.a, s.b))
 				end
+				expect(dist(Routes.stop(id), site)).toBeCloseTo(nearest, 1e-6)
 			end
 		end
 	end)
@@ -308,25 +319,16 @@ describe("Routes.between", function()
 			end
 		end
 	end)
-	-- Sampled a terrain voxel (Heightmap.GRID) apart: TerrainBuilder smooths any step within one.
-	it("leaves the built strips only on ground a camper can walk", function()
-		expect(Routes.MAX_GRADE <= 1).toBe(true)
+	it("walks every leg along a built strip, never across open ground", function()
 		for _, r in allRoutes() do
 			for _, l in legs(r.route) do
 				if not alongStrip(l[1], l[2]) then
-					local pts = samples(l[1], l[2], Heightmap.GRID)
-					for k = 1, #pts - 1 do
-						local a, b = pts[k], pts[k + 1]
-						local rise = math.abs(Heightmap.height(a.x, a.z) - Heightmap.height(b.x, b.z))
-						if rise / dist(a, b) > Routes.MAX_GRADE + 1e-9 then
-							error(`{r.from} -> {r.to}: {rise} rise at {a.x}, {a.z}`)
-						end
-					end
+					error(`{r.from} -> {r.to}: {l[1].x},{l[1].z} -> {l[2].x},{l[2].z} leaves the paths`)
 				end
 			end
 		end
 	end)
-	it("walks at most 1.85 times the straight line between the drop-off, main street and terrace 1 stops", function()
+	it("walks at most 7 times the straight line between the drop-off, main street and terrace 1 stops", function()
 		local common: { [string]: boolean } = {
 			[Routes.DROP_OFF] = true,
 			mess_hall = true,
@@ -341,8 +343,9 @@ describe("Routes.between", function()
 			if common[r.from] and common[r.to] then
 				local straight = dist(Routes.stop(r.from), Routes.stop(r.to))
 				local ratio = Routes.length(r.route) / straight
-				-- 1.85: a walk-in whose door faces away can sit on the straight line (lodge_2 -> lodge_4 walks 1.808).
-				if ratio > 1.85 then
+				-- 7: routes keep to the built network, and lodge 4's front is reached only from the north, round the
+				-- south loop from lodge 3 (lodge_4 -> lodge_3 walks 6.80).
+				if ratio > 7 then
 					error(`{r.from} -> {r.to}: {ratio} times the straight line`)
 				end
 			end
@@ -390,5 +393,206 @@ describe("Routes.nearest and Routes.from", function()
 				expect(inDoorway(shell, at)).toBe(true)
 			end
 		end
+	end)
+end)
+
+-- The point `out` studs straight out of a walk-in's door, where CampService stands a camper at it.
+local function doorFront(id: string, out: number): Point
+	local site = byId[id]
+	local shell = Scale.BUILDINGS[assert(Sites.shellKind(id))]
+	local yaw = site.yaw or 0
+	local reach = shell.depth / 2 + Scale.WALL + out
+	return { x = site.x - math.sin(yaw) * reach, z = site.z - math.cos(yaw) * reach }
+end
+
+local function shellOf(id: string): Shell
+	for _, s in SHELLS do
+		if s.id == id then
+			return s
+		end
+	end
+	error(`no shell {id}`)
+end
+
+-- Real walks CampService sends campers on: from, to, the destination site's stop (nil: none), and the network length
+-- they are held to (the stop-to-stop route plus the two straight hops onto and off it).
+type Walk = { name: string, from: Point, to: Point, site: string?, base: number }
+local function walks(): { Walk }
+	local drop = Routes.stop(Routes.DROP_OFF)
+	local hall = doorFront("mess_hall", 4)
+	local ring = { x = byId.campfire_ring.x + 5, z = byId.campfire_ring.z }
+	local lodge = doorFront("lodge_1", 4)
+	-- The first dry ground on the dock's line north of its site, where a camper walks down to it.
+	local dock = { x = byId.waterfront_dock.x, z = byId.waterfront_dock.z }
+	while Heightmap.water(dock.x, dock.z) ~= nil do
+		dock.z += 1
+	end
+	local toDock = Routes.from(dock.x, dock.z, "lodge_1")
+	return {
+		{
+			name = "drop-off -> mess hall door",
+			from = drop,
+			to = hall,
+			site = "mess_hall",
+			base = Routes.length(Routes.between(Routes.DROP_OFF, "mess_hall")) + dist(Routes.stop("mess_hall"), hall),
+		},
+		{
+			name = "mess hall door -> campfire ring",
+			from = hall,
+			to = ring,
+			site = "campfire_ring",
+			base = dist(hall, Routes.stop("mess_hall"))
+				+ Routes.length(Routes.between("mess_hall", "campfire_ring"))
+				+ dist(Routes.stop("campfire_ring"), ring),
+		},
+		{
+			name = "lodge 1 door -> waterfront dock",
+			from = lodge,
+			to = dock,
+			site = nil,
+			base = dist(lodge, Routes.stop("lodge_1")) + Routes.length(toDock) + dist(toDock[1], dock),
+		},
+	}
+end
+
+describe("Routes.path", function()
+	it("starts where the camper stands and ends on the target spot", function()
+		for _, w in walks() do
+			local path = Routes.path(w.from.x, w.from.z, w.to.x, w.to.z, w.site)
+			expect(#path >= 3).toBe(true)
+			expect(path[1].x == w.from.x and path[1].z == w.from.z).toBe(true)
+			expect(path[#path].x == w.to.x and path[#path].z == w.to.z).toBe(true)
+		end
+	end)
+	it("keeps every waypoint at least a stud from the one before", function()
+		for _, w in walks() do
+			for _, l in legs(Routes.path(w.from.x, w.from.z, w.to.x, w.to.z, w.site)) do
+				if dist(l[1], l[2]) < 1 then
+					error(`{w.name}: a {dist(l[1], l[2])} leg`)
+				end
+			end
+		end
+	end)
+	it("walks the built paths between the two end hops", function()
+		for _, w in walks() do
+			local path = Routes.path(w.from.x, w.from.z, w.to.x, w.to.z, w.site)
+			for i = 2, #path - 1 do
+				if not onStrip(path[i]) then
+					error(`{w.name}: waypoint {path[i].x}, {path[i].z} is off the paths`)
+				end
+			end
+		end
+	end)
+	-- The real walks between sites, from and to each site's own stop and a spot on it (a walk-in's door front; on an
+	-- open site's pad, 10 studs in from where its trail meets it): the hop onto the network and the hop off it are each
+	-- at most 20 studs. A big pad's middle is further: the trail ends on its edge (the campfire ring's 30, the tennis
+	-- court's 41).
+	it("hops at most 20 studs onto the network and off it between real sites", function()
+		local function isStop(id: string): boolean
+			return table.find(Routes.STOP_IDS, id) ~= nil
+		end
+		local function spots(id: string): { Point }
+			local site = byId[id]
+			if site == nil then
+				return { Routes.stop(id) }
+			elseif Sites.shellKind(id) then
+				return { Routes.stop(id), doorFront(id, 4) }
+			end
+			local nearest, best = math.huge, nil :: Point?
+			for _, s in Paths.BUILT do
+				local d = Paths.pointToSegment(site.x, site.z, s.a, s.b)
+				if d < nearest then
+					local t = math.clamp(
+						((site.x - s.a.x) * (s.b.x - s.a.x) + (site.z - s.a.z) * (s.b.z - s.a.z))
+							/ ((s.b.x - s.a.x) ^ 2 + (s.b.z - s.a.z) ^ 2),
+						0,
+						1
+					)
+					nearest, best = d, { x = s.a.x + (s.b.x - s.a.x) * t, z = s.a.z + (s.b.z - s.a.z) * t }
+				end
+			end
+			local edge = best :: Point
+			local k = math.min(1, 10 / math.max(nearest, 1e-9))
+			local onPad = { x = edge.x + (site.x - edge.x) * k, z = edge.z + (site.z - edge.z) * k }
+			return if isStop(id) then { Routes.stop(id), onPad } else { onPad }
+		end
+		local real = {
+			{ Routes.DROP_OFF, "mess_hall" },
+			{ "flagpole_green", "arts_crafts" },
+			{ "mess_hall", "campfire_ring" },
+			{ "lodge_1", "cabin_8" },
+			{ "camp_office", "tennis_court" },
+		}
+		for _, pair in real do
+			for _, a in spots(pair[1]) do
+				for _, b in spots(pair[2]) do
+					local path = Routes.path(a.x, a.z, b.x, b.z, if isStop(pair[2]) then pair[2] else nil)
+					local first, last = dist(path[1], path[2]), dist(path[#path - 1], path[#path])
+					if first > 20 or last > 20 then
+						error(`{pair[1]} -> {pair[2]}: hops {first} on and {last} off`)
+					end
+					for i = 2, #path - 1 do
+						if not onStrip(path[i]) then
+							error(`{pair[1]} -> {pair[2]}: waypoint {path[i].x}, {path[i].z} is off the paths`)
+						end
+					end
+				end
+			end
+		end
+	end)
+	it("walks at most 1.6 times the stop-to-stop route plus the end hops", function()
+		for _, w in walks() do
+			local ratio = Routes.length(Routes.path(w.from.x, w.from.z, w.to.x, w.to.z, w.site)) / w.base
+			if ratio >= 1.6 then
+				error(`{w.name}: {ratio} times the network route`)
+			end
+		end
+	end)
+	it("stops at a walk-in's door instead of walking in and back out", function()
+		for _, out in { 3, 4.5, 6 } do
+			local front = doorFront("mess_hall", out)
+			local path = Routes.path(Paths.DROP_OFF.x, Paths.DROP_OFF.z, front.x, front.z, "mess_hall")
+			for _, p in path do
+				expect(inside(shellOf("mess_hall"), p)).toBe(false)
+			end
+		end
+	end)
+	it("never starts by walking back to the node behind a camper already on the leg", function()
+		local route = Routes.between(Routes.DROP_OFF, "cabin_8")
+		for i = 1, #route - 1 do
+			local a, b = route[i], route[i + 1]
+			if dist(a, b) >= 6 then
+				local mid = { x = (a.x + b.x) / 2, z = (a.z + b.z) / 2 }
+				local path = Routes.path(mid.x, mid.z, route[#route].x, route[#route].z, "cabin_8")
+				if path[2].x == a.x and path[2].z == a.z then
+					error(`from the middle of leg {i}: walks back to {a.x}, {a.z}`)
+				end
+			end
+		end
+	end)
+	it("with no site, walks the network to the point on it nearest the target, then straight off it", function()
+		local woods = { x = 130, z = 90 }
+		for _, s in SHELLS do
+			expect(inside(s, woods)).toBe(false)
+		end
+		local path = Routes.path(Paths.DROP_OFF.x, Paths.DROP_OFF.z, woods.x, woods.z)
+		local nearest = math.huge
+		for _, s in Paths.BUILT do
+			nearest = math.min(nearest, Paths.pointToSegment(woods.x, woods.z, s.a, s.b))
+		end
+		expect(onStrip(path[#path - 1])).toBe(true)
+		expect(dist(path[#path - 1], woods)).toBeCloseTo(nearest, 1e-6)
+		expect(path[#path].x == woods.x and path[#path].z == woods.z).toBe(true)
+	end)
+	it("is just the two points for a step shorter than a stud, and the one point to itself", function()
+		local p = Routes.path(10, 120, 10.5, 120)
+		expect(#p).toBe(2)
+		expect(p[2].x).toBe(10.5)
+		expect(#Routes.path(10, 120, 10, 120)).toBe(1)
+	end)
+	it("rejects an unknown site", function()
+		expect(function()
+			Routes.path(0, 120, 0, 100, "nowhere")
+		end).toThrow("no stop")
 	end)
 end)
