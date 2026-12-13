@@ -435,6 +435,18 @@ describe("Paths: the network", function()
 		expect(flights >= 6).toBe(true)
 	end)
 
+	-- CampBuilder builds every stairs leg as a flight (Greybox.stairs needs a rise) and the terrain paints no flight.
+	it("climbs at least half a step on every stairs flight", function()
+		for i, s in Paths.BUILT do
+			if s.kind == "stairs" then
+				local rise = math.abs(Heightmap.height(s.b.x, s.b.z) - Heightmap.height(s.a.x, s.a.z))
+				if rise < Scale.STEP_RISE / 2 then
+					error(`flight {i} ({name(s)}) climbs only {rise}`)
+				end
+			end
+		end
+	end)
+
 	-- A flight's built run passes the high end when the steps need more run than the segment has.
 	it("keeps every stair step out of the walk-in shells and its centreline out of their footprints", function()
 		for i, s in Paths.BUILT do
@@ -654,6 +666,23 @@ describe("Paths.surface and Paths.raster", function()
 		end
 		expect(count > 0).toBe(true)
 	end)
+
+	it(
+		"names a terrain material for every kind raster() marks: trails ground, streets cobbles, drives and road asphalt",
+		function()
+			expect(Paths.MATERIAL.path).toBe("Ground")
+			expect(Paths.MATERIAL.street).toBe("Cobblestone")
+			expect(Paths.MATERIAL.drive).toBe("Asphalt")
+			expect(Paths.MATERIAL.road).toBe("Asphalt")
+			-- a flight is a built part: no column paints as stairs
+			expect(Paths.MATERIAL.stairs).toBe(nil)
+			for key, kind in raster() do
+				if Paths.MATERIAL[kind] == nil then
+					error(`column {key} rasters {kind}, which names no material`)
+				end
+			end
+		end
+	)
 
 	it("paints every leg's centreline end to end: no unpainted column along any built strip", function()
 		for li, s in Paths.BUILT do

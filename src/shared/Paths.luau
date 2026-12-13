@@ -3,7 +3,8 @@
 -- loop, main street and every trail. No line enters a walk-in building: each trail passes in front of the doors and
 -- round the buildings, a short door leg runs from every walk-in's porch out to it, and each open site's trail ends on
 -- its pad's edge. A "stairs" segment is a flight of Greybox.stairs: its rise over its length stays within the 1:2 step
--- slope. CampBuilder builds exactly these segments (BUILT is SEGMENTS).
+-- slope. CampBuilder builds exactly these segments (BUILT is SEGMENTS): the flights as parts, every other leg painted
+-- into the terrain (raster, MATERIAL).
 
 local Scale = require("./Scale")
 local Sites = require("./Sites")
@@ -283,10 +284,16 @@ end
 
 local built = segments
 
--- What a terrain painter paints ------------------------------------------------------------------------------------
--- The ground under every built strip takes its kind's material; a stairs flight is a built part and paints nothing.
+-- What the terrain paints ------------------------------------------------------------------------------------------
+-- The walkable network is painted into the terrain: every leg's columns take its kind's material; a stairs flight is
+-- a built part and paints nothing.
 
 export type Grid = { size: number, xHalf: number, zMin: number, zMax: number }
+
+-- The terrain material (an Enum.Material name) each painted kind's columns take.
+Paths.MATERIAL = table.freeze({ path = "Ground", street = "Cobblestone", drive = "Asphalt", road = "Asphalt" }) :: {
+	[string]: string,
+}
 
 -- Which kind wins where strips overlap: the widest, most important one.
 local RANK: { [string]: number } = { road = 4, drive = 3, street = 2, path = 1 }
