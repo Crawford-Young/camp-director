@@ -1,10 +1,23 @@
 --!strict
 local Harness = require("./harness")
 local Boundary = require("../src/shared/Boundary")
+local Heightmap = require("../src/shared/Heightmap")
 local MissingRules = require("../src/shared/MissingRules")
+local Paths = require("../src/shared/Paths")
+local Scale = require("../src/shared/Scale")
 local Sites = require("../src/shared/Sites")
 
 local describe, it, expect = Harness.describe, Harness.it, Harness.expect
+
+-- Distance from (x, z) to the nearest fence edge.
+local function fenceDistance(x: number, z: number): number
+	local poly = Boundary.POLYGON
+	local best = math.huge
+	for i, a in poly do
+		best = math.min(best, Paths.pointToSegment(x, z, a, poly[i % #poly + 1]))
+	end
+	return best
+end
 
 describe("MissingRules constants", function()
 	it("exposes the tuned values", function()
@@ -60,10 +73,135 @@ describe("MissingRules.isOutside", function()
 		expect(MissingRules.isOutside(Sites.CABINS[12].x, Sites.CABINS[12].z)).toBe(false)
 		expect(MissingRules.isOutside(-200, 0)).toBe(false)
 	end)
-	it("is exactly the negation of Boundary.inside", function()
-		for x = -260, 260, 20 do
-			for z = -360, 360, 20 do
-				expect(MissingRules.isOutside(x, z)).toBe(not Boundary.inside(x, z))
+	it("is outside the boundary by more than OUTSIDE_MARGIN", function()
+		expect(MissingRules.OUTSIDE_MARGIN > 0 and MissingRules.OUTSIDE_MARGIN <= 6).toBe(true)
+		for x = -260, 260, 4 do
+			for z = -360, 360, 4 do
+				local expected = not Boundary.inside(x, z) and fenceDistance(x, z) > MissingRules.OUTSIDE_MARGIN
+				expect(MissingRules.isOutside(x, z)).toBe(expected)
+			end
+		end
+	end)
+	it("is false just past the fence, within the margin", function()
+		-- The fence's east edge runs x = 202 from z -210 to 145.
+		local m = MissingRules.OUTSIDE_MARGIN
+		expect(MissingRules.isOutside(202 + m / 2, 0)).toBe(false)
+		expect(MissingRules.isOutside(202 + m + 0.5, 0)).toBe(true)
+	end)
+end)
+
+describe("MissingRules.hideouts", function()
+	local function hideouts(): { Sites.Point }
+		return MissingRules.hideouts()
+	end
+	it("is 8 to 12 spots, the same each call", function()
+		local spots = hideouts()
+		expect(#spots >= 8 and #spots <= 12).toBe(true)
+		expect(MissingRules.hideouts()).toBe(spots)
+		expect(table.isfrozen(spots)).toBe(true)
+	end)
+	it("stands each 25 to 90 studs outside the fence, inside the terrain's edges less 40", function()
+		for _, h in hideouts() do
+			expect(Boundary.inside(h.x, h.z)).toBe(false)
+			local d = fenceDistance(h.x, h.z)
+			if d < 25 or d > 90 then
+				error(`hideout {h.x}, {h.z} is {d} from the fence`)
+			end
+			expect(math.abs(h.x) <= Heightmap.X_HALF - 40).toBe(true)
+			expect(h.z >= Heightmap.Z_MIN + 40 and h.z <= Heightmap.Z_MAX - 40).toBe(true)
+		end
+	end)
+	it("stands each on dry ground a player can walk", function()
+		for _, h in hideouts() do
+			expect(Heightmap.water(h.x, h.z)).toBe(nil)
+			local y = Heightmap.height(h.x, h.z)
+			for k = 0, 7 do
+				local a = k * math.pi / 4
+				local x, z = h.x + math.cos(a) * 4, h.z + math.sin(a) * 4
+				expect(Heightmap.water(x, z)).toBe(nil)
+				local grade = math.abs(Heightmap.height(x, z) - y) / 4
+				if grade >= Scale.WALK_GRADE_MAX then
+					error(`hideout {h.x}, {h.z} has a {grade} grade`)
+				end
+			end
+		end
+	end)
+	it("keeps each at least 60 from every other", function()
+		for i, a in hideouts() do
+			for j, b in hideouts() do
+				if i < j and math.sqrt((a.x - b.x) ^ 2 + (a.z - b.z) ^ 2) < 60 then
+					error(`hideouts {i} and {j} are within 60`)
+				end
+			end
+		end
+	end)
+	it("spreads them round the camp: no gap of more than 120 degrees between neighbours", function()
+		local cx, cz = 0, 0
+		for _, p in Boundary.POLYGON do
+			cx += p.x / #Boundary.POLYGON
+			cz += p.z / #Boundary.POLYGON
+		end
+		local angles = {}
+		for _, h in hideouts() do
+			table.insert(angles, math.atan2(h.z - cz, h.x - cx))
+		end
+		table.sort(angles)
+		local widest = angles[1] + 2 * math.pi - angles[#angles]
+		for i = 2, #angles do
+			widest = math.max(widest, angles[i] - angles[i - 1])
+		end
+		expect(widest <= math.rad(120)).toBe(true)
+	end)
+end)
+
+describe("MissingRules.exitFor", function()
+	local starts: { Sites.Point } = { Sites.SPAWN, Paths.DROP_OFF }
+	for _, p in Sites.ACTIVITIES do
+		table.insert(starts, p)
+	end
+	for _, p in Sites.CABINS do
+		table.insert(starts, p)
+	end
+	it("walks from a point in camp to the hideout on dry ground, in legs of at most 60", function()
+		for _, h in MissingRules.hideouts() do
+			for _, s in starts do
+				local route = MissingRules.exitFor(s.x, s.z, h)
+				expect(#route >= 1).toBe(true)
+				local last = route[#route]
+				expect(last.x == h.x and last.z == h.z).toBe(true)
+				local prev = s
+				for _, p in route do
+					local d = math.sqrt((p.x - prev.x) ^ 2 + (p.z - prev.z) ^ 2)
+					if d > 60 then
+						error(`a {d} leg from {s.x}, {s.z}`)
+					end
+					local n = math.max(1, math.ceil(d))
+					for k = 0, n do
+						local x, z = prev.x + (p.x - prev.x) * k / n, prev.z + (p.z - prev.z) * k / n
+						if Heightmap.water(x, z) ~= nil then
+							error(`wet at {x}, {z} from {s.x}, {s.z} to {h.x}, {h.z}`)
+						end
+					end
+					prev = p
+				end
+			end
+		end
+	end)
+	it("goes straight-ish: at most 9 times the straight line", function()
+		for _, h in MissingRules.hideouts() do
+			for _, s in starts do
+				local route = MissingRules.exitFor(s.x, s.z, h)
+				local walked, prev = 0, s
+				for _, p in route do
+					walked += math.sqrt((p.x - prev.x) ^ 2 + (p.z - prev.z) ^ 2)
+					prev = p
+				end
+				local straight = math.sqrt((h.x - s.x) ^ 2 + (h.z - s.z) ^ 2)
+				-- 9, not 1.6: the creek splits the valley south of z -245 with no dry crossing, so a hideout across
+				-- it is reached round the creek's north end (worst: snack shack -> -112, 232 walks 8.59 times).
+				if walked > 9 * straight then
+					error(`{walked} walked for {straight} from {s.x}, {s.z} to {h.x}, {h.z}`)
+				end
 			end
 		end
 	end)
