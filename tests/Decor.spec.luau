@@ -7,12 +7,13 @@ local Lots = require("../src/shared/Lots")
 local Paths = require("../src/shared/Paths")
 local Scale = require("../src/shared/Scale")
 local Sites = require("../src/shared/Sites")
+local Waterfront = require("../src/shared/Waterfront")
 local WorldArt = require("../src/shared/WorldArt")
 
 local describe, it, expect = Harness.describe, Harness.it, Harness.expect
 
 local PORCH_DEPTH, PORCH_EXTRA = 5, 4 -- Greybox.exterior's porch deck: 5 deep, the door's width + 4 wide
-local TERRACE_JUNCTION = { x = -1, z = 43 } -- where the terrace 1 trail leaves main street (Paths' links)
+local TERRACE_JUNCTION = { x = 44, z = 47 } -- where the terrace 1 trail leaves main street's corridor (Paths)
 
 local function site(id: string): Sites.Site
 	for _, s in Sites.all() do
@@ -158,13 +159,30 @@ describe("Decor: every prop", function()
 		for _, e in Decor.ALL do
 			for _, p in outline(e) do
 				for _, b in BUILDINGS do
-					if p[1] > b.xMin and p[1] < b.xMax and p[2] > b.zMin and p[2] < b.zMax then
+					-- Named exception: a shell's own prop (the bell post) is held to the walls and the porch deck by
+					-- its own spec, since the mess hall's front has no room past a full-width porch band.
+					if e.site ~= b.id and p[1] > b.xMin and p[1] < b.xMax and p[2] > b.zMin and p[2] < b.zMax then
 						error(`a {e.kind} at ({e.x}, {e.z}) stands in {b.id}'s walls or porch`)
 					end
 				end
 			end
 		end
 	end)
+
+	it(
+		"stands clear of every waterfront part (the canoe rack sits off the dock's pad, beside the shore trail)",
+		function()
+			for _, e in Decor.ALL do
+				for _, p in outline(e) do
+					for _, w in Waterfront.PARTS do
+						if math.abs(p[1] - w.cx) < w.sx / 2 and math.abs(p[2] - w.cz) < w.sz / 2 then
+							error(`a {e.kind} at ({e.x}, {e.z}) stands in {w.piece}'s {w.name}`)
+						end
+					end
+				end
+			end
+		end
+	)
 
 	it("stands off every other open-air site's pad but the green's (a for-sale sign off its own lot's too)", function()
 		for _, e in Decor.ALL do
@@ -258,30 +276,39 @@ describe("Decor: the campfire", function()
 end)
 
 describe("Decor: the bell post", function()
-	it("stands one beside the mess hall door, 6 clear of the porch's side, built with the hall", function()
-		local bells = ofKind("bellPost")
-		expect(#bells).toBe(1)
-		local bell, hall = bells[1], site("mess_hall")
-		expect(bell.site).toBe("mess_hall")
-		local shell = Scale.BUILDINGS.messHall
-		local yaw = hall.yaw or 0
-		local fx, fz = -math.sin(yaw), -math.cos(yaw) -- out of the door
-		local ax, az = -fz, fx -- along the door wall
-		local porchHalf = Scale.doorSize(shell.door :: Scale.Door).width / 2 + PORCH_EXTRA / 2
-		local face = shell.depth / 2 + Scale.WALL
-		local along, out = math.huge, -math.huge
-		for _, p in outline(bell) do
-			local rx, rz = p[1] - hall.x, p[2] - hall.z
-			along = math.min(along, math.abs(rx * ax + rz * az))
-			out = math.max(out, rx * fx + rz * fz)
+	it(
+		"stands one within 14 of the mess hall door, off every path, outside the walls and porch, with the hall",
+		function()
+			local bells = ofKind("bellPost")
+			expect(#bells).toBe(1)
+			local bell, hall = bells[1], site("mess_hall")
+			expect(bell.site).toBe("mess_hall")
+			local shell = Scale.BUILDINGS.messHall
+			local yaw = hall.yaw or 0
+			local fx, fz = -math.sin(yaw), -math.cos(yaw) -- out of the door
+			local ax, az = -fz, fx -- along the door wall
+			local porchHalf = Scale.doorSize(shell.door :: Scale.Door).width / 2 + PORCH_EXTRA / 2
+			local wallHalf, face = shell.width / 2 + Scale.WALL, shell.depth / 2 + Scale.WALL
+			local near = math.huge
+			for _, p in outline(bell) do
+				local rx, rz = p[1] - hall.x, p[2] - hall.z
+				local along, out = rx * ax + rz * az, rx * fx + rz * fz
+				near = math.min(near, math.sqrt(along * along + (out - face) ^ 2))
+				if math.abs(along) < wallHalf and math.abs(out) < face then
+					error(`the bell post at ({bell.x}, {bell.z}) stands in the mess hall's walls`)
+				end
+				if math.abs(along) < porchHalf and out > face and out < face + PORCH_DEPTH then
+					error(`the bell post at ({bell.x}, {bell.z}) stands on the mess hall's porch`)
+				end
+				if nearestStrip(p[1], p[2]) < 1 then
+					error(`the bell post at ({bell.x}, {bell.z}) stands within 1 of a path`)
+				end
+			end
+			if near > 14 then
+				error(`the bell post's near edge is {near} from the mess hall door, not within 14`)
+			end
 		end
-		if along < porchHalf + 6 - 1e-6 or along > porchHalf + 8 then
-			error(`the bell post's near edge is {along - porchHalf} beside the porch, not 6 to 8`)
-		end
-		if out > face + PORCH_DEPTH + 12 then
-			error(`the bell post stands {out - face} out of the door wall`)
-		end
-	end)
+	)
 end)
 
 describe("Decor: trail maps", function()
@@ -305,11 +332,16 @@ describe("Decor: trail maps", function()
 end)
 
 describe("Decor: lamp posts", function()
-	-- The main trails lit besides main street and the drive, as runs of Paths segments' end points.
-	local TRAILS: { [string]: { { number } } } = {
-		terrace = { { -1, 43 }, { 40, 43 }, { 40, 62 }, { 58, 50 }, { 66, 42 } },
-		dock = { { -24, 4 }, { -38, 2 }, { -44, -55 } },
-		campfire = { { -2, 15 }, { 0, -33 } },
+	-- The main trails lit besides main street and the drive, as runs of Paths segments' end points: the terrace 1
+	-- trails to the lodges, the waterfront trail past the dock and the campfire ring's trail.
+	local TRAILS: { [string]: { { { number } } } } = {
+		terrace = {
+			{ { 44, 66 }, { 70, 66 }, { 92, 66 }, { 102, 57 }, { 112, 55 } },
+			{ { 44, 47 }, { 44, 25 }, { 48, 21 }, { 82, 21 } },
+			{ { 44, 25 }, { 43, -4 }, { 47, -8 }, { 64, -8 } },
+		},
+		dock = { { { -24, 4 }, { -34, 2 }, { -39, -4 }, { -42, -55 } } },
+		campfire = { { { -2, 17 }, { 0, -3 } } },
 	}
 
 	-- How far (x, z) stands past the edge of the Paths segment from a to b.
@@ -359,12 +391,15 @@ describe("Decor: lamp posts", function()
 					break
 				end
 			end
-			for name, pts in TRAILS do
-				for i = 1, #pts - 1 do
-					if offSegment(e.x, e.z, pts[i], pts[i + 1]) <= 4 then
-						by[name] += 1
-						break
+			for name, runs in TRAILS do
+				local lit = false
+				for _, pts in runs do
+					for i = 1, #pts - 1 do
+						lit = lit or offSegment(e.x, e.z, pts[i], pts[i + 1]) <= 4
 					end
+				end
+				if lit then
+					by[name] += 1
 				end
 			end
 		end

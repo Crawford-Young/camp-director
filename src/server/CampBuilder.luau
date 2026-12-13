@@ -821,7 +821,6 @@ local OPEN_SITES: { [string]: (Site, Instance) -> () } = {
 	entrance_arch = entranceArch,
 	parking_bay = parkingBay,
 	welcome_bridge = bridgeDeck,
-	creek_bridge_upper = bridgeDeck,
 	flagpole_green = flagpoleGreen,
 	campfire_ring = campfireRing,
 	soccer_pitch = soccerPitch,

@@ -43,7 +43,6 @@ local FIXED = {
 	"parking_bay",
 	"flagpole_green",
 	"camp_office",
-	"creek_bridge_upper",
 	"welcome_bridge",
 	"waterfront_dock",
 	"high_dive",

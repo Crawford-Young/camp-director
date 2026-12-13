@@ -12,13 +12,13 @@ Campers arrive (paying a fee) up to cabin capacity, pay tuition while they stay,
 
 Nothing is hand-placed: the server builds the world at start (`src/server/CampBuilder.luau`) and prints `[World] built in … s`.
 
-The layout is the transcribed valley dataset (`valley_sites.json`, embedded as literals in `Sites`, `Heightmap` and `Paths`). The pure modules in `src/shared/`:
+The layout is the transcribed valley dataset (`valley_sites.json`, embedded as literals in `Sites` and `Heightmap`; the path network is hand-authored in `Paths`). The pure modules in `src/shared/`:
 
 - `Scale`: a person's scale in studs: doors, rooms, path widths, steps, the walk grade; the full camp (106 people) and what each site must hold, the mess hall sized from it.
 - `Sites`: every site's id, dataset label and display name (what signs and labels show), position, pad height and size, and the door's facing.
 - `Heightmap`: the one height function: terraced valley, flat pads and door aprons, path profiles, the lake and the creek. `TerrainBuilder` writes it to Terrain.
 - `Boundary`: the camp fence polygon.
-- `Paths`: the trail network, and what gets built: cut out of the walk-in shells, ended at prop sites, a stub to every door (lodge 2's and cabin 8's end in a flight to the next terrace); `surface`/`raster` name the strip kind over a point or every terrain column, for a terrain painter.
+- `Paths`: the trail network, hand-authored as waypoint polylines and built as one connected network from the drop-off: main street, the drive, the trails and stair flights, a door leg to every walk-in (lodge 2's and cabin 8's end in a flight to the next terrace); `surface`/`raster` name the strip kind over a point or every terrain column, for a terrain painter.
 - `Routes`: the walk graph campers follow between their stops (the built strips plus dry, walkable links clear of every shell and prop), Dijkstra's shortest routes between stops, cached.
 - `MissingRules`: when a camper counts as missing (more than 6 past the fence, or unhappy and unsupervised), supervision slots, the wander roll and rescue range; 10 hideouts 25 to 90 outside the fence and each camper's dry exit route to one.
 - `Greybox`: part lists for walk-in buildings (a 4 x 4 window on a sill 4 up per 10 studs of each side wall, walled up where furniture taller than the sill stands against it, none in the door wall, a lined ceiling and its warm ceiling lights), open pavilions and stair flights.
@@ -26,10 +26,10 @@ The layout is the transcribed valley dataset (`valley_sites.json`, embedded as l
 - `Furniture`: the furniture inside each walk-in shell, in the building's frame: the mess hall's picnic tables (18, 3 rows of 3 a side, 108 seats in a 59 x 45.8 hall) and counter, log double bunks in lodges (8 for 16: 3 a side wall, 2 on the back wall) and cabins (a double and a single on the back wall), the arts & crafts pavilion's 4 picnic tables seating 24, the snack shack's serving counter, the office's desk and three chairs, and the washhouse's stall partitions and sink counter; every seat and mattress a named spot.
 - `Waterfront`: the H-dock, swim raft and canoe rack, the three-level high dive, the water blob and the waterslide, as boxes, stair flights, landing points and the chute's line; 7 clear over every step and landing.
 - `Lots`: which sites are purchasable, and each empty lot's outline and for-sale sign.
-- `Decor`: where the prop meshes stand: a for-sale sign by every lot facing its trail, the campfire, a bell post beside the mess hall door, a trail map at the drop-off and one at the terrace trail, lamp posts along main street, the drive and the trails to the lodges, the waterfront and the campfire ring (14 to 24, about 36 apart, at least 25), each 1 off every path, out of every building and porch, on dry ground.
+- `Decor`: where the prop meshes stand: a for-sale sign by every lot facing its trail, the campfire, a bell post beside the mess hall door, a trail map at the drop-off and one at the terrace trail, lamp posts along main street, the drive and the trails to the lodges, the waterfront and the campfire ring (14 to 24, about 36 apart, at least 25), each 1 off every path, out of every building and porch and every waterfront part, on dry ground.
 - `Scatter`, `WorldArt`: where trees and rocks go (4 clear of every site pad, waterfront part, prop and built path), and their mesh IDs; the picnic table, bunk and camp prop mesh IDs with their as-generated sizes (and each prop's scale).
 
-A camp starts as the fixed camp (office, washhouse, waterfront, bridges, stairs) plus every purchasable site (activities, lodges, cabins) as an empty lot; buying one builds it. Things stand on the ground through `CampBuilder.ground(site)`.
+A camp starts as the fixed camp (office, washhouse, waterfront, the footbridge, stairs) plus every purchasable site (activities, lodges, cabins) as an empty lot; buying one builds it. Things stand on the ground through `CampBuilder.ground(site)`.
 
 - **Scenery**: trees and rocks scatter over the slopes from the mesh IDs in `Shared.WorldArt`. To add one, generate a mesh in Studio with the prompt `WorldArt.prompt(subject)` gives (subjects in `WorldArt.SUBJECTS`) and paste the returned ID into `WorldArt.TREES` or `WorldArt.ROCKS`. Empty lists place nothing.
 - **Furnishings**: each building's furniture stands as boxes at once, with an invisible `Seat` on every seat and mattress spot; the picnic table and bunk meshes (`WorldArt.FURNITURE`) load once per server in their own thread and replace the boxes, scaled to the layout's footprint; a failed load keeps the boxes.
