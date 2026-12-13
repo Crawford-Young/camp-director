@@ -450,4 +450,76 @@ end
 Paths.BUILT = table.freeze(built)
 Paths.DOORS = table.freeze(doors)
 
+-- What a terrain painter paints ------------------------------------------------------------------------------------
+-- The ground under every built strip takes its kind's material; a stairs flight is a built part and paints nothing.
+
+export type Grid = { size: number, xHalf: number, zMin: number, zMax: number }
+
+-- Which kind wins where strips overlap: the widest, most important one.
+local RANK: { [string]: number } = { road = 4, drive = 3, street = 2, path = 1 }
+local PAINT_PAST = 1 -- a column is painted when its centre is within a strip's half width plus this
+
+-- The kind of strip covering (x, z): within half its width of its centreline, the highest RANK winning.
+function Paths.surface(x: number, z: number): Kind?
+	local best: Kind?, bestRank = nil, 0
+	for _, s in built do
+		local rank = RANK[s.kind]
+		if rank and rank > bestRank and pointToSegment(x, z, s.a, s.b) <= s.width / 2 then
+			best, bestRank = s.kind, rank
+		end
+	end
+	return best
+end
+
+-- The key raster() files column (i, k) under: i counts columns along x from 1, k along z.
+function Paths.columnKey(i: number, k: number): number
+	return i * 65536 + k
+end
+
+-- Every grid column whose centre (x = -xHalf + (i - 0.5) * size, z = zMin + (k - 0.5) * size) is within a strip's
+-- half width + PAINT_PAST, by columnKey, with the kind surface() names there (the highest RANK within PAINT_PAST
+-- otherwise). Each strip visits only the columns round it; a column inside a walk-in footprint is never painted.
+function Paths.raster(grid: Grid): { [number]: Kind }
+	local size = grid.size
+	local nx, nz = (2 * grid.xHalf) // size, (grid.zMax - grid.zMin) // size
+	local score: { [number]: number } = {}
+	local out: { [number]: Kind } = {}
+	for _, s in built do
+		local rank = RANK[s.kind]
+		if rank then
+			local reach = s.width / 2 + PAINT_PAST
+			local i0 = math.max(1, math.floor((math.min(s.a.x, s.b.x) - reach + grid.xHalf) / size) + 1)
+			local i1 = math.min(nx, math.floor((math.max(s.a.x, s.b.x) + reach + grid.xHalf) / size) + 1)
+			local k0 = math.max(1, math.floor((math.min(s.a.z, s.b.z) - reach - grid.zMin) / size) + 1)
+			local k1 = math.min(nz, math.floor((math.max(s.a.z, s.b.z) + reach - grid.zMin) / size) + 1)
+			for i = i0, i1 do
+				local x = -grid.xHalf + (i - 0.5) * size
+				for k = k0, k1 do
+					local z = grid.zMin + (k - 0.5) * size
+					local d = pointToSegment(x, z, s.a, s.b)
+					if d <= reach then
+						-- a strip covering the centre outranks every strip that only comes within PAINT_PAST
+						local value = rank + (if d <= s.width / 2 then 10 else 0)
+						local key = Paths.columnKey(i, k)
+						if value > (score[key] or 0) then
+							score[key], out[key] = value, s.kind
+						end
+					end
+				end
+			end
+		end
+	end
+	for key in out do
+		local i, k = key // 65536, key % 65536
+		local x, z = -grid.xHalf + (i - 0.5) * size, grid.zMin + (k - 0.5) * size
+		for _, f in footprints do
+			if x > f.xMin and x < f.xMax and z > f.zMin and z < f.zMax then
+				out[key] = nil
+				break
+			end
+		end
+	end
+	return out
+end
+
 return table.freeze(Paths)
