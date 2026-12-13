@@ -49,13 +49,6 @@ local FLOOR_BAND = { 17.5, 22 }
 local GRID = 4
 -- Idle points stay this far outside a walk-in building's pad, GRID / 2 of it eaten by the jitter.
 local SHELL_MARGIN = 4
--- Missing campers end up in the woods past the fence where it borders the valley floor (never the summit or the
--- terraces): WOODS_REACH studs out, on ground at most WOODS_CLIMB above the floor inside, off the road and the sites.
-local WOODS_REACH = { 8, 40 }
-local WOODS_CLIMB = 16
-local WOODS_CLEARANCE = 6
--- A missing camper heads for the nearest of this many random woods points, so it wanders off from where it was.
-local WOODS_CHOICES = 6
 -- A camper at a walk-in activity stands this far in front of its door; at an open-air one, in this ring around the
 -- middle (between a campfire's pit and its log seats).
 local DOOR_STANDOFF = { 3, 6 }
@@ -112,7 +105,9 @@ type Profile = SaveData.Profile
 type Point = Sites.Point
 type Site = Sites.Site
 
-type CamperState = "walking" | "activity" | "idle" | "returning" | "missing" | "leaving"
+-- "straying": walking out to a hideout, still inside the fence, looking like any walker (no marker, flag or penalty);
+-- it turns "missing" once outside (MissingRules.stage).
+type CamperState = "walking" | "activity" | "idle" | "returning" | "straying" | "missing" | "leaving"
 
 type Camper = {
 	id: string,
@@ -126,6 +121,9 @@ type Camper = {
 	activityId: string?,
 	activityLeft: number,
 	stayLeft: number,
+	-- Why a straying camper left; it is told once the camper turns missing.
+	reason: MissingRules.Reason?,
+	-- "Call back" while straying, "Bring back" while missing.
 	prompt: ProximityPrompt?,
 	marker: BillboardGui?,
 	graceLeft: number,
@@ -308,61 +306,6 @@ local WANDER: { Point } = (function()
 	return out
 end)()
 
--- Whether (x, z) is clear of the road, the drive and every site's pad: woods, not camp infrastructure.
-local function inWoods(x: number, z: number): boolean
-	for _, s in Paths.SEGMENTS do
-		if
-			(s.kind == "road" or s.kind == "drive")
-			and Paths.pointToSegment(x, z, s.a, s.b) <= s.width / 2 + WOODS_CLEARANCE
-		then
-			return false
-		end
-	end
-	for _, site in Sites.flats() do
-		local hx, hz = Sites.halves(site)
-		if math.abs(x - site.x) <= hx + WOODS_CLEARANCE and math.abs(z - site.z) <= hz + WOODS_CLEARANCE then
-			return false
-		end
-	end
-	return true
-end
-
--- Where missing campers end up: GRID-spaced points along every fence edge, stepped WOODS_REACH out where the
--- ground just inside is valley floor, kept where it is outside the fence, dry, a climb a rescuer can make, and woods.
-local WOODS: { Point } = (function()
-	local out: { Point } = {}
-	local poly = Boundary.POLYGON
-	for i, a in poly do
-		local b = poly[i % #poly + 1]
-		local dx, dz = b.x - a.x, b.z - a.z
-		local length = math.sqrt(dx * dx + dz * dz)
-		-- The edge's outward normal: whichever side of its middle is outside the fence.
-		local nx, nz = dz / length, -dx / length
-		if Boundary.inside((a.x + b.x) / 2 + nx, (a.z + b.z) / 2 + nz) then
-			nx, nz = -nx, -nz
-		end
-		for along = GRID / 2, length, GRID do
-			local fx, fz = a.x + dx * along / length, a.z + dz * along / length
-			local floor = Heightmap.height(fx - nx * GRID, fz - nz * GRID)
-			if floor <= FLOOR_BAND[2] then
-				for reach = WOODS_REACH[1], WOODS_REACH[2], GRID do
-					local x, z = fx + nx * reach, fz + nz * reach
-					if
-						not Boundary.inside(x, z)
-						and Heightmap.water(x, z) == nil
-						and Heightmap.height(x, z) <= floor + WOODS_CLIMB
-						and inWoods(x, z)
-					then
-						table.insert(out, { x = x, z = z })
-					end
-				end
-			end
-		end
-	end
-	assert(#out > 0, "no woods beside the valley floor")
-	return out
-end)()
-
 -- A random point of `pool`, jittered within its GRID cell unless the jitter lands in water.
 local function pick(pool: { Point }, rng: Random): Point
 	local p = pool[rng:NextInteger(1, #pool)]
@@ -417,14 +360,12 @@ local function stopWalking(walker: Walker)
 	walker.moving = false
 end
 
--- Walks the walker along the path network (Routes.path) to `target`, through the stop of `siteId` when the
--- destination is a site, its body centre `lift` (default a camper's BODY_Y) above the ground; `moving` stays true
--- until it arrives. A new walk replaces the one in progress.
-local function walkTo(walker: Walker, target: Point, siteId: string?, lift: number?)
+-- Walks the walker from where it stands through `route`'s waypoints after the first (where it stands), its body
+-- centre `lift` (default a camper's BODY_Y) above the ground; `moving` stays true until it arrives. A new walk
+-- replaces the one in progress.
+local function walkAlong(walker: Walker, route: { Point }, lift: number?)
 	stopWalking(walker)
-	local here = walker.root.Position
-	local route = Routes.path(here.X, here.Z, target.x, target.z, siteId)
-	local points = { here }
+	local points = { walker.root.Position }
 	for i = 2, #route do
 		local a, b = route[i - 1], route[i]
 		local n = math.max(1, math.ceil(math.sqrt((b.x - a.x) ^ 2 + (b.z - a.z) ^ 2) / WALK_STEP))
@@ -438,6 +379,13 @@ local function walkTo(walker: Walker, target: Point, siteId: string?, lift: numb
 	end
 	walks[walker] = { points = points, leg = 1, along = 0 }
 	walker.moving = true
+end
+
+-- Walks the walker along the path network (Routes.path) to `target`, through the stop of `siteId` when the
+-- destination is a site (see walkAlong).
+local function walkTo(walker: Walker, target: Point, siteId: string?, lift: number?)
+	local here = walker.root.Position
+	walkAlong(walker, Routes.path(here.X, here.Z, target.x, target.z, siteId), lift)
 end
 
 -- Moves every walker WALK_SPEED * dt along its walk, facing along the leg it is on.
@@ -503,21 +451,6 @@ local function randomIdle(camp: Camp): Point
 	return pick(WANDER, camp.rng)
 end
 
--- The nearest of a few random woods points to `from`; the camper walks the paths to the node nearest it, then
--- straight off them into the woods.
-local function randomInWoods(camp: Camp, from: Vector3): Point
-	local best: Point? = nil
-	local bestDistance = math.huge
-	for _ = 1, WOODS_CHOICES do
-		local p = pick(WOODS, camp.rng)
-		local distance = (p.x - from.X) ^ 2 + (p.z - from.Z) ^ 2
-		if distance < bestDistance then
-			best, bestDistance = p, distance
-		end
-	end
-	return best :: Point
-end
-
 -- Where a camper stands at an activity: in front of a walk-in building's door (never through its wall), or in a
 -- ring around an open-air site's middle.
 local function activitySpot(camp: Camp, id: string): Point
@@ -546,6 +479,7 @@ local function clearMissing(camper: Camper)
 		camper.marker:Destroy()
 		camper.marker = nil
 	end
+	camper.reason = nil
 	camper.model:SetAttribute("Missing", false)
 	camper.model:SetAttribute("Reason", nil)
 end
@@ -561,13 +495,44 @@ local function rescue(camp: Camp, camper: Camper)
 	notify(camp, `{camper.name} is back at camp`)
 end
 
-local function goMissing(camp: Camp, camper: Camper, reason: MissingRules.Reason)
+-- Puts a hold prompt on the camper that only the director can use, from within reach (checked here too, since the
+-- prompt's own range is client-side), and only while the camper is still `state`. Replaces any prompt it had.
+local function directorPrompt(camp: Camp, camper: Camper, action: string, state: CamperState, act: () -> ())
+	if camper.prompt then
+		camper.prompt:Destroy()
+	end
+	local prompt = Instance.new("ProximityPrompt")
+	prompt.ActionText = action
+	prompt.ObjectText = camper.name
+	prompt.HoldDuration = 0.5
+	prompt.MaxActivationDistance = MissingRules.RESCUE_RANGE
+	prompt.RequiresLineOfSight = false
+	prompt.Parent = camper.root
+	prompt.Triggered:Connect(function(by: Player)
+		if by ~= camp.player or camper.state ~= state then
+			return
+		end
+		local character = by.Character
+		local hrp = character and character:FindFirstChild("HumanoidRootPart")
+		if
+			hrp
+			and hrp:IsA("BasePart")
+			and MissingRules.canRescue((hrp.Position - camper.root.Position).Magnitude, MissingRules.RESCUE_RANGE + 4)
+		then
+			act()
+		end
+	end)
+	camper.prompt = prompt
+end
+
+-- A straying camper past the fence: marked, flagged, counted and told, with "Bring back" in place of "Call back". It
+-- keeps walking to its hideout.
+local function goMissing(camp: Camp, camper: Camper)
+	local reason: MissingRules.Reason = camper.reason or "wandered"
 	camper.state = "missing"
-	camper.activityId = nil
 	camper.model:SetAttribute("Missing", true)
 	camper.model:SetAttribute("Reason", reason)
 	setStatus(camper, if reason == "wandered" then "Missing: wandered off" else "Missing: unhappy")
-	walkTo(camper, randomInWoods(camp, camper.root.Position))
 
 	local marker = Instance.new("BillboardGui")
 	marker.Name = "MissingMarker"
@@ -588,29 +553,9 @@ local function goMissing(camp: Camp, camper: Camper, reason: MissingRules.Reason
 	corner.Parent = icon
 	camper.marker = marker
 
-	local prompt = Instance.new("ProximityPrompt")
-	prompt.ActionText = "Bring back"
-	prompt.ObjectText = camper.name
-	prompt.HoldDuration = 0.5
-	prompt.MaxActivationDistance = MissingRules.RESCUE_RANGE
-	prompt.RequiresLineOfSight = false
-	prompt.Parent = camper.root
-	prompt.Triggered:Connect(function(by: Player)
-		if by ~= camp.player or camper.state ~= "missing" then
-			return
-		end
-		local character = by.Character
-		local hrp = character and character:FindFirstChild("HumanoidRootPart")
-		if hrp and hrp:IsA("BasePart") then
-			-- The prompt's own range is client-side; check the distance here too.
-			if
-				MissingRules.canRescue((hrp.Position - camper.root.Position).Magnitude, MissingRules.RESCUE_RANGE + 4)
-			then
-				rescue(camp, camper)
-			end
-		end
+	directorPrompt(camp, camper, "Bring back", "missing", function()
+		rescue(camp, camper)
 	end)
-	camper.prompt = prompt
 
 	notify(
 		camp,
@@ -638,6 +583,7 @@ local function spawnCamper(camp: Camp)
 		activityId = nil,
 		activityLeft = 0,
 		stayLeft = camp.rng:NextNumber(STAY_SECONDS[1], STAY_SECONDS[2]),
+		reason = nil,
 		prompt = nil,
 		marker = nil,
 		graceLeft = 0,
@@ -673,6 +619,31 @@ local function nextStop(camp: Camp, camper: Camper)
 		setStatus(camper, "Bored: nothing to do")
 		walkTo(camper, randomIdle(camp))
 	end
+end
+
+-- A straying camper called back before it got out: topped up, rescue grace, on to its next stop. No penalty, and
+-- no notice beyond a rescue's.
+local function callBack(camp: Camp, camper: Camper)
+	clearMissing(camper)
+	camper.needs = Needs.restore(camper.needs, MissingRules.RETURN_FLOOR)
+	camper.graceLeft = MissingRules.RESCUE_GRACE
+	nextStop(camp, camper)
+	notify(camp, `{camper.name} is back at camp`)
+end
+
+-- Sets the camper walking out to a random hideout (MissingRules.walkOut), its status left as it was: nothing shows
+-- until it is outside (tickCamp). The director can "Call back" a camper they catch on the way.
+local function stray(camp: Camp, camper: Camper, reason: MissingRules.Reason)
+	camper.state = "straying"
+	camper.activityId = nil
+	camper.reason = reason
+	local hideouts = MissingRules.hideouts()
+	local hideout = hideouts[camp.rng:NextInteger(1, #hideouts)]
+	local here = camper.root.Position
+	walkAlong(camper, MissingRules.walkOut(here.X, here.Z, hideout))
+	directorPrompt(camp, camper, "Call back", "straying", function()
+		callBack(camp, camper)
+	end)
 end
 
 -- Camp structures ----------------------------------------------------------------------------
@@ -1114,10 +1085,10 @@ local function tickCamp(camp: Camp, dt: number)
 		camp.arrivalTimer = interval
 	end
 
-	-- Counselors watch the earliest arrivals who are still in camp.
+	-- Counselors watch the earliest arrivals who are still in camp and not slipping away.
 	local order = {}
 	for _, camper in camp.campers do
-		if camper.state ~= "missing" and camper.state ~= "leaving" then
+		if camper.state ~= "missing" and camper.state ~= "leaving" and camper.state ~= "straying" then
 			table.insert(order, camper.id)
 		end
 	end
@@ -1131,6 +1102,16 @@ local function tickCamp(camp: Camp, dt: number)
 		elseif camper.state == "leaving" then
 			if not camper.moving then
 				removeCamper(camp, camper)
+			end
+		elseif camper.state == "straying" then
+			-- Still counted as in camp, with no penalty, until it is past the fence.
+			local at = camper.root.Position
+			if MissingRules.stage(at.X, at.Z) == "outside" then
+				goMissing(camp, camper)
+				missing += 1
+			else
+				present += 1
+				happiness += Needs.happiness(camper.needs)
 			end
 		else
 			local supervised = watched[camper.id] == true
@@ -1164,6 +1145,11 @@ local function tickCamp(camp: Camp, dt: number)
 			then
 				reason = "wandered"
 			end
+			-- Studio only: a camper model's DebugWander = true sends it straying on the next tick.
+			if not reason and camper.model:GetAttribute("DebugWander") == true and RunService:IsStudio() then
+				camper.model:SetAttribute("DebugWander", nil)
+				reason = "wandered"
+			end
 			-- The grace clock starts once the camper is back in camp.
 			if not returning then
 				camper.graceLeft = math.max(camper.graceLeft - dt, 0)
@@ -1171,8 +1157,9 @@ local function tickCamp(camp: Camp, dt: number)
 
 			camper.stayLeft -= dt
 			if reason then
-				goMissing(camp, camper, reason)
-				missing += 1
+				stray(camp, camper, reason)
+				present += 1
+				happiness += Needs.happiness(camper.needs)
 			elseif camper.stayLeft <= 0 then
 				camper.state = "leaving"
 				setStatus(camper, "Going home")

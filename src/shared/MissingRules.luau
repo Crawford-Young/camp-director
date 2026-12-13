@@ -4,6 +4,7 @@
 local Boundary = require("./Boundary")
 local Heightmap = require("./Heightmap")
 local Paths = require("./Paths")
+local Routes = require("./Routes")
 local Scale = require("./Scale")
 local Sites = require("./Sites")
 
@@ -309,6 +310,33 @@ function MissingRules.exitFor(x: number, z: number, hideout: Point): { Point }
 		end
 	end
 	return route
+end
+
+-- A walk out of camp for a camper at (x, z): along the trails (Routes.path) towards the hideout for as long as they
+-- stay in camp, then off them by exitFor. Starts at (x, z), ends at the hideout.
+function MissingRules.walkOut(x: number, z: number, hideout: Point): { Point }
+	local trail = Routes.path(x, z, hideout.x, hideout.z)
+	-- Routes.path ends with a straight hop to the target, and may follow the road out under the arch and back in:
+	-- keep its waypoints up to the first one outside, and let exitFor take a dry way from there.
+	local route: { Point } = { trail[1] }
+	for i = 2, #trail - 1 do
+		if MissingRules.isOutside(trail[i].x, trail[i].z) then
+			break
+		end
+		table.insert(route, trail[i])
+	end
+	local leave = route[#route]
+	for _, p in MissingRules.exitFor(leave.x, leave.z, hideout) do
+		table.insert(route, p)
+	end
+	return route
+end
+
+export type Stage = "inside" | "outside"
+
+-- Where a camper walking out stands: "inside" until it is outside (isOutside), when it counts as missing.
+function MissingRules.stage(x: number, z: number): Stage
+	return if MissingRules.isOutside(x, z) then "outside" else "inside"
 end
 
 -- Seconds a rescued camper cannot wander off by the random roll.
