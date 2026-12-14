@@ -26,6 +26,7 @@ local Routes = require(Shared:WaitForChild("Routes") :: ModuleScript)
 local SaveData = require(Shared:WaitForChild("SaveData") :: ModuleScript)
 local Scale = require(Shared:WaitForChild("Scale") :: ModuleScript)
 local Sites = require(Shared:WaitForChild("Sites") :: ModuleScript)
+local Spots = require(Shared:WaitForChild("Spots") :: ModuleScript)
 local Looks = require(Shared:WaitForChild("Looks") :: ModuleScript)
 
 local CampBuilder = require(script.Parent:WaitForChild("CampBuilder") :: ModuleScript)
@@ -48,10 +49,6 @@ local FLOOR_BAND = { 17.5, 22 }
 local GRID = 4
 -- Idle points stay this far outside a walk-in building's pad, GRID / 2 of it eaten by the jitter.
 local SHELL_MARGIN = 4
--- A camper at a walk-in activity stands this far in front of its door; at an open-air one, in this ring around the
--- middle (between a campfire's pit and its log seats).
-local DOOR_STANDOFF = { 3, 6 }
-local OPEN_RING = { 4, 7 }
 -- A walk-in activity's buy pad sits this far in front of its door; an open-air one's pad and owned banner stand
 -- this far in from the site's +X and -Z edges, clear of CampBuilder's props.
 local PAD_STANDOFF = 4
@@ -119,6 +116,10 @@ type Camper = {
 	prompt: ProximityPrompt?,
 	marker: BillboardGui?,
 	graceLeft: number,
+	-- The standing spot it holds at spotSite (Shared.Spots), from when it sets off for an activity until it sets off
+	-- again; a spot is free while no camper in the camp holds it.
+	spot: Spots.Spot?,
+	spotSite: string?,
 }
 
 -- Anything the walk stepper moves: its body's root part, carried `lift` above the ground along a walk while `moving`.
@@ -338,8 +339,10 @@ local function setStatus(camper: Camper, status: string)
 end
 
 -- A walk in progress: body-centre points on the ground (WALK_STEP apart along each Routes leg), the point it last
--- passed and how far past it, in studs over the ground plan.
-type Walk = { points: { Vector3 }, leg: number, along: number }
+-- passed and how far past it, in studs over the ground plan, and the level direction it turns to on arrival.
+type Walk = { points: { Vector3 }, leg: number, along: number, face: Vector3? }
+-- A raised floor a leg's points stand on where it reaches (Spots.floor of one site): nil off it, on the terrain.
+type Floor = (x: number, z: number) -> number?
 local walks: { [Walker]: Walk } = {}
 
 local function flatDistance(a: Vector3, b: Vector3): number
@@ -361,25 +364,40 @@ local function stopWalking(walker: Walker)
 	setMoving(walker, false)
 end
 
+-- Turns the walker where it stands to face the level direction `face`.
+local function turnTo(walker: Walker, face: Vector3)
+	local at = walker.root.Position
+	walker.root.CFrame = CFrame.lookAt(at, at + face)
+end
+
 -- Walks the walker from where it stands through `route`'s waypoints after the first (where it stands), its root
--- centre its own `lift` above the ground; `moving` stays true until it arrives. A new walk replaces the one in
--- progress (a walker already walking keeps its walk animation playing).
-local function walkAlong(walker: Walker, route: { Point })
+-- centre its own `lift` above the ground; `moving` stays true until it arrives. Leg i (route[i] -> route[i + 1])
+-- stands on raise[i] where that floor reaches, the terrain elsewhere: only the hops into and out of a standing spot
+-- carry one. On arrival it turns to `face` when given. A new walk replaces the one in progress (a walker already
+-- walking keeps its walk animation playing).
+local function walkAlong(walker: Walker, route: { Point }, raise: { [number]: Floor }?, face: Point?)
 	walks[walker] = nil
+	local turn = if face then Vector3.new(face.x, 0, face.z) else nil
 	local points = { walker.root.Position }
 	for i = 2, #route do
 		local a, b = route[i - 1], route[i]
+		local floor = if raise then raise[i - 1] else nil
 		local n = math.max(1, math.ceil(math.sqrt((b.x - a.x) ^ 2 + (b.z - a.z) ^ 2) / WALK_STEP))
 		for k = 1, n do
 			local t = k / n
-			table.insert(points, standAt(a.x + (b.x - a.x) * t, a.z + (b.z - a.z) * t, walker.lift).Position)
+			local x, z = a.x + (b.x - a.x) * t, a.z + (b.z - a.z) * t
+			local y = if floor then floor(x, z) else nil
+			table.insert(points, if y then Vector3.new(x, y + walker.lift, z) else standAt(x, z, walker.lift).Position)
 		end
 	end
 	if #points < 2 then
 		setMoving(walker, false)
+		if turn then
+			turnTo(walker, turn)
+		end
 		return
 	end
-	walks[walker] = { points = points, leg = 1, along = 0 }
+	walks[walker] = { points = points, leg = 1, along = 0, face = turn }
 	setMoving(walker, true)
 end
 
@@ -408,6 +426,9 @@ local function stepWalks(dt: number)
 		end
 		if w.leg >= #w.points then
 			walker.root.CFrame = CFrame.new(w.points[#w.points]) * walker.root.CFrame.Rotation
+			if w.face then
+				turnTo(walker, w.face)
+			end
 			stopWalking(walker)
 		else
 			w.along += left
@@ -452,23 +473,94 @@ local function randomIdle(camp: Camp): Point
 	return pick(WANDER, camp.rng)
 end
 
--- Where a camper stands at an activity: in front of a walk-in building's door (never through its wall), or in a
--- ring around an open-air site's middle.
-local function activitySpot(camp: Camp, id: string): Point
-	local site = ACTIVITY_SITES[id]
-	local shell = shellOf(site)
-	if shell then
-		local door = Scale.doorSize(shell.door or "single")
-		return frontOf(
-			site,
-			shell,
-			camp.rng:NextNumber(DOOR_STANDOFF[1], DOOR_STANDOFF[2]),
-			camp.rng:NextNumber(-door.width / 2, door.width / 2)
-		)
+-- Where a camper stands at a site (Shared.Spots): rng picks among the spots no other camper holds, or among them all
+-- once every one is held.
+local function activitySpot(camp: Camp, camper: Camper, siteId: string): Spots.Spot
+	local spots = Spots.forSite(siteId)
+	assert(#spots > 0, `{siteId} has no standing spots`)
+	local held: { [Spots.Spot]: boolean } = {}
+	for _, other in camp.campers do
+		if other ~= camper and other.spotSite == siteId and other.spot then
+			held[other.spot] = true
+		end
 	end
-	local angle = camp.rng:NextNumber(0, math.pi * 2)
-	local reach = camp.rng:NextNumber(OPEN_RING[1], OPEN_RING[2])
-	return { x = site.x + math.cos(angle) * reach, z = site.z + math.sin(angle) * reach }
+	local free: { Spots.Spot } = {}
+	for _, spot in spots do
+		if not held[spot] then
+			table.insert(free, spot)
+		end
+	end
+	local pool = if #free > 0 then free else spots
+	return pool[camp.rng:NextInteger(1, #pool)]
+end
+
+-- A plan for setOff: the route from a point, the first of its legs that stands on `floor` (where that reaches).
+type Plan = (from: Point) -> ({ Point }, number?, Floor?)
+
+-- Along the network to `target`, through the stop of `siteId` when given (Routes.path).
+local function network(target: Point, siteId: string?): Plan
+	return function(from)
+		return Routes.path(from.x, from.z, target.x, target.z, siteId), nil, nil
+	end
+end
+
+-- Along the network to the site's stop, then (into a walk-in) to its doorway and on by the spot's L to the spot; the
+-- hops after the stop stand on the site's floor or deck where they reach it.
+local function toSpot(siteId: string, spot: Spots.Spot): Plan
+	return function(from)
+		local via = spot.via or {}
+		local first = via[1] or spot
+		local route = Routes.path(from.x, from.z, first.x, first.z, siteId)
+		local last = math.max(#route - 1, 1)
+		for k = 2, #via do
+			table.insert(route, via[k])
+		end
+		if via[1] then
+			table.insert(route, { x = spot.x, z = spot.z })
+		end
+		local floor: Floor? = if spot.y
+			then function(x: number, z: number): number?
+				return Spots.floor(siteId, x, z)
+			end
+			else nil
+		return route, last, floor
+	end
+end
+
+-- Sets the camper walking from where it stands, releasing the spot it holds: when it stands on that site's raised
+-- floor, first back out the way it walked in (those legs, and the plan's first hop, on the floor where they reach
+-- it), then along `plan` from there.
+local function setOff(camper: Camper, plan: Plan, face: Point?)
+	local here = camper.root.Position
+	local route: { Point } = { { x = here.X, z = here.Z } }
+	local raise: { [number]: Floor } = {}
+	local held, site = camper.spot, camper.spotSite
+	camper.spot, camper.spotSite = nil, nil
+	-- Only from on the site's floor: a camper still on its way there just lets the spot go.
+	if held and site and Spots.floor(site, here.X, here.Z) then
+		local via = held.via or {}
+		for k = #via, 1, -1 do
+			table.insert(route, via[k])
+		end
+		local siteId: string = site
+		local floor = function(x: number, z: number): number?
+			return Spots.floor(siteId, x, z)
+		end
+		for i = 1, #route do
+			raise[i] = floor
+		end
+	end
+	local rest, from, floor = plan(route[#route])
+	local offset = #route - 1
+	for i = 2, #rest do
+		table.insert(route, rest[i])
+	end
+	if from and floor then
+		for i = from, #rest - 1 do
+			raise[offset + i] = floor
+		end
+	end
+	walkAlong(camper, route, raise, face)
 end
 
 local function clearMissing(camper: Camper)
@@ -589,6 +681,8 @@ local function spawnCamper(camp: Camp)
 		prompt = nil,
 		marker = nil,
 		graceLeft = 0,
+		spot = nil,
+		spotSite = nil,
 	}
 	model:SetAttribute("Missing", false)
 	setStatus(camper, "Arriving")
@@ -598,6 +692,7 @@ end
 
 local function removeCamper(camp: Camp, camper: Camper)
 	stopWalking(camper)
+	camper.spot, camper.spotSite = nil, nil
 	camper.model:Destroy()
 	local index = table.find(camp.campers, camper)
 	if index then
@@ -614,12 +709,14 @@ local function nextStop(camp: Camp, camper: Camper)
 		local activity = Economy.activity(activityId)
 		camper.state = "walking"
 		setStatus(camper, `Going to {if activity then activity.name else activityId}`)
-		local spot = activitySpot(camp, activityId)
-		walkTo(camper, spot, ACTIVITY_SITES[activityId].id)
+		local siteId = ACTIVITY_SITES[activityId].id
+		local spot = activitySpot(camp, camper, siteId)
+		setOff(camper, toSpot(siteId, spot), spot.facing)
+		camper.spot, camper.spotSite = spot, siteId
 	else
 		camper.state = "idle"
 		setStatus(camper, "Bored: nothing to do")
-		walkTo(camper, randomIdle(camp))
+		setOff(camper, network(randomIdle(camp)))
 	end
 end
 
@@ -641,8 +738,9 @@ local function stray(camp: Camp, camper: Camper, reason: MissingRules.Reason)
 	camper.reason = reason
 	local hideouts = MissingRules.hideouts()
 	local hideout = hideouts[camp.rng:NextInteger(1, #hideouts)]
-	local here = camper.root.Position
-	walkAlong(camper, MissingRules.walkOut(here.X, here.Z, hideout))
+	setOff(camper, function(from)
+		return MissingRules.walkOut(from.x, from.z, hideout), nil, nil
+	end)
 	directorPrompt(camp, camper, "Call back", "straying", function()
 		callBack(camp, camper)
 	end)
@@ -1147,7 +1245,7 @@ local function tickCamp(camp: Camp, dt: number)
 			elseif camper.stayLeft <= 0 then
 				camper.state = "leaving"
 				setStatus(camper, "Going home")
-				walkTo(camper, LEAVE_TO)
+				setOff(camper, network(LEAVE_TO))
 			else
 				present += 1
 				happiness += Needs.happiness(camper.needs)
