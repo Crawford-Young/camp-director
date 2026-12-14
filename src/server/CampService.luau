@@ -26,8 +26,10 @@ local Routes = require(Shared:WaitForChild("Routes") :: ModuleScript)
 local SaveData = require(Shared:WaitForChild("SaveData") :: ModuleScript)
 local Scale = require(Shared:WaitForChild("Scale") :: ModuleScript)
 local Sites = require(Shared:WaitForChild("Sites") :: ModuleScript)
+local Looks = require(Shared:WaitForChild("Looks") :: ModuleScript)
 
 local CampBuilder = require(script.Parent:WaitForChild("CampBuilder") :: ModuleScript)
+local Rigs = require(script.Parent:WaitForChild("Rigs") :: ModuleScript)
 
 local config = Economy.DEFAULT
 
@@ -38,9 +40,6 @@ local WALK_STEP = 2
 local ACTIVITY_SECONDS = 8
 local STAY_SECONDS = { 150, 240 }
 local ACTION_COOLDOWN = 0.2
--- Camper body centre height: half its 2.4 height above the ground (Heightmap.height) under it.
-local BODY_Y = 1.2
-local BODY_DEPTH = 1.75
 -- Idle campers wander the open valley floor of these stretches: main street and the athletics meadow.
 local WANDER_STRETCHES: { [string]: boolean } = { ["Main St"] = true, Athletic = true }
 -- The valley floor contour band (17-22), its bottom raised past the lake beach's sand (16.5-17.5).
@@ -61,8 +60,7 @@ local OPEN_CORNER = { 4, 5 }
 local BAND_HEIGHT = 1.5
 local BAND_DEPTH = 0.2
 local BANNER_POLE = 10
--- Counselor body centre height (half its 3 height), and how long one stands at each stop of its beat (Shared.Patrol).
-local COUNSELOR_Y = 1.5
+-- How long a counselor stands at each stop of its beat (Shared.Patrol).
 local COUNSELOR_STAND = { 6, 12 }
 local CAMPER_NAMES = {
 	"Ava",
@@ -91,14 +89,6 @@ local CAMPER_NAMES = {
 	"Yuki",
 	"Zed",
 }
-local SHIRTS = {
-	Color3.fromRGB(231, 76, 60),
-	Color3.fromRGB(52, 152, 219),
-	Color3.fromRGB(241, 196, 15),
-	Color3.fromRGB(155, 89, 182),
-	Color3.fromRGB(26, 188, 156),
-	Color3.fromRGB(230, 126, 34),
-}
 
 type Needs = Needs.Needs
 type Profile = SaveData.Profile
@@ -115,6 +105,8 @@ type Camper = {
 	order: number,
 	model: Model,
 	root: BasePart,
+	-- The root centre's height above the ground (Rigs.lift).
+	lift: number,
 	needs: Needs,
 	state: CamperState,
 	moving: boolean,
@@ -129,14 +121,15 @@ type Camper = {
 	graceLeft: number,
 }
 
--- Anything the walk stepper moves: its root part, carried along a walk while `moving`.
-type Walker = { root: BasePart, moving: boolean }
+-- Anything the walk stepper moves: its body's root part, carried `lift` above the ground along a walk while `moving`.
+type Walker = { model: Model, root: BasePart, lift: number, moving: boolean }
 
 -- A counselor patrolling its beat (Shared.Patrol): the site it is at or walking to, how many beat stops it has
 -- taken, and how long it still stands once it is there.
 type Counselor = {
 	model: Model,
 	root: BasePart,
+	lift: number,
 	moving: boolean,
 	at: string,
 	step: number,
@@ -192,9 +185,9 @@ local function setSign(text: string)
 	end
 end
 
--- A body standing on the ground at (x, z), its centre `lift` (default a camper's BODY_Y) above it.
-local function standAt(x: number, z: number, lift: number?): CFrame
-	return CFrame.new(CampBuilder.ground({ x = x, z = z }, lift or BODY_Y))
+-- A body standing on the ground at (x, z), its root centre `lift` (Rigs.lift) above it.
+local function standAt(x: number, z: number, lift: number): CFrame
+	return CFrame.new(CampBuilder.ground({ x = x, z = z }, lift))
 end
 
 -- Layout -------------------------------------------------------------------------------------------------------
@@ -353,39 +346,48 @@ local function flatDistance(a: Vector3, b: Vector3): number
 	return math.sqrt((b.X - a.X) ^ 2 + (b.Z - a.Z) ^ 2)
 end
 
+-- The one place `moving` changes: the body plays its walk while it moves and stands still once it stops.
+local function setMoving(walker: Walker, moving: boolean)
+	if walker.moving ~= moving then
+		walker.moving = moving
+		Rigs.walking(walker.model, moving)
+	end
+end
+
 -- Ends a walker's walk where it stands; one Heartbeat step (stepWalks) moves every walker, campers and counselors,
 -- so a dropped walk leaves no tween, connection or callback behind.
 local function stopWalking(walker: Walker)
 	walks[walker] = nil
-	walker.moving = false
+	setMoving(walker, false)
 end
 
--- Walks the walker from where it stands through `route`'s waypoints after the first (where it stands), its body
--- centre `lift` (default a camper's BODY_Y) above the ground; `moving` stays true until it arrives. A new walk
--- replaces the one in progress.
-local function walkAlong(walker: Walker, route: { Point }, lift: number?)
-	stopWalking(walker)
+-- Walks the walker from where it stands through `route`'s waypoints after the first (where it stands), its root
+-- centre its own `lift` above the ground; `moving` stays true until it arrives. A new walk replaces the one in
+-- progress (a walker already walking keeps its walk animation playing).
+local function walkAlong(walker: Walker, route: { Point })
+	walks[walker] = nil
 	local points = { walker.root.Position }
 	for i = 2, #route do
 		local a, b = route[i - 1], route[i]
 		local n = math.max(1, math.ceil(math.sqrt((b.x - a.x) ^ 2 + (b.z - a.z) ^ 2) / WALK_STEP))
 		for k = 1, n do
 			local t = k / n
-			table.insert(points, standAt(a.x + (b.x - a.x) * t, a.z + (b.z - a.z) * t, lift).Position)
+			table.insert(points, standAt(a.x + (b.x - a.x) * t, a.z + (b.z - a.z) * t, walker.lift).Position)
 		end
 	end
 	if #points < 2 then
+		setMoving(walker, false)
 		return
 	end
 	walks[walker] = { points = points, leg = 1, along = 0 }
-	walker.moving = true
+	setMoving(walker, true)
 end
 
 -- Walks the walker along the path network (Routes.path) to `target`, through the stop of `siteId` when the
 -- destination is a site (see walkAlong).
-local function walkTo(walker: Walker, target: Point, siteId: string?, lift: number?)
+local function walkTo(walker: Walker, target: Point, siteId: string?)
 	local here = walker.root.Position
-	walkAlong(walker, Routes.path(here.X, here.Z, target.x, target.z, siteId), lift)
+	walkAlong(walker, Routes.path(here.X, here.Z, target.x, target.z, siteId))
 end
 
 -- Moves every walker WALK_SPEED * dt along its walk, facing along the leg it is on.
@@ -415,35 +417,34 @@ local function stepWalks(dt: number)
 	end
 end
 
-local function makeBody(camp: Camp, name: string): (Model, BasePart)
-	local model = Instance.new("Model")
+-- Camper `order`'s body (Shared.Looks, Rigs) standing at the drop-off, named for the camper, and its root and lift.
+-- Prompts and the missing marker hang off the root; the client finds a camper by the invisible "Body" part welded to
+-- it, and the name label floats over the head.
+local function makeBody(camp: Camp, name: string, order: number): (Model, BasePart, number)
+	local model = Rigs.make(Looks.camper(order))
 	model.Name = name
-	local spawnAt = standAt(DROP_OFF.x, DROP_OFF.z)
-	local root = CampBuilder.part({
-		size = Vector3.new(1.6, 2.4, BODY_DEPTH),
-		cframe = spawnAt,
-		color = SHIRTS[camp.rng:NextInteger(1, #SHIRTS)],
+	local root = model.PrimaryPart :: BasePart
+	local lift = Rigs.lift(model)
+	model:PivotTo(standAt(DROP_OFF.x, DROP_OFF.z, lift))
+	local body = CampBuilder.part({
+		size = Vector3.new(1, 1, 1),
+		cframe = root.CFrame,
+		color = Color3.new(1, 1, 1),
 		collide = false,
+		transparency = 1,
 		name = "Body",
 	}, model)
-	local head = CampBuilder.part({
-		size = Vector3.new(1.3, 1.3, 1.3),
-		cframe = spawnAt * CFrame.new(0, 1.9, 0),
-		color = Color3.fromRGB(255, 220, 177),
-		shape = Enum.PartType.Ball,
-		collide = false,
-		name = "Head",
-	}, model)
-	head.Anchored = false
-	head.Massless = true
+	body.Anchored = false
+	body.CanTouch = false
+	body.CanQuery = false
+	body.Massless = true
 	local weld = Instance.new("WeldConstraint")
 	weld.Part0 = root
-	weld.Part1 = head
-	weld.Parent = head
-	model.PrimaryPart = root
-	CampBuilder.label(name, head, 1.6, 24)
+	weld.Part1 = body
+	weld.Parent = body
+	CampBuilder.label(name, model:FindFirstChild("Head") :: BasePart, 1.6, 24)
 	model.Parent = camp.model:FindFirstChild("Campers")
-	return model, root
+	return model, root, lift
 end
 
 -- A random idle point on the open valley floor (main street and the athletics meadow).
@@ -570,13 +571,14 @@ local function spawnCamper(camp: Camp)
 		used[other.name] = true
 	end
 	local name = CamperNames.pick(CAMPER_NAMES, used, camp.rng:NextNumber())
-	local model, root = makeBody(camp, name)
+	local model, root, lift = makeBody(camp, name, camp.nextOrder)
 	local camper: Camper = {
 		id = tostring(camp.nextOrder),
 		name = name,
 		order = camp.nextOrder,
 		model = model,
 		root = root,
+		lift = lift,
 		needs = Needs.full(),
 		state = "idle",
 		moving = false,
@@ -838,36 +840,16 @@ local function openSites(profile: Profile): { string }
 	return open
 end
 
--- A new counselor at the green's stop: a green body with a welded ball head, moved by the walk stepper.
+-- A new counselor at the green's stop, in the counselor's look (Shared.Looks, Rigs), moved by the walk stepper.
 local function makeCounselor(index: number): Counselor
-	local model = Instance.new("Model")
+	local model = Rigs.make(Looks.counselor(index, false))
 	model.Name = `Counselor {index}`
+	local root = model.PrimaryPart :: BasePart
+	local lift = Rigs.lift(model)
 	local green = Routes.stop(GREEN.id)
-	local at = standAt(green.x, green.z, COUNSELOR_Y)
-	local root = CampBuilder.part({
-		size = Vector3.new(1.8, 3, 1.4),
-		cframe = at,
-		color = Color3.fromRGB(39, 174, 96),
-		collide = false,
-		name = "Counselor",
-	}, model)
-	local head = CampBuilder.part({
-		size = Vector3.new(1.4, 1.4, 1.4),
-		cframe = at * CFrame.new(0, 2.2, 0),
-		color = Color3.fromRGB(255, 220, 177),
-		shape = Enum.PartType.Ball,
-		collide = false,
-		name = "CounselorHead",
-	}, model)
-	head.Anchored = false
-	head.Massless = true
-	local weld = Instance.new("WeldConstraint")
-	weld.Part0 = root
-	weld.Part1 = head
-	weld.Parent = head
-	model.PrimaryPart = root
+	model:PivotTo(standAt(green.x, green.z, lift))
 	model.Parent = campModel:FindFirstChild("Counselors")
-	return { model = model, root = root, moving = false, at = GREEN.id, step = 0, standLeft = 0 }
+	return { model = model, root = root, lift = lift, moving = false, at = GREEN.id, step = 0, standLeft = 0 }
 end
 
 local function dismissCounselor(counselor: Counselor)
@@ -882,7 +864,7 @@ local function dismissCounselors(camp: Camp)
 end
 
 -- Hires or dismisses counselors (from the last) to match counselorCount; counselor 1 carries the "Head Counselor"
--- label while the director has it. Counselors already walking are left alone.
+-- label and the head counselor's darker green while the director has it. Counselors already walking are left alone.
 local function syncCounselors(camp: Camp)
 	local total = counselorCount(camp)
 	while #camp.counselors > total do
@@ -899,8 +881,10 @@ local function syncCounselors(camp: Camp)
 			local text = CampBuilder.label("Head Counselor", first.root, 4, 24)
 			local gui = text.Parent :: BillboardGui
 			gui.Name = "HeadLabel"
+			Rigs.dress(first.model, Looks.counselor(1, true))
 		elseif label and not wanted then
 			label:Destroy()
+			Rigs.dress(first.model, Looks.counselor(1, false))
 		end
 	end
 end
@@ -919,7 +903,7 @@ local function patrol(camp: Camp, dt: number)
 				counselor.standLeft = camp.rng:NextNumber(COUNSELOR_STAND[1], COUNSELOR_STAND[2])
 				if nextId ~= counselor.at then
 					counselor.at = nextId
-					walkTo(counselor, Routes.stop(nextId), nextId, COUNSELOR_Y)
+					walkTo(counselor, Routes.stop(nextId), nextId)
 				end
 			end
 		end
