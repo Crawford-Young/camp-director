@@ -794,14 +794,14 @@ local CABIN_COLOR = Color3.fromRGB(46, 204, 113)
 
 -- What an owned walk-in building adds: a colour band with its name on the lintel over the door, outside the wall
 -- and walked through, so the door and the room stay clear.
-local function doorBand(folder: Instance, site: Site, shell: Scale.Building, color: Color3, text: string)
+local function doorBand(folder: Instance, site: Site, shell: Scale.Building, color: Color3)
 	local door = Scale.doorSize(shell.door or "single")
 	local fx, fz = doorFacing(site)
 	local face = shell.depth / 2 + Scale.WALL + BAND_DEPTH / 2
 	local x, z = site.x + fx * face, site.z + fz * face
 	-- The shell's floor is its site's flat pad; the band sits midway between the door's top and the ceiling.
 	local y = CampBuilder.ground(site).Y + (door.height + shell.ceiling) / 2
-	local band = CampBuilder.part({
+	CampBuilder.part({
 		size = Vector3.new(door.width + 2, BAND_HEIGHT, BAND_DEPTH),
 		cframe = CFrame.lookAt(Vector3.new(x, y, z), Vector3.new(x + fx, y, z + fz)),
 		color = color,
@@ -809,15 +809,15 @@ local function doorBand(folder: Instance, site: Site, shell: Scale.Building, col
 		collide = false,
 		name = "DoorBand",
 	}, folder)
-	CampBuilder.label(text, band, 2.5, 30)
+	-- No label on the band: the building carries its own name sign (CampBuilder).
 end
 
 -- What an owned open-air activity adds beside CampBuilder's props: a banner on a pole at its corner, walked
 -- through, and a lit fire in the campfire ring's pit.
-local function openBanner(folder: Instance, site: Site, color: Color3, text: string, lit: boolean)
+local function openBanner(folder: Instance, site: Site, color: Color3, lit: boolean)
 	local corner = cornerOf(site)
 	local foot = CampBuilder.ground(corner)
-	local pole = CampBuilder.part({
+	CampBuilder.part({
 		size = Vector3.new(0.4, BANNER_POLE, 0.4),
 		cframe = CFrame.new(foot + Vector3.new(0, BANNER_POLE / 2, 0)),
 		color = Color3.fromRGB(120, 81, 45),
@@ -833,7 +833,7 @@ local function openBanner(folder: Instance, site: Site, color: Color3, text: str
 		collide = false,
 		name = "Banner",
 	}, folder)
-	CampBuilder.label(text, pole, BANNER_POLE / 2 + 2, 30)
+	-- The site carries its own name sign (CampBuilder); the banner is only the flag.
 	if lit then
 		local flame = CampBuilder.part({
 			size = Vector3.new(1.6, 2.4, 1.6),
@@ -861,16 +861,16 @@ local function buildActivity(folder: Instance, activity: Economy.Activity)
 	local site = ACTIVITY_SITES[activity.id]
 	local shell = shellOf(site)
 	if shell then
-		doorBand(folder, site, shell, NEED_COLORS[activity.need], activity.name)
+		doorBand(folder, site, shell, NEED_COLORS[activity.need])
 	else
-		openBanner(folder, site, NEED_COLORS[activity.need], activity.name, activity.id == "campfire")
+		openBanner(folder, site, NEED_COLORS[activity.need], activity.id == "campfire")
 	end
 end
 
 -- An owned cabin slot's lodge or cabin shell gets its band and name: "Lodge 1", "Cabin 3".
 local function buildCabin(folder: Instance, site: Site)
 	local shell = shellOf(site) :: Scale.Building
-	doorBand(folder, site, shell, CABIN_COLOR, site.name)
+	doorBand(folder, site, shell, CABIN_COLOR)
 end
 
 -- What each purchasable site shows now: BUILT, or the text of the lot it shows.

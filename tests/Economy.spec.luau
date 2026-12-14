@@ -43,8 +43,8 @@ describe("Economy.ACTIVITIES", function()
 		local expected = {
 			{ "messHall", "Mess Hall", "food", 25 },
 			{ "hammocks", "Hammock Grove", "rest", 75 },
-			{ "campfire", "Campfire Circle", "fun", 150 },
-			{ "craftHut", "Craft Hut", "fun", 600 },
+			{ "campfire", "Campfire Ring", "fun", 150 },
+			{ "craftHut", "Arts & Crafts", "fun", 600 },
 			{ "snackShack", "Snack Shack", "food", 2_000 },
 			{ "stargazing", "Stargazing Deck", "rest", 6_000 },
 		}
@@ -63,7 +63,7 @@ describe("Economy.activity", function()
 	it("finds an activity by id", function()
 		local found = Economy.activity("craftHut")
 		assert(found ~= nil, "craftHut missing")
-		expect(found.name).toBe("Craft Hut")
+		expect(found.name).toBe("Arts & Crafts")
 		expect(found.cost).toBe(600)
 	end)
 	it("returns nil for an unknown id", function()
