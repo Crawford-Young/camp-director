@@ -1,9 +1,10 @@
 --!strict
 -- Which sites are bought and what an unbought one shows. A camp starts as its fixed camp (roads, paths, bridges,
--- the green, the office, the washhouse, the waterfront) plus empty lots: every activity site (Sites.ACTIVITIES and
--- Sites.FIELDS, priced or not yet), every lodge and small cabin (Sites.CABINS). A lot is a low outline of the
--- building's pad and a for-sale sign standing off the trail: beside a walk-in's door approach point, or just
--- outside an open-air site's outline at the corner nearest a trail.
+-- the green, the office, the washhouse) plus empty lots: every activity site (Sites.ACTIVITIES: the fields, courts and
+-- the waterfront's four included), every lodge and small cabin (Sites.CABINS). A lot is a low outline of the building's
+-- pad and a for-sale sign standing off the trail: beside a walk-in's door approach point, outside an open-air site's
+-- outline at the corner nearest a trail, or on the shore by a water site's gangway or stair foot (Waterfront.landing),
+-- else the dry shore nearest its pad. A water lot draws no outline (`outline` false): its pad lies in the lake.
 
 local Boundary = require("./Boundary")
 local Format = require("./Format")
@@ -11,6 +12,7 @@ local Heightmap = require("./Heightmap")
 local Paths = require("./Paths")
 local Scale = require("./Scale")
 local Sites = require("./Sites")
+local Waterfront = require("./Waterfront")
 
 export type Lot = {
 	id: string,
@@ -19,6 +21,7 @@ export type Lot = {
 	y: number,
 	hx: number, -- the outline's half extents along x and z
 	hz: number,
+	outline: boolean, -- whether the outline is drawn: false for a water lot, whose pad lies in the lake
 	sign: Sites.Point,
 	text: string,
 }
@@ -30,6 +33,7 @@ local SIGN_STEP = 0.5
 local SIGN_REACH = 20
 local SIGN_OUT = 2 -- an open-air site's sign, this far outside its outline's corner
 local SIGN_CLEAR = 1 -- a sign stands at least this far past every built trail's edge
+local SHORE_REACH = 120 -- a swim-up water site's sign, at most this far from its pad
 
 local byId: { [string]: Sites.Site } = {}
 local dataset: { Sites.Site } = {}
@@ -41,7 +45,7 @@ for _, site in Sites.all() do
 end
 
 local isLot: { [string]: boolean } = {}
-for _, group in { Sites.ACTIVITIES, Sites.FIELDS, Sites.CABINS } :: { { [any]: Sites.Point } } do
+for _, group in { Sites.ACTIVITIES, Sites.CABINS } :: { { [any]: Sites.Point } } do
 	for _, p in group do
 		for _, site in dataset do
 			if site.x == p.x and site.z == p.z then
@@ -89,27 +93,55 @@ local function standable(x: number, z: number): boolean
 			return false
 		end
 	end
+	-- Off every waterfront piece, bought or not: nothing stands where one will be built.
+	for _, q in Waterfront.PARTS do
+		local dx = math.max(math.abs(x - q.cx) - q.sx / 2, 0)
+		local dz = math.max(math.abs(z - q.cz) - q.sz / 2, 0)
+		if dx * dx + dz * dz < SIGN_CLEAR * SIGN_CLEAR then
+			return false
+		end
+	end
 	return clearance(x, z) >= SIGN_CLEAR
 end
 
--- The standable candidate with the lowest score (candidates and scores in step).
+-- The standable candidate with the lowest score, the first listed on a tie (candidates and scores in step): tried in
+-- score order, so a wide search stops at the first standable one.
 local function pickSign(id: string, candidates: { Sites.Point }, scores: { number }): Sites.Point
-	local best: Sites.Point?, bestScore = nil, math.huge
-	for i, c in candidates do
-		if scores[i] < bestScore and standable(c.x, c.z) then
-			best, bestScore = c, scores[i]
+	local order: { number } = {}
+	for i in candidates do
+		table.insert(order, i)
+	end
+	table.sort(order, function(a: number, b: number): boolean
+		if scores[a] ~= scores[b] then
+			return scores[a] < scores[b]
+		end
+		return a < b
+	end)
+	for _, i in order do
+		local c = candidates[i]
+		if standable(c.x, c.z) then
+			return table.freeze({ x = c.x, z = c.z })
 		end
 	end
-	assert(best, `{id}'s for-sale sign has nowhere to stand`)
-	return table.freeze({ x = best.x, z = best.z })
+	error(`{id}'s for-sale sign has nowhere to stand`)
 end
 
 local function signOf(site: Sites.Site, hx: number, hz: number): Sites.Point
 	local candidates: { Sites.Point }, scores: { number } = {}, {}
 	local door = approaches[site.id]
-	if door then
-		-- The spot nearest the approach point (the stub runs out of the door through it) that is off every trail.
-		local a = door.approach
+	local landing = Waterfront.landing(site.id)
+	if site.water and not landing then
+		-- Reached only by swimming: the dry shore point nearest the pad, on a 1-stud grid.
+		for i = -SHORE_REACH, SHORE_REACH do
+			for k = -SHORE_REACH, SHORE_REACH do
+				table.insert(candidates, { x = site.x + i, z = site.z + k })
+				table.insert(scores, math.sqrt(i * i + k * k))
+			end
+		end
+	elseif door or landing then
+		-- The spot nearest the approach point (the stub runs out of the door through it), or the land end of a water
+		-- site's gangway or stair, that is off every trail.
+		local a = if door then door.approach else landing :: Sites.Point
 		for i = -SIGN_REACH, SIGN_REACH do
 			for k = -SIGN_REACH, SIGN_REACH do
 				local dx, dz = i * SIGN_STEP, k * SIGN_STEP
@@ -157,6 +189,7 @@ function Lots.lot(id: string, price: number?): Lot
 		y = site.y,
 		hx = hx,
 		hz = hz,
+		outline = not site.water,
 		sign = sign,
 		text = text,
 	})

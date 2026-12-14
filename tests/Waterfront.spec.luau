@@ -337,3 +337,59 @@ describe("Waterfront headroom", function()
 		end
 	end)
 end)
+
+describe("Waterfront by site", function()
+	-- Each water site is a lot: the server builds a site's pieces only once it is bought.
+	local WATER = { "waterfront_dock", "high_dive", "water_blob", "waterslide" }
+
+	it("keys every piece by one of the four water sites, and each has pieces", function()
+		local known: { [string]: boolean } = {}
+		for _, id in WATER do
+			known[id] = true
+		end
+		for _, s in Sites.all() do
+			if s.water then
+				expect(`{s.id} {known[s.id] == true}`).toBe(`{s.id} true`)
+			end
+		end
+		expect(Waterfront.SITES).toEqual(WATER)
+		local total = 0
+		for _, id in WATER do
+			local own = Waterfront.partsOf(id)
+			expect(#own > 0).toBe(true)
+			for _, q in own do
+				expect(q.site).toBe(id)
+			end
+			total += #own
+		end
+		expect(total).toBe(#Waterfront.PARTS)
+		for _, q in Waterfront.PARTS do
+			expect(known[q.site] == true).toBe(true)
+		end
+		for _, f in Waterfront.FLIGHTS do
+			expect(known[f.site] == true).toBe(true)
+		end
+		expect(#Waterfront.partsOf("camp_office")).toBe(0)
+	end)
+
+	it("lands the dock's gangway and the waterslide's foot on dry shore, and the swim-up sites nowhere", function()
+		local dock = Waterfront.landing("waterfront_dock")
+		assert(dock, "the dock has no landing")
+		-- The gangway runs out from the dock trail's end at (-44, -55).
+		expect(`{dock.x},{dock.z}`).toBe("-44,-55")
+		local slide = Waterfront.landing("waterslide")
+		assert(slide, "the waterslide has no landing")
+		expect(Heightmap.water(slide.x, slide.z)).toBe(nil)
+		local onFoot = false
+		for _, q in Waterfront.partsOf("waterslide") do
+			local top = q.cy + q.sy / 2
+			local onIt = math.abs(slide.x - q.cx) <= q.sx / 2 + EPS and math.abs(slide.z - q.cz) <= q.sz / 2 + EPS
+			if q.deck and onIt and math.abs(top - Heightmap.height(slide.x, slide.z)) < 2 then
+				onFoot = true
+			end
+		end
+		expect(onFoot).toBe(true)
+		expect(Waterfront.landing("high_dive")).toBe(nil)
+		expect(Waterfront.landing("water_blob")).toBe(nil)
+	end)
+end)

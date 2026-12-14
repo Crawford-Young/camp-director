@@ -9,6 +9,7 @@ local Lots = require("../src/shared/Lots")
 local Paths = require("../src/shared/Paths")
 local Scale = require("../src/shared/Scale")
 local Sites = require("../src/shared/Sites")
+local Waterfront = require("../src/shared/Waterfront")
 
 local describe, it, expect = Harness.describe, Harness.it, Harness.expect
 
@@ -21,6 +22,10 @@ local PURCHASABLE = {
 	"basketball_pavilion",
 	"tennis_court",
 	"campfire_ring",
+	"waterfront_dock",
+	"high_dive",
+	"water_blob",
+	"waterslide",
 	"lodge_1",
 	"lodge_2",
 	"lodge_3",
@@ -44,10 +49,6 @@ local FIXED = {
 	"flagpole_green",
 	"camp_office",
 	"welcome_bridge",
-	"waterfront_dock",
-	"high_dive",
-	"water_blob",
-	"waterslide",
 	"washhouse",
 	"stair_a",
 	"stair_b",
@@ -58,6 +59,7 @@ local FIXED = {
 	"pad.rebirth",
 }
 local WALK_INS = { mess_hall = true, snack_shack = true }
+local WATER = { waterfront_dock = true, high_dive = true, water_blob = true, waterslide = true }
 local SIGN_CLEAR = 1 -- a sign stands at least this far past a trail's edge
 
 local function site(id: string): Sites.Site
@@ -108,7 +110,7 @@ describe("Lots: fixed or purchasable", function()
 		end
 	end)
 
-	it("keeps every other site fixed: office, washhouse, waterfront, bridges, stairs, spawn and pads", function()
+	it("keeps every other site fixed: office, washhouse, bridges, stairs, spawn and pads", function()
 		for _, id in FIXED do
 			expect(`{id}: {Lots.isLot(id)}`).toBe(`{id}: false`)
 		end
@@ -134,6 +136,12 @@ describe("Lots: the outline", function()
 				w, d = Scale.SMALL_CABIN_PAD.width, Scale.SMALL_CABIN_PAD.depth
 			end
 			expect(`{id} {lot.x},{lot.z},{lot.y} {lot.hx}x{lot.hz}`).toBe(`{id} {s.x},{s.z},{s.y} {w / 2}x{d / 2}`)
+		end
+	end)
+
+	it("draws the outline on land only: a water lot shows none, so nothing is drawn in the lake", function()
+		for _, id in PURCHASABLE do
+			expect(`{id} {Lots.lot(id, nil).outline}`).toBe(`{id} {not WATER[id]}`)
 		end
 	end)
 end)
@@ -184,7 +192,7 @@ describe("Lots: the for-sale sign", function()
 	it("stands just outside an open-air lot's outline", function()
 		local bad: { string } = {}
 		for _, id in PURCHASABLE do
-			if not walkIn(id) then
+			if not walkIn(id) and not WATER[id] then
 				local lot = Lots.lot(id, nil)
 				local out = math.max(math.abs(lot.sign.x - lot.x) - lot.hx, math.abs(lot.sign.z - lot.z) - lot.hz)
 				if out <= 0 or out > Scale.FOOTPATH_WIDTH then
@@ -194,6 +202,52 @@ describe("Lots: the for-sale sign", function()
 		end
 		expect(bad).toEqual({})
 	end)
+
+	it("stands a water lot's sign on the shore beside where a camper walks on to it", function()
+		local bad: { string } = {}
+		for id in WATER do
+			local sign = Lots.lot(id, nil).sign
+			local landing = Waterfront.landing(id)
+			if landing then
+				-- Beside the gangway's or the stair foot's land end.
+				local d = math.sqrt((sign.x - landing.x) ^ 2 + (sign.z - landing.z) ^ 2)
+				if d > Scale.FOOTPATH_WIDTH + 2 then
+					table.insert(bad, `{id} {d} from its landing`)
+				end
+			else
+				-- A swim-up site: on the shore, within a few studs of the water's edge.
+				local nearWater = false
+				for k = 0, 15 do
+					local a = k * math.pi / 8
+					if Heightmap.water(sign.x + 4 * math.cos(a), sign.z + 4 * math.sin(a)) ~= nil then
+						nearWater = true
+					end
+				end
+				if not nearWater then
+					table.insert(bad, `{id} not on the shore`)
+				end
+			end
+		end
+		expect(bad).toEqual({})
+	end)
+
+	it(
+		"stands every sign clear of the waterfront's pieces, bought or not: nothing stands where one will be built",
+		function()
+			local bad: { string } = {}
+			for _, id in PURCHASABLE do
+				local sign = Lots.lot(id, nil).sign
+				for _, q in Waterfront.PARTS do
+					local dx = math.max(math.abs(sign.x - q.cx) - q.sx / 2, 0)
+					local dz = math.max(math.abs(sign.z - q.cz) - q.sz / 2, 0)
+					if math.sqrt(dx * dx + dz * dz) < SIGN_CLEAR then
+						table.insert(bad, `{id} on {q.site} {q.name}`)
+					end
+				end
+			end
+			expect(bad).toEqual({})
+		end
+	)
 
 	it("reads the site's display name, and the price only where one is given", function()
 		expect(Lots.lot("lodge_2", nil).text).toBe("Lodge 2\nFor sale")
