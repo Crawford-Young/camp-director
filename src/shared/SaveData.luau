@@ -107,8 +107,9 @@ function SaveData.migrate(raw: any, startingCash: number, startingCabins: number
 	return profile, nil
 end
 
--- Mutates: counts a rebirth and resets progress to the starting cash and cabins. Receipts and
--- lock are kept.
+-- Mutates: a new season. Counts a rebirth and rebuilds everything: the starting cash and cabins, no counselors, no
+-- activities (the profile holds no other upgrades). Receipts (Robux purchases) and the lock are kept; game passes are
+-- owned on Roblox, not in the profile.
 function SaveData.applyRebirth(profile: Profile, startingCabins: number, startingCash: number)
 	profile.rebirths += 1
 	profile.cash = startingCash

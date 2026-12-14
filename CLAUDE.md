@@ -6,7 +6,7 @@ Roblox camp-director tycoon: run a summer camp, keep track of the campers, upgra
 
 | Path | Becomes in Roblox | Holds |
 |---|---|---|
-| `src/shared/` | `ReplicatedStorage.Shared` | Pure ModuleScripts: game math and the world's shape (`Scale`, `Sites`, `Heightmap`, `Boundary`, `Paths`, `Routes`, `Patrol`, `Looks`, `MissingRules`, `Greybox`, `Props`, `Furniture`, `Waterfront`, `Spots`, `Lots`, `Decor`, `Scatter`, `WorldArt`; one line each in README, The world), no Roblox services, Lune-tested |
+| `src/shared/` | `ReplicatedStorage.Shared` | Pure ModuleScripts: game math and the world's shape (`Scale`, `Sites`, `Heightmap`, `Boundary`, `Paths`, `Routes`, `Patrol`, `Looks`, `MissingRules`, `Greybox`, `Props`, `Furniture`, `Waterfront`, `Spots`, `Lots`, `Seasons`, `Decor`, `Scatter`, `WorldArt`; one line each in README, The world), no Roblox services, Lune-tested |
 | `src/server/` | `ServerScriptService.Server` | Server glue: the world build (`CampBuilder` → `TerrainBuilder`, `Sky`, `Scenery`, `Furnishings`, `Art`), camper and counselor character rigs (`Rigs`), players, remotes, DataStores, receipts |
 | `src/client/` | `StarterPlayer.StarterPlayerScripts.Client` | The HUD LocalScript: displays server state, asks the server to act |
 | `tests/` | not synced | `*.spec.luau` run by `lune run tests/run` (tiny harness in `tests/harness.luau`) |

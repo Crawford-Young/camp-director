@@ -66,6 +66,7 @@ local HIDEOUT_COUNT = 10
 local SCAN = 4 -- studs between candidate spots, and between route grid cells
 local LEG = 60 -- longest leg of an exit route
 local SAMPLE = 0.5 -- studs between dry-ground samples along a leg
+local SHORE_CLEAR = 1 -- a leg keeps this far off the water but at its ends
 
 local function dry(x: number, z: number): boolean
 	return Heightmap.water(x, z) == nil
@@ -139,11 +140,22 @@ end
 
 -- Exit routes ----------------------------------------------------------------------------------------------------------
 
--- Whether every sample along a -> b is dry.
+-- Whether a -> b goes round the water: every sample along it dry, and away from its ends every sample SHORE_CLEAR
+-- either side of it dry too, so a leg never cuts across a bit of shore narrower than the sample step.
 local function clear(ax: number, az: number, bx: number, bz: number): boolean
-	local n = math.max(1, math.ceil(math.sqrt((bx - ax) ^ 2 + (bz - az) ^ 2) / SAMPLE))
+	local len = math.sqrt((bx - ax) ^ 2 + (bz - az) ^ 2)
+	local n = math.max(1, math.ceil(len / SAMPLE))
+	local px, pz = 0, 0
+	if len > 0 then
+		px, pz = -(bz - az) / len * SHORE_CLEAR, (bx - ax) / len * SHORE_CLEAR
+	end
 	for k = 0, n do
-		if not dry(ax + (bx - ax) * k / n, az + (bz - az) * k / n) then
+		local x, z = ax + (bx - ax) * k / n, az + (bz - az) * k / n
+		if not dry(x, z) then
+			return false
+		end
+		local along = len * k / n
+		if along > SHORE_CLEAR and len - along > SHORE_CLEAR and not (dry(x + px, z + pz) and dry(x - px, z - pz)) then
 			return false
 		end
 	end

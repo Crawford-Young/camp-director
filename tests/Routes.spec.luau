@@ -178,7 +178,7 @@ end
 
 describe("Routes stops", function()
 	it("has a stop for the drop-off, every activity and every cabin slot", function()
-		expect(#STOPS).toBe(1 + 6 + 12)
+		expect(#STOPS).toBe(1 + 15 + 12)
 		for _, id in STOPS do
 			local p = Routes.stop(id)
 			expect(type(p.x)).toBe("number")
@@ -242,8 +242,11 @@ describe("Routes.between", function()
 	it("connects every pair of camper stops, from the one stop to the other", function()
 		for _, r in allRoutes() do
 			local route = r.route
-			expect(#route >= 2).toBe(true)
 			local a, b = Routes.stop(r.from), Routes.stop(r.to)
+			-- The swim-up sites (high dive, water blob) share the swim dock's stop, the dock trail's end: no walk between.
+			local dock = { waterfront_dock = true, high_dive = true, water_blob = true }
+			local same = dock[r.from] and dock[r.to] and a.x == b.x and a.z == b.z
+			expect(`{r.from}-{r.to} {#route >= 2 or same == true}`).toBe(`{r.from}-{r.to} true`)
 			expect(route[1].x == a.x and route[1].z == a.z).toBe(true)
 			expect(route[#route].x == b.x and route[#route].z == b.z).toBe(true)
 		end

@@ -1,0 +1,135 @@
+--!strict
+-- Seasons open the camp in six tiers that follow the valley outward and upward: a site can be bought only once its
+-- tier's season has come (season = rebirths + 1), and the next season needs every site of the current one. After the
+-- last season a new one still pays the income bonus, with nothing left to open. Pure.
+
+local Sites = require("./Sites")
+
+export type Tier = { season: number, name: string, sites: { string } }
+
+local Seasons = {}
+
+Seasons.LAST = 6
+
+local function tier(season: number, name: string, sites: { string }): Tier
+	return table.freeze({ season = season, name = name, sites = table.freeze(sites) })
+end
+
+Seasons.TIERS = table.freeze({
+	tier(1, "Opening summer", { "mess_hall", "lodge_1", "campfire_ring", "hammocks" }),
+	tier(2, "Main street", { "lodge_2", "snack_shack", "arts_crafts", "soccer_pitch" }),
+	tier(3, "Lakeside", { "lodge_3", "lodge_4", "waterfront_dock", "basketball_pavilion", "tennis_court" }),
+	tier(4, "First terrace", { "cabin_1", "cabin_2", "cabin_3", "archery", "water_blob", "high_dive" }),
+	tier(5, "Upper terrace", { "cabin_4", "cabin_5", "cabin_6", "guitar_clearing", "waterslide" }),
+	tier(6, "Summit", { "cabin_7", "cabin_8", "stargazing" }),
+}) :: { Tier }
+
+local tierOf: { [string]: number } = {}
+for _, t in Seasons.TIERS do
+	for _, id in t.sites do
+		tierOf[id] = t.season
+	end
+end
+
+-- The cabin slots' sites in slot order (Sites.CABINS): a profile's `cabins` count owns the first that many.
+local slots: { string } = {}
+for _, p in Sites.CABINS do
+	for _, site in Sites.all() do
+		if site.w > 0 and site.x == p.x and site.z == p.z then
+			table.insert(slots, site.id)
+		end
+	end
+end
+Seasons.CABIN_SLOTS = table.freeze(slots)
+
+local function whole(rebirths: number)
+	assert(rebirths >= 0 and rebirths == math.floor(rebirths), `rebirths must be a whole number >= 0, got {rebirths}`)
+end
+
+-- The tier a purchasable site opens in; nil for a site that is not sold.
+function Seasons.tierOf(id: string): number?
+	return tierOf[id]
+end
+
+-- The camp's season after `rebirths` new seasons: the first is 1.
+function Seasons.season(rebirths: number): number
+	whole(rebirths)
+	return rebirths + 1
+end
+
+-- Whether a purchasable site may be bought this season; never for a site that is not sold.
+function Seasons.open(id: string, rebirths: number): boolean
+	local t = tierOf[id]
+	return t ~= nil and t <= Seasons.season(rebirths)
+end
+
+local function sitesWhere(rebirths: number, want: boolean): { string }
+	local out: { string } = {}
+	for _, t in Seasons.TIERS do
+		for _, id in t.sites do
+			if Seasons.open(id, rebirths) == want then
+				table.insert(out, id)
+			end
+		end
+	end
+	return out
+end
+
+-- The purchasable sites open this season, in tier order.
+function Seasons.unlocked(rebirths: number): { string }
+	return sitesWhere(rebirths, true)
+end
+
+-- The purchasable sites still locked to a later season, in tier order.
+function Seasons.locked(rebirths: number): { string }
+	return sitesWhere(rebirths, false)
+end
+
+-- Whether every site of the current season's tier is owned; always after the last season. Sites owned above the
+-- tier (a save from before seasons) count like any other.
+function Seasons.tierComplete(owned: { [string]: boolean }, rebirths: number): boolean
+	local season = Seasons.season(rebirths)
+	if season > Seasons.LAST then
+		return true
+	end
+	for _, id in Seasons.TIERS[season].sites do
+		if not owned[id] then
+			return false
+		end
+	end
+	return true
+end
+
+-- The sites the next season opens; nil from the last season on.
+function Seasons.opensNext(rebirths: number): { string }?
+	local nextTier = Seasons.TIERS[Seasons.season(rebirths) + 1]
+	return if nextTier then table.clone(nextTier.sites) else nil
+end
+
+-- How many cabin slots the open tiers hold: the most cabins a camp may own this season.
+function Seasons.maxCabins(rebirths: number): number
+	local n = 0
+	for _, id in slots do
+		if Seasons.open(id, rebirths) then
+			n += 1
+		end
+	end
+	return n
+end
+
+-- The sites a profile owns: its first `cabins` cabin slots and its activities' sites (unknown ids ignored).
+function Seasons.ownedSites(cabins: number, activities: { string }): { [string]: boolean }
+	local owned: { [string]: boolean } = {}
+	for slot = 1, math.min(cabins, #slots) do
+		owned[slots[slot]] = true
+	end
+	for _, activity in activities do
+		local id = Sites.activitySite(activity)
+		if id then
+			owned[id] = true
+		end
+	end
+	return owned
+end
+
+return table.freeze(Seasons)

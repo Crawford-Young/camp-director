@@ -215,6 +215,24 @@ describe("SaveData.migrate: v1", function()
 	end)
 end)
 
+describe("SaveData and seasons", function()
+	it("loads a save from before seasons with everything it owns, even above its season's tier", function()
+		local raw = {
+			version = 1,
+			cash = 50,
+			rebirths = 0,
+			cabins = 12,
+			counselors = 3,
+			activities = { "messHall", "stargazing", "snackShack" },
+			receipts = {},
+		}
+		local p = assert((SaveData.migrate(raw, 200, 1)))
+		expect(p.rebirths).toBe(0)
+		expect(p.cabins).toBe(12)
+		expect(p.activities).toEqual({ "messHall", "stargazing", "snackShack" })
+	end)
+end)
+
 describe("SaveData.applyRebirth", function()
 	it("resets progress to the starting cash, keeps receipts and lock, and counts the rebirth", function()
 		local p = SaveData.default(30, 1)
