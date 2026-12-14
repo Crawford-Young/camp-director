@@ -1,0 +1,348 @@
+--!strict
+local Harness = require("./harness")
+local Furniture = require("../src/shared/Furniture")
+local Heightmap = require("../src/shared/Heightmap")
+local Props = require("../src/shared/Props")
+local Routes = require("../src/shared/Routes")
+local Scale = require("../src/shared/Scale")
+local Sites = require("../src/shared/Sites")
+local Spots = require("../src/shared/Spots")
+local Waterfront = require("../src/shared/Waterfront")
+
+local describe, it, expect = Harness.describe, Harness.it, Harness.expect
+
+-- The clearances the spots promise, written out here rather than read from Spots.
+local APART = 2.5
+local FURNITURE_CLEAR = 1
+local WALL_CLEAR = 2
+local PROP_CLEAR = 1.5
+-- CampBuilder's fire pit is 5 across; nobody stands within its radius + 4.
+local FIRE_KEEP = 2.5 + 4
+local EPS = 1e-6
+
+local byId: { [string]: Sites.Site } = {}
+for _, s in Sites.all() do
+	byId[s.id] = s
+end
+
+-- Every site a camper can be sent to (the activities, every Routes stop but the drop-off and the green, which have
+-- their own arrival points), the fields and the waterfront, and how many spots each must have at least.
+local FEWER: { [string]: number } = {
+	-- The blob's swim deck is the only deck at walking level: a 6 x 6 square holds 4 at 2.5 apart.
+	water_blob = 4,
+}
+local SITES: { string } = {}
+local seen: { [string]: boolean } = {}
+local function add(id: string)
+	if not seen[id] then
+		seen[id] = true
+		table.insert(SITES, id)
+	end
+end
+for _, id in Routes.STOP_IDS do
+	if id ~= Routes.DROP_OFF and id ~= "flagpole_green" then
+		add(id)
+	end
+end
+for _, id in { "soccer_pitch", "basketball_pavilion", "tennis_court", "archery", "guitar_clearing" } do
+	add(id)
+end
+for _, id in { "waterfront_dock", "high_dive", "water_blob", "waterslide" } do
+	add(id)
+end
+
+-- Distance from (px, pz) to the box of half sizes hx, hz centred on (cx, cz); 0 inside it.
+local function toBox(px: number, pz: number, cx: number, cz: number, hx: number, hz: number): number
+	local dx = math.max(math.abs(px - cx) - hx, 0)
+	local dz = math.max(math.abs(pz - cz) - hz, 0)
+	return math.sqrt(dx * dx + dz * dz)
+end
+
+local function toProp(px: number, pz: number, p: Props.Prop): number
+	local dx, dz = px - p.x, pz - p.z
+	local c, s = math.cos(p.yaw), math.sin(p.yaw)
+	return toBox(dx * c - dz * s, dx * s + dz * c, 0, 0, p.sx / 2, p.sz / 2)
+end
+
+-- A world point in a shell's frame (Greybox's origin, the door in its -Z wall).
+local function local_(site: Sites.Site, x: number, z: number): (number, number)
+	local yaw = site.yaw or 0
+	local c, s = math.cos(yaw), math.sin(yaw)
+	local dx, dz = x - site.x, z - site.z
+	return dx * c - dz * s, dx * s + dz * c
+end
+
+local function inAnyShell(x: number, z: number): boolean
+	for _, site in Sites.all() do
+		local kind = Sites.shellKind(site.id)
+		if kind then
+			local b = Scale.BUILDINGS[kind]
+			local lx, lz = local_(site, x, z)
+			if math.abs(lx) < b.width / 2 + Scale.WALL and math.abs(lz) < b.depth / 2 + Scale.WALL then
+				return true
+			end
+		end
+	end
+	return false
+end
+
+-- The walking-level deck part under (x, z) at height y, if any.
+local function onDeck(x: number, z: number, y: number): boolean
+	for _, q in Waterfront.PARTS do
+		if q.deck and math.abs(q.cy + q.sy / 2 - y) < EPS and toBox(x, z, q.cx, q.cz, q.sx / 2, q.sz / 2) == 0 then
+			return true
+		end
+	end
+	return false
+end
+
+local function fmt(id: string, s: Spots.Spot): string
+	return `{id} ({math.floor(s.x * 10) / 10}, {math.floor(s.z * 10) / 10})`
+end
+
+describe("Spots.forSite", function()
+	it(
+		"gives every site a camper is sent to, the fields and the waterfront at least 6 spots (or its stated few)",
+		function()
+			local short = {}
+			for _, id in SITES do
+				local n = #Spots.forSite(id)
+				if n < (FEWER[id] or 6) then
+					table.insert(short, `{id}: {n}`)
+				end
+			end
+			expect(short).toEqual({})
+		end
+	)
+
+	it("is deterministic", function()
+		expect(Spots.forSite("mess_hall")).toEqual(Spots.forSite("mess_hall"))
+		expect(Spots.forSite("campfire_ring")).toEqual(Spots.forSite("campfire_ring"))
+	end)
+
+	it("keeps every two spots of a site at least 2.5 apart", function()
+		local bad = {}
+		for _, id in SITES do
+			local list = Spots.forSite(id)
+			for i = 1, #list do
+				for j = i + 1, #list do
+					local a, b = list[i], list[j]
+					if math.sqrt((a.x - b.x) ^ 2 + (a.z - b.z) ^ 2) < APART - EPS then
+						table.insert(bad, fmt(id, a))
+					end
+				end
+			end
+		end
+		expect(bad).toEqual({})
+	end)
+
+	it("puts walk-in shells' spots inside, and every other spot outside every shell", function()
+		local bad = {}
+		for _, id in SITES do
+			local shell = Sites.shellKind(id) ~= nil
+			for _, s in Spots.forSite(id) do
+				if s.inside ~= shell or (not shell and inAnyShell(s.x, s.z)) then
+					table.insert(bad, fmt(id, s))
+				end
+			end
+		end
+		expect(bad).toEqual({})
+	end)
+
+	it("stands inside spots on the floor, clear of furniture by 1 and of the walls by 2", function()
+		local bad = {}
+		for _, id in SITES do
+			local kind = Sites.shellKind(id)
+			if kind then
+				local site, b = byId[id], Scale.BUILDINGS[kind]
+				for _, s in Spots.forSite(id) do
+					local lx, lz = local_(site, s.x, s.z)
+					local ok = math.abs(lx) <= b.width / 2 - WALL_CLEAR + EPS
+						and math.abs(lz) <= b.depth / 2 - WALL_CLEAR + EPS
+						and s.y ~= nil
+						and s.y == Spots.floor(id, s.x, s.z)
+						and s.y >= Heightmap.height(site.x, site.z) - EPS
+					for _, p in Furniture.forSite(id) do
+						ok = ok and toBox(lx, lz, p.cx, p.cz, p.sx / 2, p.sz / 2) >= FURNITURE_CLEAR - EPS
+					end
+					if not ok then
+						table.insert(bad, fmt(id, s))
+					end
+				end
+			end
+		end
+		expect(bad).toEqual({})
+	end)
+
+	it("walks into every inside spot from the doorway by legs clear of the furniture", function()
+		local bad = {}
+		for _, id in SITES do
+			local kind = Sites.shellKind(id)
+			if kind then
+				local site, b = byId[id], Scale.BUILDINGS[kind]
+				local door = assert(Spots.doorway(id))
+				local dx, dz = local_(site, door.x, door.z)
+				-- The doorway is on the door's line, 3 in from the door wall's inner face (Routes' exit point).
+				expect(dx).toBeCloseTo(0, EPS)
+				expect(dz).toBeCloseTo(-b.depth / 2 + 3, EPS)
+				for _, s in Spots.forSite(id) do
+					local via = s.via or {}
+					local ok = #via >= 1 and via[1].x == door.x and via[1].z == door.z
+					local legs = table.clone(via)
+					table.insert(legs, { x = s.x, z = s.z })
+					for k = 2, #legs do
+						local ax, az = local_(site, legs[k - 1].x, legs[k - 1].z)
+						local bx, bz = local_(site, legs[k].x, legs[k].z)
+						for t = 0, 1, 0.05 do
+							local px, pz = ax + (bx - ax) * t, az + (bz - az) * t
+							ok = ok and math.abs(px) < b.width / 2 and math.abs(pz) < b.depth / 2
+							for _, p in Furniture.forSite(id) do
+								ok = ok and toBox(px, pz, p.cx, p.cz, p.sx / 2, p.sz / 2) > 0.5
+							end
+						end
+					end
+					if not ok then
+						table.insert(bad, fmt(id, s))
+					end
+				end
+			end
+		end
+		expect(bad).toEqual({})
+	end)
+
+	it("keeps outside spots clear of every prop by 1.5", function()
+		local bad = {}
+		for _, id in SITES do
+			for _, s in Spots.forSite(id) do
+				if not s.inside then
+					for _, p in Props.all() do
+						if toProp(s.x, s.z, p) < PROP_CLEAR - EPS then
+							table.insert(bad, `{fmt(id, s)} by {p.site} {p.name}`)
+						end
+					end
+				end
+			end
+		end
+		expect(bad).toEqual({})
+	end)
+
+	it("keeps every spot dry unless it is on a waterfront deck at that deck's top", function()
+		local bad = {}
+		for _, id in SITES do
+			local deckSite = byId[id].water
+			for _, s in Spots.forSite(id) do
+				local ok = if deckSite
+					then s.y ~= nil and onDeck(s.x, s.z, s.y) and Spots.floor(id, s.x, s.z) == s.y
+					else Heightmap.water(s.x, s.z) == nil
+				if not ok then
+					table.insert(bad, fmt(id, s))
+				end
+			end
+		end
+		expect(bad).toEqual({})
+	end)
+
+	it("stands the campfire ring behind its log rows facing the fire, none near the fire", function()
+		local site = byId.campfire_ring
+		local bad = {}
+		for _, s in Spots.forSite("campfire_ring") do
+			local dx, dz = site.x - s.x, site.z - s.z
+			local d = math.sqrt(dx * dx + dz * dz)
+			local f = s.facing
+			-- Just behind a log: within 4 of one, and further from the fire than its centre.
+			local behind = false
+			for _, p in Props.at("campfire_ring") do
+				local r = math.sqrt((p.x - site.x) ^ 2 + (p.z - site.z) ^ 2)
+				behind = behind or (toProp(s.x, s.z, p) <= 4 and d > r)
+			end
+			if d < FIRE_KEEP or not f or (f.x * dx + f.z * dz) / d < 0.99 or not behind then
+				table.insert(bad, fmt("campfire_ring", s))
+			end
+		end
+		expect(bad).toEqual({})
+	end)
+
+	it("stands arts & crafts spots beside a picnic table's bench side, facing it", function()
+		local site = byId.arts_crafts
+		local bad = {}
+		for _, s in Spots.forSite("arts_crafts") do
+			local ok = false
+			for _, p in Furniture.forSite("arts_crafts") do
+				local lx, lz = s.x - site.x, s.z - site.z
+				-- Turned tables: benches along z, so their bench sides face +-x.
+				local beside = math.abs(lz - p.cz) <= p.sz / 2 and math.abs(math.abs(lx - p.cx) - p.sx / 2) <= 2
+				local f = s.facing
+				ok = ok or (beside and f ~= nil and f.x * (p.cx - lx) > 0 and math.abs(f.z) < EPS)
+			end
+			if not ok then
+				table.insert(bad, fmt("arts_crafts", s))
+			end
+		end
+		expect(bad).toEqual({})
+	end)
+
+	it("keeps archers behind the shooting line, 6 in from the range's -X edge", function()
+		local site = byId.archery
+		for _, s in Spots.forSite("archery") do
+			expect(s.x < site.x - site.w / 2 + 6).toBe(true)
+			expect(s.x > site.x - site.w / 2).toBe(true)
+		end
+	end)
+
+	it("stands hammock spots beside a hammock, within 3 of the line between a pair of its posts", function()
+		local site = byId.hammocks
+		for _, s in Spots.forSite("hammocks") do
+			local near = false
+			for _, dz in { -7, 0, 7 } do
+				near = near or toBox(s.x, s.z, site.x, site.z + dz, 5, 0) <= 3
+			end
+			expect(near).toBe(true)
+		end
+	end)
+
+	it("keeps field spots on their pad", function()
+		for _, id in { "soccer_pitch", "basketball_pavilion", "tennis_court", "guitar_clearing", "stargazing" } do
+			local site = byId[id]
+			local hx, hz = Sites.halves(site)
+			for _, s in Spots.forSite(id) do
+				expect(math.abs(s.x - site.x) <= hx and math.abs(s.z - site.z) <= hz).toBe(true)
+			end
+		end
+	end)
+
+	it("stands stargazers on the deck, 0.3 over the ground", function()
+		local site = byId.stargazing
+		local top = Heightmap.height(site.x, site.z) + 0.3
+		for _, s in Spots.forSite("stargazing") do
+			expect(s.y).toBeCloseTo(top, EPS)
+			expect(Spots.floor("stargazing", s.x, s.z)).toBeCloseTo(top, EPS)
+		end
+	end)
+
+	it("returns no spots for a site with nothing to stand at", function()
+		expect(Spots.forSite("parking_bay")).toEqual({})
+	end)
+end)
+
+describe("Spots.floor", function()
+	it("is nil off a site's raised floor and on the ground of an open site", function()
+		local hall = byId.mess_hall
+		expect(Spots.floor("mess_hall", hall.x + hall.w, hall.z)).toBe(nil)
+		expect(Spots.floor("soccer_pitch", byId.soccer_pitch.x, byId.soccer_pitch.z)).toBe(nil)
+		expect(Spots.floor("waterfront_dock", byId.waterfront_dock.x, byId.waterfront_dock.z - 200)).toBe(nil)
+	end)
+
+	it("covers the whole shell, walls included, so a walker steps up at the door", function()
+		local hall = byId.mess_hall
+		local door = assert(Spots.doorway("mess_hall"))
+		local y = Spots.floor("mess_hall", hall.x, hall.z)
+		expect(y ~= nil).toBe(true)
+		expect(Spots.floor("mess_hall", door.x, door.z)).toBe(y)
+	end)
+end)
+
+describe("Spots.doorway", function()
+	it("is nil for a site without a walk-in shell", function()
+		expect(Spots.doorway("campfire_ring")).toBe(nil)
+	end)
+end)
