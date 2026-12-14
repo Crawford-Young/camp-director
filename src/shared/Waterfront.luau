@@ -51,6 +51,7 @@ Waterfront.GAP = 12 -- least plan gap between two sites' pieces
 Waterfront.PATCH = 12 -- the open deep-water square each entry lands in
 
 local parts: { Part } = {}
+local landings: { [string]: { x: number, z: number } } = {}
 local flights: { Flight } = {}
 local entries: { Entry } = {}
 
@@ -165,6 +166,7 @@ end
 do
 	local s = "waterfront_dock"
 	deck(s, "gangway", "Gangway", -44, -57, -50, -60, DECK)
+	landings[s] = table.freeze({ x = -44, z = -55 })
 	local armZ0, armZ1 = -88, -22
 	for _, x in { -62, -102 } do
 		deck(s, "dock", "Arm", x - 5, x + 5, armZ0, armZ1, DECK)
@@ -317,6 +319,7 @@ do
 	local r = rise / (f * per)
 	local south = north - per * TREAD
 	deck(s, p, "Landing", x0, x1, south - Scale.LANDING_DEPTH, south, ground)
+	landings[s] = table.freeze({ x = (x0 + x1) / 2, z = south - Scale.LANDING_DEPTH / 2 })
 	for k = 1, f do
 		local y0 = ground + (k - 1) * per * r
 		local y1 = y0 + per * r
@@ -396,6 +399,9 @@ do
 end
 
 Waterfront.PARTS = table.freeze(parts)
+-- The sites PARTS, FLIGHTS and CHUTE are keyed by (each part's and flight's `site`; the chute is the waterslide's): each is a
+-- lot, and the server builds a site's pieces only once it is bought.
+Waterfront.SITES = table.freeze({ "waterfront_dock", "high_dive", "water_blob", "waterslide" })
 Waterfront.FLIGHTS = table.freeze(flights)
 Waterfront.ENTRIES = table.freeze(entries)
 Waterfront.CHUTE = table.freeze({ points = table.freeze(chute), width = 8, wall = 2 })
@@ -411,6 +417,23 @@ function Waterfront.footprint(site: string): (number, number, number, number)
 		end
 	end
 	return (x0 + x1) / 2, (z0 + z1) / 2, x1 - x0, z1 - z0
+end
+
+-- A site's parts, in PARTS order; empty for a site with none.
+function Waterfront.partsOf(site: string): { Part }
+	local out: { Part } = {}
+	for _, q in parts do
+		if q.site == site then
+			table.insert(out, q)
+		end
+	end
+	return out
+end
+
+-- Where a camper walks on to a site from dry shore: the dock gangway's land end, the waterslide stair's foot landing;
+-- nil for a site reached only by swimming (the high dive, the water blob).
+function Waterfront.landing(site: string): { x: number, z: number }?
+	return landings[site]
 end
 
 return table.freeze(Waterfront)

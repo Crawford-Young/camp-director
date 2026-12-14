@@ -157,8 +157,10 @@ end)
 
 describe("MissingRules.exitFor", function()
 	local starts: { Sites.Point } = { Sites.SPAWN, Paths.DROP_OFF }
-	for _, p in Sites.ACTIVITIES do
-		table.insert(starts, p)
+	for activity, p in Sites.ACTIVITIES do
+		-- A waterfront site's pad is in the lake: a camper leaves it from its stop on the shore trail.
+		local id = Sites.activitySite(activity) :: string
+		table.insert(starts, if Heightmap.water(p.x, p.z) ~= nil then Routes.stop(id) else p)
 	end
 	for _, p in Sites.CABINS do
 		table.insert(starts, p)

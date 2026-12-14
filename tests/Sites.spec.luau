@@ -326,6 +326,35 @@ describe("Sites named tables", function()
 		expectAt(Sites.ACTIVITIES.hammocks, "hammocks")
 		expectAt(Sites.ACTIVITIES.snackShack, "snack_shack")
 		expectAt(Sites.ACTIVITIES.stargazing, "stargazing")
+		expectAt(Sites.ACTIVITIES.soccer, "soccer_pitch")
+		expectAt(Sites.ACTIVITIES.basketball, "basketball_pavilion")
+		expectAt(Sites.ACTIVITIES.tennis, "tennis_court")
+		expectAt(Sites.ACTIVITIES.archery, "archery")
+		expectAt(Sites.ACTIVITIES.guitar, "guitar_clearing")
+		expectAt(Sites.ACTIVITIES.swimDock, "waterfront_dock")
+		expectAt(Sites.ACTIVITIES.waterBlob, "water_blob")
+		expectAt(Sites.ACTIVITIES.highDive, "high_dive")
+		expectAt(Sites.ACTIVITIES.waterslide, "waterslide")
+		local n = 0
+		for _ in Sites.ACTIVITIES do
+			n += 1
+		end
+		expect(n).toBe(15)
+	end)
+
+	it("maps activity ids and site ids one to one, both ways", function()
+		local n = 0
+		for activity, p in Sites.ACTIVITIES do
+			n += 1
+			local id = Sites.activitySite(activity)
+			assert(id, `{activity} has no site`)
+			expectAt(p, id)
+			expect(Sites.siteActivity(id)).toBe(activity)
+		end
+		expect(n).toBe(15)
+		expect(Sites.activitySite("nowhere")).toBe(nil)
+		expect(Sites.siteActivity("lodge_1")).toBe(nil)
+		expect(Sites.siteActivity("camp_office")).toBe(nil)
 	end)
 
 	it("maps the fields onto dataset sites", function()

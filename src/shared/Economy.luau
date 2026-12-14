@@ -1,6 +1,9 @@
 --!strict
 -- Pure camp economy math and the activity catalog: no Roblox APIs, so Lune tests it outside Studio.
 
+local Seasons = require("./Seasons")
+local Sites = require("./Sites")
+
 export type Config = {
 	startingCash: number, -- cash a brand-new player starts with
 	startingCabins: number, -- cabins owned at the start (and after a rebirth)
@@ -24,6 +27,8 @@ export type Config = {
 }
 
 export type Activity = { id: string, name: string, need: "fun" | "food" | "rest", cost: number }
+-- What the season rules read of a save profile (SaveData.Profile has these and more).
+export type Owner = { cash: number, rebirths: number, cabins: number, activities: { string } }
 
 local Economy = {}
 
@@ -56,6 +61,17 @@ Economy.ACTIVITIES = table.freeze({
 	table.freeze({ id = "craftHut", name = "Arts & Crafts", need = "fun", cost = 600 }),
 	table.freeze({ id = "snackShack", name = "Snack Shack", need = "food", cost = 2_000 }),
 	table.freeze({ id = "stargazing", name = "Stargazing Deck", need = "rest", cost = 6_000 }),
+	-- The fields, courts and waterfront. PLACEHOLDER costs, rising with their season's tier, until the pacing model
+	-- retunes every price (camp-director#17).
+	table.freeze({ id = "soccer", name = "Soccer Pitch", need = "fun", cost = 1_000 }),
+	table.freeze({ id = "basketball", name = "Basketball Pavilion", need = "fun", cost = 2_500 }),
+	table.freeze({ id = "tennis", name = "Tennis Court", need = "fun", cost = 2_500 }),
+	table.freeze({ id = "swimDock", name = "Swim Dock", need = "fun", cost = 3_000 }),
+	table.freeze({ id = "archery", name = "Archery Range", need = "fun", cost = 4_000 }),
+	table.freeze({ id = "waterBlob", name = "Water Blob", need = "fun", cost = 5_000 }),
+	table.freeze({ id = "highDive", name = "High Dive", need = "fun", cost = 5_000 }),
+	table.freeze({ id = "guitar", name = "Guitar Clearing", need = "rest", cost = 8_000 }),
+	table.freeze({ id = "waterslide", name = "Waterslide", need = "fun", cost = 10_000 }),
 }) :: { Activity }
 
 local function isWhole(value: number): boolean
@@ -95,8 +111,36 @@ function Economy.counselorCost(config: Config, hired: number): number
 	return math.floor(config.counselorBaseCost * config.counselorGrowth ^ hired)
 end
 
-function Economy.canAddCabin(config: Config, cabins: number): boolean
-	return cabins < config.maxCabins
+-- Whether one more cabin may be bought: below the cap and, given the camp's rebirths, the next slot's site open this
+-- season. Without rebirths only the cap is checked.
+function Economy.canAddCabin(config: Config, cabins: number, rebirths: number?): boolean
+	if cabins >= config.maxCabins then
+		return false
+	end
+	if rebirths == nil then
+		return true
+	end
+	local slot = Seasons.CABIN_SLOTS[cabins + 1]
+	return slot ~= nil and Seasons.open(slot, rebirths)
+end
+
+-- Whether `owner` may buy activity `id` now; when not, why: "unknown", "owned", "locked" (its site's season has not
+-- come) or "cash".
+function Economy.canBuyActivity(_config: Config, owner: Owner, id: string): (boolean, string?)
+	local activity = Economy.activity(id)
+	if not activity then
+		return false, "unknown"
+	end
+	if table.find(owner.activities, id) then
+		return false, "owned"
+	end
+	if not Seasons.open(Sites.activitySite(id) :: string, owner.rebirths) then
+		return false, "locked"
+	end
+	if owner.cash < activity.cost then
+		return false, "cash"
+	end
+	return true, nil
 end
 
 function Economy.canHire(config: Config, hired: number): boolean
@@ -145,6 +189,15 @@ end
 function Economy.rebirthCost(config: Config, rebirths: number): number
 	assert(isWhole(rebirths), `rebirths must be a whole number >= 0, got {rebirths}`)
 	return math.floor(config.rebirthBaseCost * config.rebirthGrowth ^ rebirths)
+end
+
+-- Whether `owner` may start the next season: the season's cash and every site of the current tier owned (what an old
+-- save owns above its tier counts); after the last season, the cash alone.
+function Economy.canStartSeason(config: Config, owner: Owner): boolean
+	if owner.cash < Economy.rebirthCost(config, owner.rebirths) then
+		return false
+	end
+	return Seasons.tierComplete(Seasons.ownedSites(owner.cabins, owner.activities), owner.rebirths)
 end
 
 return table.freeze(Economy)

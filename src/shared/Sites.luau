@@ -192,15 +192,44 @@ Sites.PADS = table.freeze({
 	rebirth = point(padRebirth),
 }) :: { [string]: Point }
 
--- Ids match src/shared/Economy.luau ACTIVITIES.
-Sites.ACTIVITIES = table.freeze({
-	messHall = at("mess_hall"),
-	campfire = at("campfire_ring"),
-	craftHut = at("arts_crafts"),
-	hammocks = at("hammocks"),
-	snackShack = at("snack_shack"),
-	stargazing = at("stargazing"),
-}) :: { [string]: Point }
+-- The one map between an activity (src/shared/Economy.luau ACTIVITIES ids) and the site it is built on.
+local ACTIVITY_SITES: { [string]: string } = {
+	messHall = "mess_hall",
+	campfire = "campfire_ring",
+	craftHut = "arts_crafts",
+	hammocks = "hammocks",
+	snackShack = "snack_shack",
+	stargazing = "stargazing",
+	soccer = "soccer_pitch",
+	basketball = "basketball_pavilion",
+	tennis = "tennis_court",
+	archery = "archery",
+	guitar = "guitar_clearing",
+	swimDock = "waterfront_dock",
+	waterBlob = "water_blob",
+	highDive = "high_dive",
+	waterslide = "waterslide",
+}
+local SITE_ACTIVITIES: { [string]: string } = {}
+local activityPoints: { [string]: Point } = {}
+for activity, id in ACTIVITY_SITES do
+	assert(SITE_ACTIVITIES[id] == nil, `{id} is sold twice`)
+	SITE_ACTIVITIES[id] = activity
+	activityPoints[activity] = at(id)
+end
+
+-- Each activity's site's middle, keyed by activity id.
+Sites.ACTIVITIES = table.freeze(activityPoints) :: { [string]: Point }
+
+-- The site an activity is built on; nil for an unknown activity.
+function Sites.activitySite(activity: string): string?
+	return ACTIVITY_SITES[activity]
+end
+
+-- The activity a site is sold as; nil for a site that is not an activity (a lodge, a cabin, the fixed camp).
+function Sites.siteActivity(id: string): string?
+	return SITE_ACTIVITIES[id]
+end
 
 -- The dataset has no workout site: the open-air workout station stands on the meadow just south of the
 -- basketball pavilion, with the athletics, off every pad and away from the creek and the lake.

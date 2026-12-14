@@ -1,6 +1,7 @@
 --!strict
 local Harness = require("./harness")
 local Economy = require("../src/shared/Economy")
+local Sites = require("../src/shared/Sites")
 
 local describe, it, expect = Harness.describe, Harness.it, Harness.expect
 local config = Economy.DEFAULT
@@ -39,7 +40,7 @@ describe("Economy.ACTIVITIES", function()
 			expect(table.isfrozen(entry)).toBe(true)
 		end
 	end)
-	it("lists the six activities in order", function()
+	it("lists the six first activities in order", function()
 		local expected = {
 			{ "messHall", "Mess Hall", "food", 25 },
 			{ "hammocks", "Hammock Grove", "rest", 75 },
@@ -48,13 +49,46 @@ describe("Economy.ACTIVITIES", function()
 			{ "snackShack", "Snack Shack", "food", 2_000 },
 			{ "stargazing", "Stargazing Deck", "rest", 6_000 },
 		}
-		expect(#Economy.ACTIVITIES).toBe(6)
+		expect(#Economy.ACTIVITIES).toBe(15)
 		for i, row in expected do
 			local entry = Economy.ACTIVITIES[i]
 			expect(entry.id).toBe(row[1])
 			expect(entry.name).toBe(row[2])
 			expect(entry.need).toBe(row[3])
 			expect(entry.cost).toBe(row[4])
+		end
+	end)
+	it("sells the fields, courts and waterfront too, named as their signs and priced", function()
+		-- Costs are placeholders until the pacing model retunes them (camp-director#17); only their shape is pinned.
+		local expected = {
+			{ "soccer", "Soccer Pitch", "fun" },
+			{ "basketball", "Basketball Pavilion", "fun" },
+			{ "tennis", "Tennis Court", "fun" },
+			{ "archery", "Archery Range", "fun" },
+			{ "guitar", "Guitar Clearing", "rest" },
+			{ "swimDock", "Swim Dock", "fun" },
+			{ "waterBlob", "Water Blob", "fun" },
+			{ "highDive", "High Dive", "fun" },
+			{ "waterslide", "Waterslide", "fun" },
+		}
+		for _, row in expected do
+			local entry = Economy.activity(row[1])
+			assert(entry, `{row[1]} missing`)
+			expect(`{entry.id} {entry.name} {entry.need}`).toBe(`{row[1]} {row[2]} {row[3]}`)
+			expect(entry.cost > 0 and entry.cost == math.floor(entry.cost)).toBe(true)
+		end
+	end)
+	it("names every activity as its site's sign reads", function()
+		for _, entry in Economy.ACTIVITIES do
+			local siteId = Sites.activitySite(entry.id)
+			assert(siteId, `{entry.id} has no site`)
+			local name: string? = nil
+			for _, s in Sites.all() do
+				if s.id == siteId then
+					name = s.name
+				end
+			end
+			expect(`{entry.id}: {entry.name}`).toBe(`{entry.id}: {name}`)
 		end
 	end)
 end)
@@ -119,6 +153,17 @@ describe("Economy.canAddCabin / canHire", function()
 	it("allows a cabin below maxCabins only", function()
 		expect(Economy.canAddCabin(config, 11)).toBe(true)
 		expect(Economy.canAddCabin(config, 12)).toBe(false)
+	end)
+	it("allows the next cabin only when its slot's site is open this season", function()
+		-- Season 1 opens lodge 1 only; season 3 lodges 1-4; season 6 every slot.
+		expect(Economy.canAddCabin(config, 1, 0)).toBe(false)
+		expect(Economy.canAddCabin(config, 1, 1)).toBe(true)
+		expect(Economy.canAddCabin(config, 3, 2)).toBe(true)
+		expect(Economy.canAddCabin(config, 4, 2)).toBe(false)
+		expect(Economy.canAddCabin(config, 11, 5)).toBe(true)
+		expect(Economy.canAddCabin(config, 12, 9)).toBe(false)
+		-- An old save owning cabins above its tier keeps them but adds no more until their season.
+		expect(Economy.canAddCabin(config, 6, 0)).toBe(false)
 	end)
 	it("allows a hire below maxCounselors only", function()
 		expect(Economy.canHire(config, 9)).toBe(true)
@@ -273,5 +318,50 @@ describe("Economy.rebirthCost", function()
 		expect(function()
 			Economy.rebirthCost(config, 0.5)
 		end).toThrow("rebirths must be a whole number")
+	end)
+end)
+
+-- A profile as the season rules read it.
+local function profile(cash: number, rebirths: number, cabins: number, activities: { string })
+	return { cash = cash, rebirths = rebirths, cabins = cabins, activities = activities }
+end
+
+describe("Economy.canBuyActivity", function()
+	it("sells an open, unowned activity the profile can afford", function()
+		expect(Economy.canBuyActivity(config, profile(1_000, 0, 1, {}), "hammocks")).toBe(true)
+	end)
+	it("refuses an unknown or owned activity, one short of cash, and one whose site's season has not come", function()
+		local _, unknown = Economy.canBuyActivity(config, profile(1e9, 0, 1, {}), "waterPark")
+		local _, owned = Economy.canBuyActivity(config, profile(1e9, 0, 1, { "hammocks" }), "hammocks")
+		local _, poor = Economy.canBuyActivity(config, profile(74, 0, 1, {}), "hammocks")
+		local _, locked = Economy.canBuyActivity(config, profile(1e9, 0, 1, {}), "soccer")
+		expect(`{unknown} {owned} {poor} {locked}`).toBe("unknown owned cash locked")
+		expect((Economy.canBuyActivity(config, profile(1e9, 1, 1, {}), "soccer"))).toBe(true)
+		expect((Economy.canBuyActivity(config, profile(1e9, 4, 1, {}), "stargazing"))).toBe(false)
+		expect((Economy.canBuyActivity(config, profile(1e9, 5, 1, {}), "stargazing"))).toBe(true)
+	end)
+end)
+
+describe("Economy.canStartSeason", function()
+	local tier1 = { "messHall", "campfire", "hammocks" }
+	it("needs the season's cash and every site of the current tier", function()
+		local cost = Economy.rebirthCost(config, 0)
+		expect(Economy.canStartSeason(config, profile(cost, 0, 1, tier1))).toBe(true)
+		expect(Economy.canStartSeason(config, profile(cost - 1, 0, 1, tier1))).toBe(false)
+		-- Lodge 1 is the first cabin slot, owned from the start; the mess hall is missing.
+		expect(Economy.canStartSeason(config, profile(1e12, 0, 1, { "campfire", "hammocks" }))).toBe(false)
+	end)
+	it("counts what an old save owns above its tier", function()
+		local everything: { string } = {}
+		for _, a in Economy.ACTIVITIES do
+			table.insert(everything, a.id)
+		end
+		expect(Economy.canStartSeason(config, profile(1e12, 1, 12, everything))).toBe(true)
+		expect(Economy.canStartSeason(config, profile(1e12, 1, 1, everything))).toBe(false)
+	end)
+	it("is cash only after the last season, for the bonus alone", function()
+		local cost = Economy.rebirthCost(config, 6)
+		expect(Economy.canStartSeason(config, profile(cost, 6, 1, {}))).toBe(true)
+		expect(Economy.canStartSeason(config, profile(cost - 1, 6, 1, {}))).toBe(false)
 	end)
 end)
