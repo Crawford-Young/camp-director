@@ -52,8 +52,8 @@ Economy.DEFAULT = table.freeze({
 Economy.ACTIVITIES = table.freeze({
 	table.freeze({ id = "messHall", name = "Mess Hall", need = "food", cost = 25 }),
 	table.freeze({ id = "hammocks", name = "Hammock Grove", need = "rest", cost = 75 }),
-	table.freeze({ id = "campfire", name = "Campfire Circle", need = "fun", cost = 150 }),
-	table.freeze({ id = "craftHut", name = "Craft Hut", need = "fun", cost = 600 }),
+	table.freeze({ id = "campfire", name = "Campfire Ring", need = "fun", cost = 150 }),
+	table.freeze({ id = "craftHut", name = "Arts & Crafts", need = "fun", cost = 600 }),
 	table.freeze({ id = "snackShack", name = "Snack Shack", need = "food", cost = 2_000 }),
 	table.freeze({ id = "stargazing", name = "Stargazing Deck", need = "rest", cost = 6_000 }),
 }) :: { Activity }
