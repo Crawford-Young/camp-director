@@ -11,6 +11,7 @@ local Workspace = game:GetService("Workspace")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Economy = require(Shared:WaitForChild("Economy") :: ModuleScript)
 local Format = require(Shared:WaitForChild("Format") :: ModuleScript)
+local Outfits = require(Shared:WaitForChild("Outfits") :: ModuleScript)
 local Products = require(Shared:WaitForChild("Products") :: ModuleScript)
 local Seasons = require(Shared:WaitForChild("Seasons") :: ModuleScript)
 local Sites = require(Shared:WaitForChild("Sites") :: ModuleScript)
@@ -27,6 +28,8 @@ local INK = Color3.fromRGB(51, 40, 30)
 local GREEN = Color3.fromRGB(39, 174, 96)
 local RED = Color3.fromRGB(231, 76, 60)
 local GOLD = Color3.fromRGB(241, 196, 15)
+local ROBUX_BLUE = Color3.fromRGB(0, 162, 255)
+local MUTED = Color3.fromRGB(150, 140, 128)
 
 -- Building blocks ----------------------------------------------------------------------------
 
@@ -240,6 +243,80 @@ local packButton: TextButton? = nil
 -- New Season wipes the camp, so the shop button needs a second tap within 4 seconds.
 local rebirthArmedAt = -math.huge
 
+-- Outfits: owned ids from the server's Outfits attribute (free and season-earned ones included).
+local function ownedOutfits(): { [string]: boolean }
+	local owned = {}
+	local raw = player:GetAttribute("Outfits")
+	if type(raw) == "string" then
+		for id in string.gmatch(raw, "[^,]+") do
+			owned[id] = true
+		end
+	end
+	return owned
+end
+
+local function rgb(colour: { number }): Color3
+	return Color3.fromRGB(colour[1], colour[2], colour[3])
+end
+
+-- The outfit shown on the preview rig (the hovered or tapped row; the worn one until then) and its viewport.
+local previewId: string? = nil
+local preview: ViewportFrame? = nil
+-- Robux prices by developer product id, fetched once.
+local robuxPrices: { [number]: number } = {}
+
+-- Puts a clone of the server's preview rig for `id` (ReplicatedStorage.OutfitPreviews) in the viewport, facing it.
+local function showPreview(id: string)
+	previewId = id
+	local frame = preview
+	if not frame or not frame.Parent then
+		return
+	end
+	for _, child in frame:GetChildren() do
+		if child:IsA("Model") or child:IsA("Camera") then
+			child:Destroy()
+		end
+	end
+	local folder = ReplicatedStorage:FindFirstChild("OutfitPreviews")
+	local source = folder and folder:FindFirstChild(id)
+	if not (source and source:IsA("Model")) then
+		return
+	end
+	local model = source:Clone()
+	model.Parent = frame
+	local camera = Instance.new("Camera")
+	camera.FieldOfView = 30
+	local box, size = model:GetBoundingBox()
+	local root = model.PrimaryPart
+	local front = if root then root.CFrame.LookVector else -Vector3.zAxis
+	local distance = size.Y / 2 / math.tan(math.rad(camera.FieldOfView / 2)) * 1.15
+	camera.CFrame = CFrame.lookAt(box.Position + front * distance, box.Position)
+	camera.Parent = frame
+	frame.CurrentCamera = camera
+end
+
+-- Shows a Robux product's price on its button once MarketplaceService answers.
+local function showRobuxPrice(productId: number, b: TextButton)
+	local known = robuxPrices[productId]
+	if known then
+		b.Text = `R$ {known}`
+		return
+	end
+	b.Text = "Robux"
+	task.spawn(function()
+		local ok, info = pcall(function()
+			return MarketplaceService:GetProductInfo(productId, Enum.InfoType.Product)
+		end)
+		local price = ok and type(info) == "table" and info.PriceInRobux
+		if type(price) == "number" then
+			robuxPrices[productId] = price
+			if b.Parent then
+				b.Text = `R$ {price}`
+			end
+		end
+	end)
+end
+
 local function rebuildShop()
 	for _, child in shopRows:GetChildren() do
 		if child:IsA("GuiObject") then
@@ -307,12 +384,12 @@ local function rebuildShop()
 
 	local passes = Products.gamePasses
 	if Products.isEnabled(passes.cash2x) and player:GetAttribute("Cash2x") ~= true then
-		add("2x Cash (game pass)", Color3.fromRGB(0, 162, 255), function()
+		add("2x Cash (game pass)", ROBUX_BLUE, function()
 			MarketplaceService:PromptGamePassPurchase(player, passes.cash2x)
 		end)
 	end
 	if Products.isEnabled(passes.headCounselor) and player:GetAttribute("HeadCounselor") ~= true then
-		add("Head Counselor + tracker (game pass)", Color3.fromRGB(0, 162, 255), function()
+		add("Head Counselor + tracker (game pass)", ROBUX_BLUE, function()
 			MarketplaceService:PromptGamePassPurchase(player, passes.headCounselor)
 		end)
 	end
@@ -320,10 +397,98 @@ local function rebuildShop()
 	packButton = nil
 	if Products.isEnabled(pack) then
 		local amount = Economy.cashPackAmount(config, attribute("IncomePerMinute", 0))
-		packButton = add(`Cash Pack: {Format.cash(amount)}`, Color3.fromRGB(0, 162, 255), function()
+		packButton = add(`Cash Pack: {Format.cash(amount)}`, ROBUX_BLUE, function()
 			MarketplaceService:PromptProductPurchase(player, pack)
 		end)
 	end
+
+	-- Outfits, in catalog order, over a preview rig of the hovered (or tapped) one. Every outfit is a direct
+	-- purchase with its price shown; a Robux one is hidden until its developer product exists.
+	order += 1
+	local heading = text(shopRows, 24, 20, order)
+	heading.Text = "Counselor outfits"
+	order += 1
+	local viewport = Instance.new("ViewportFrame")
+	viewport.Size = UDim2.new(1, 0, 0, 150)
+	viewport.BackgroundColor3 = Color3.fromRGB(236, 226, 204)
+	viewport.BorderSizePixel = 0
+	viewport.LayoutOrder = order
+	round(viewport, 8)
+	viewport.Parent = shopRows
+	preview = viewport
+	local wardrobe = ownedOutfits()
+	local wornAttribute = player:GetAttribute("Outfit")
+	local worn = if type(wornAttribute) == "string" then wornAttribute else Outfits.DEFAULT
+	local productIds = Products.developerProducts :: { [string]: number }
+	for _, outfit in Outfits.CATALOG do
+		local how = outfit.how
+		local state = Outfits.state(wardrobe, worn, outfit.id)
+		local productId = if how.kind == "robux" then productIds[how.product] or 0 else 0
+		if state == nil or (state == "robux" and not Products.isEnabled(productId)) then
+			continue
+		end
+		order += 1
+		local row = Instance.new("TextButton")
+		row.Size = UDim2.new(1, 0, 0, 38)
+		row.BackgroundTransparency = 1
+		row.AutoButtonColor = false
+		row.Text = ""
+		row.LayoutOrder = order
+		row.Parent = shopRows
+		row.MouseEnter:Connect(function()
+			showPreview(outfit.id)
+		end)
+		row.Activated:Connect(function()
+			showPreview(outfit.id)
+		end)
+		for i, colour in { outfit.shirt, outfit.shorts } do
+			local swatch = Instance.new("Frame")
+			swatch.Position = UDim2.fromOffset((i - 1) * 14, 4)
+			swatch.Size = UDim2.fromOffset(14, 30)
+			swatch.BackgroundColor3 = rgb(colour)
+			swatch.BorderSizePixel = 0
+			swatch.Parent = row
+		end
+		local name = text(row, 38, 16, 0)
+		name.Position = UDim2.fromOffset(34, 0)
+		name.Size = UDim2.new(1, -34 - 96, 1, 0)
+		name.TextTruncate = Enum.TextTruncate.AtEnd
+		name.Text = outfit.name
+		local label, color, onClick = "", MUTED, function() end
+		if state == "wearing" then
+			label = "Wearing"
+		elseif state == "wear" then
+			label, color = "Wear", GREEN
+			onClick = function()
+				showPreview(outfit.id)
+				Buy:FireServer("wear", outfit.id)
+			end
+		elseif state == "cash" and how.kind == "cash" then
+			label, color = Format.cash(how.price), GREEN
+			onClick = function()
+				showPreview(outfit.id)
+				Buy:FireServer("outfit", outfit.id)
+			end
+		elseif state == "season" and how.kind == "season" then
+			label = `Season {how.season}`
+		elseif state == "robux" then
+			color = ROBUX_BLUE
+			onClick = function()
+				showPreview(outfit.id)
+				MarketplaceService:PromptProductPurchase(player, productId)
+			end
+		end
+		local action = button(row, label, color, 0, onClick)
+		action.AnchorPoint = Vector2.new(1, 0)
+		action.Position = UDim2.fromScale(1, 0)
+		action.Size = UDim2.new(0, 92, 1, 0)
+		action.TextSize = 16
+		action.AutoButtonColor = color ~= MUTED
+		if state == "robux" then
+			showRobuxPrice(productId, action)
+		end
+	end
+	showPreview(previewId or worn)
 end
 
 shopToggle.Activated:Connect(function()
@@ -333,7 +498,9 @@ shopToggle.Activated:Connect(function()
 	end
 end)
 
-for _, name in { "Cabins", "Counselors", "Rebirths", "Activities", "Cash2x", "HeadCounselor", "SeasonPlan" } do
+for _, name in
+	{ "Cabins", "Counselors", "Rebirths", "Activities", "Cash2x", "HeadCounselor", "SeasonPlan", "Outfit", "Outfits" }
+do
 	player:GetAttributeChangedSignal(name):Connect(function()
 		if shop.Visible then
 			rebuildShop()

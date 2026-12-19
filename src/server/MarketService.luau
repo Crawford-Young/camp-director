@@ -1,6 +1,7 @@
 --!strict
--- Game passes and the Cash Pack developer product. Ownership is checked here, never trusted from
--- the client; passes show up as player attributes ("Cash2x", "HeadCounselor") that CampService reads.
+-- Game passes and the developer products (the Cash Pack and the Robux outfits of Shared.Outfits). Ownership is
+-- checked here, never trusted from the client; passes show up as player attributes ("Cash2x", "HeadCounselor") that
+-- CampService reads.
 
 local MarketplaceService = game:GetService("MarketplaceService")
 local Players = game:GetService("Players")
@@ -9,6 +10,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Economy = require(Shared:WaitForChild("Economy") :: ModuleScript)
 local Format = require(Shared:WaitForChild("Format") :: ModuleScript)
+local Outfits = require(Shared:WaitForChild("Outfits") :: ModuleScript)
 local Products = require(Shared:WaitForChild("Products") :: ModuleScript)
 local ReceiptLedger = require(Shared:WaitForChild("ReceiptLedger") :: ModuleScript)
 
@@ -72,9 +74,18 @@ local function processReceipt(receipt: { [string]: any }): Enum.ProductPurchaseD
 		return Enum.ProductPurchaseDecision.NotProcessedYet
 	end
 
+	-- An outfit product grants (and puts on) its outfit, never cash; any other product is the Cash Pack.
+	local outfit = Outfits.get(Outfits.forProduct(productKey))
 	inFlight[purchaseId] = true
 	local amount = 0
 	local ok, saved = pcall(function()
+		if outfit then
+			return DataService.saveWith(player, function(profile)
+				profile.outfits = Outfits.grant(profile.outfits, outfit.id)
+				profile.outfit = outfit.id
+				profile.receipts = ReceiptLedger.record(profile.receipts, purchaseId)
+			end)
+		end
 		amount = Economy.cashPackAmount(Economy.DEFAULT, CampService.incomePerMinute(player))
 		return DataService.saveWith(player, function(profile)
 			profile.cash += amount
@@ -90,7 +101,12 @@ local function processReceipt(receipt: { [string]: any }): Enum.ProductPurchaseD
 	if not saved then
 		return Enum.ProductPurchaseDecision.NotProcessedYet
 	end
-	CampService.notify(player, `Cash Pack: +{Format.cash(amount)}`)
+	if outfit then
+		CampService.outfitsChanged(player)
+		CampService.notify(player, `{outfit.name}: your counselors wear it now`)
+	else
+		CampService.notify(player, `Cash Pack: +{Format.cash(amount)}`)
+	end
 	return Enum.ProductPurchaseDecision.PurchaseGranted
 end
 
