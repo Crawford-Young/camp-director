@@ -25,6 +25,7 @@ local Rating = require(Shared:WaitForChild("Rating") :: ModuleScript)
 local Routes = require(Shared:WaitForChild("Routes") :: ModuleScript)
 local SaveData = require(Shared:WaitForChild("SaveData") :: ModuleScript)
 local Scale = require(Shared:WaitForChild("Scale") :: ModuleScript)
+local Seasons = require(Shared:WaitForChild("Seasons") :: ModuleScript)
 local Sites = require(Shared:WaitForChild("Sites") :: ModuleScript)
 local Spots = require(Shared:WaitForChild("Spots") :: ModuleScript)
 local Looks = require(Shared:WaitForChild("Looks") :: ModuleScript)
@@ -53,6 +54,14 @@ local SHELL_MARGIN = 4
 -- this far in from the site's +X and -Z edges, clear of CampBuilder's props.
 local PAD_STANDOFF = 4
 local OPEN_CORNER = { 4, 5 }
+-- A water site's buy pad stands this far beside its for-sale sign on the shore, its whole 6 x 6 top on dry ground.
+local SHORE_PAD_OFFSET = 5
+local PAD_HALF = 3
+-- Owned activities campers are never sent to: their standing spots are across open water from their Routes stop
+-- (the dock trail's end, the shore at (-48, -100)), and campers walk, they do not swim. They stay buyable and built
+-- (and count for the rating), unvisited until swim legs or shore trails reach them. The swim dock is walked on by its
+-- gangway, so it stays visitable.
+local ACROSS_WATER: { [string]: boolean } = { highDive = true, waterBlob = true, waterslide = true }
 -- The owned-structure band over a door, between the door's top and the ceiling.
 local BAND_HEIGHT = 1.5
 local BAND_DEPTH = 0.2
@@ -165,6 +174,9 @@ local campModel: Model
 local running: Camp? = nil
 -- Studio only: workspace attribute DebugFullCamp = true before Play fills the director's camp (read once in start).
 local debugFullCamp = false
+-- Studio only: workspace attribute DebugSeason = N (1 or more) before Play starts the director's camp at season N
+-- with only the starting buildings (read once in start); nil when unset.
+local debugSeason: number? = nil
 local members: { [Player]: Member } = {}
 local notifyEvent: RemoteEvent
 
@@ -244,6 +256,39 @@ local function cornerOf(site: Site): Point
 	return { x = site.x + hx - OPEN_CORNER[1], z = site.z - hz + OPEN_CORNER[2] }
 end
 
+-- Whether a buy pad centred at (x, z) stands wholly on dry ground.
+local function dryPad(x: number, z: number): boolean
+	for _, d in { { 0, 0 }, { -1, -1 }, { -1, 1 }, { 1, -1 }, { 1, 1 } } do
+		if Heightmap.water(x + d[1] * PAD_HALF, z + d[2] * PAD_HALF) ~= nil then
+			return false
+		end
+	end
+	return true
+end
+
+-- A water site's buy-pad spot: beside its for-sale sign on the shore (Lots), never in the lake; the sign's own spot
+-- when no side is dry.
+local function shorePad(site: Site): Point
+	local sign = Lots.lot(site.id).sign
+	for _, d in { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } } do
+		local x, z = sign.x + d[1] * SHORE_PAD_OFFSET, sign.z + d[2] * SHORE_PAD_OFFSET
+		if dryPad(x, z) then
+			return { x = x, z = z }
+		end
+	end
+	return { x = sign.x, z = sign.z }
+end
+
+-- Where an owned open-air activity's banner stands: its corner, or for a water site the shore spot its for-sale
+-- sign stood on.
+local function bannerSpot(site: Site): Point
+	if site.water then
+		local sign = Lots.lot(site.id).sign
+		return { x = sign.x, z = sign.z }
+	end
+	return cornerOf(site)
+end
+
 -- Campers arrive at the drop-off box CampBuilder paints at the drive's -Z apex.
 local DROP_OFF: Point = Paths.DROP_OFF
 
@@ -313,6 +358,88 @@ local function ownedActivities(profile: Profile): { [string]: boolean }
 		owned[id] = true
 	end
 	return owned
+end
+
+-- The owned activities campers may be sent to: all but those across open water (ACROSS_WATER).
+local function visitableActivities(profile: Profile): { [string]: boolean }
+	local out = ownedActivities(profile)
+	for id in ACROSS_WATER do
+		out[id] = nil
+	end
+	return out
+end
+
+-- Seasons -----------------------------------------------------------------------------------------------------------
+
+local SITE_NAMES: { [string]: string } = {}
+for _, site in Sites.all() do
+	SITE_NAMES[site.id] = site.name
+end
+
+local function siteNames(ids: { string }): { string }
+	local out: { string } = {}
+	for _, id in ids do
+		table.insert(out, SITE_NAMES[id])
+	end
+	return out
+end
+
+-- "A", "A and B", "A, B and C".
+local function andList(names: { string }): string
+	if #names <= 1 then
+		return names[1] or ""
+	end
+	return `{table.concat(names, ", ", 1, #names - 1)} and {names[#names]}`
+end
+
+-- The current tier's sites the camp does not own yet, in tier order; none after the last season.
+local function unbought(profile: Profile): { string }
+	local tier = Seasons.TIERS[Seasons.season(profile.rebirths)]
+	local owned = Seasons.ownedSites(profile.cabins, profile.activities)
+	local out: { string } = {}
+	if tier then
+		for _, id in tier.sites do
+			if not owned[id] then
+				table.insert(out, id)
+			end
+		end
+	end
+	return out
+end
+
+-- What the season pad and the shop say about the seasons: this season's name, what of its tier is still unbought,
+-- and what the next season opens (or that every building is open).
+local function seasonPlan(profile: Profile): string
+	local season = Seasons.season(profile.rebirths)
+	local tier = Seasons.TIERS[season]
+	local lines = { if tier then `Season {season}: {tier.name}` else `Season {season}` }
+	local left = unbought(profile)
+	if #left > 0 then
+		table.insert(lines, `Still to buy: {table.concat(siteNames(left), ", ")}`)
+	elseif tier then
+		table.insert(lines, `{tier.name}: all built`)
+	end
+	local opens = Seasons.opensNext(profile.rebirths)
+	table.insert(
+		lines,
+		if opens
+			then `Season {season + 1} opens: {table.concat(siteNames(opens), ", ")}`
+			else "Every building is open: new seasons raise income"
+	)
+	return table.concat(lines, "\n")
+end
+
+-- How many activities the rating weighs owned ones against: those open this season, plus any owned above it (a save
+-- from before seasons), so a building the season has not opened never caps the stars.
+local function activitiesTotal(profile: Profile): number
+	local owned = ownedActivities(profile)
+	local n = 0
+	for _, activity in Economy.ACTIVITIES do
+		if owned[activity.id] or Seasons.open(Sites.activitySite(activity.id) :: string, profile.rebirths) then
+			n += 1
+		end
+	end
+	return n
 end
 
 local function counselorCount(camp: Camp): number
@@ -703,7 +830,7 @@ end
 -- Picks the camper's next stop once it is free.
 local function nextStop(camp: Camp, camper: Camper)
 	local activityId =
-		Needs.chooseActivity(camper.needs, ownedActivities(camp.profile), Economy.ACTIVITIES, camp.rng:NextNumber())
+		Needs.chooseActivity(camper.needs, visitableActivities(camp.profile), Economy.ACTIVITIES, camp.rng:NextNumber())
 	camper.activityId = activityId
 	if activityId then
 		local activity = Economy.activity(activityId)
@@ -761,16 +888,21 @@ local function pad(
 	title: string,
 	action: string,
 	onBuy: () -> (),
-	hold: number?
+	hold: number?,
+	detail: string? -- more lines under the title, on a wider label
 )
 	local part = CampBuilder.part({
-		size = Vector3.new(6, 0.6, 6),
+		size = Vector3.new(2 * PAD_HALF, 0.6, 2 * PAD_HALF),
 		cframe = CFrame.new(CampBuilder.ground(at, 0.3)),
 		color = Color3.fromRGB(46, 204, 113),
 		material = Enum.Material.Neon,
 		name = "BuyPad",
 	}, folder)
-	CampBuilder.label(title, part, 3, 44)
+	if detail then
+		CampBuilder.label(`{title}\n{detail}`, part, 6, 150, 420)
+	else
+		CampBuilder.label(title, part, 3, 44)
+	end
 	local prompt = Instance.new("ProximityPrompt")
 	prompt.ActionText = action
 	prompt.ObjectText = title
@@ -812,10 +944,10 @@ local function doorBand(folder: Instance, site: Site, shell: Scale.Building, col
 	-- No label on the band: the building carries its own name sign (CampBuilder).
 end
 
--- What an owned open-air activity adds beside CampBuilder's props: a banner on a pole at its corner, walked
--- through, and a lit fire in the campfire ring's pit.
+-- What an owned open-air activity adds beside CampBuilder's props: a banner on a pole at its corner (a water site's
+-- on the shore, bannerSpot), walked through, and a lit fire in the campfire ring's pit.
 local function openBanner(folder: Instance, site: Site, color: Color3, lit: boolean)
-	local corner = cornerOf(site)
+	local corner = bannerSpot(site)
 	local foot = CampBuilder.ground(corner)
 	CampBuilder.part({
 		size = Vector3.new(0.4, BANNER_POLE, 0.4),
@@ -850,11 +982,15 @@ local function openBanner(folder: Instance, site: Site, color: Color3, lit: bool
 	end
 end
 
--- An unbuilt activity's buy pad: in front of a walk-in building's door, or at an open-air site's corner.
+-- An unbuilt activity's buy pad: in front of a walk-in building's door, beside a water site's for-sale sign on the
+-- shore, or at an open-air site's corner.
 local function activityPad(id: string): Point
 	local site = ACTIVITY_SITES[id]
 	local shell = shellOf(site)
-	return if shell then frontOf(site, shell, PAD_STANDOFF, 0) else cornerOf(site)
+	if shell then
+		return frontOf(site, shell, PAD_STANDOFF, 0)
+	end
+	return if site.water then shorePad(site) else cornerOf(site)
 end
 
 local function buildActivity(folder: Instance, activity: Economy.Activity)
@@ -873,15 +1009,18 @@ local function buildCabin(folder: Instance, site: Site)
 	doorBand(folder, site, shell, CABIN_COLOR)
 end
 
--- What each purchasable site shows now: BUILT, or the text of the lot it shows.
+-- What each purchasable site shows now: BUILT, LOCKED (nothing), or the text of the lot it shows.
 local BUILT = "\0built"
+local LOCKED = "\0locked"
 local shownSites: { [string]: string } = {}
 
 -- The one code path for every purchasable site (Lots.PURCHASABLE): owned by `profile` -> its shell, pavilion or
--- props, built the moment it changes hands; otherwise its lot, priced where it can be bought now. Load, purchase,
--- New Season and a director leaving (profile nil) all come through here; an unchanged site is left alone.
+-- props, built the moment it changes hands; unowned in a tier the season has not opened -> nothing at all (no
+-- outline, no sign); otherwise its lot, priced where it can be bought now. Load, purchase, New Season and a director
+-- leaving (profile nil: a first season's camp) all come through here; an unchanged site is left alone.
 local function showSites(profile: Profile?)
 	local folder = campModel:FindFirstChild("Sites") :: Folder
+	local rebirths = if profile then profile.rebirths else 0
 	local owned: { [string]: boolean } = {}
 	local prices: { [string]: number } = {}
 	local have = if profile then ownedActivities(profile) else {}
@@ -898,13 +1037,14 @@ local function showSites(profile: Profile?)
 			owned[CABIN_SITES[slot].id] = true
 		end
 		local nextSlot = CABIN_SITES[profile.cabins + 1]
-		if nextSlot and Economy.canAddCabin(config, profile.cabins) then
+		if nextSlot and Economy.canAddCabin(config, profile.cabins, rebirths) then
 			prices[nextSlot.id] = Economy.cabinCost(config, profile.cabins)
 		end
 	end
 	for _, id in Lots.PURCHASABLE do
-		local lot = if owned[id] then nil else Lots.lot(id, prices[id])
-		local want = if lot then lot.text else BUILT
+		local locked = not owned[id] and not Seasons.open(id, rebirths)
+		local lot = if owned[id] or locked then nil else Lots.lot(id, prices[id])
+		local want = if lot then lot.text elseif locked then LOCKED else BUILT
 		if shownSites[id] ~= want then
 			local old = folder:FindFirstChild(id)
 			if old then
@@ -912,7 +1052,7 @@ local function showSites(profile: Profile?)
 			end
 			if lot then
 				CampBuilder.lot(lot, folder)
-			else
+			elseif not locked then
 				CampBuilder.site(id, folder)
 			end
 			shownSites[id] = want
@@ -1009,8 +1149,14 @@ local function patrol(camp: Camp, dt: number)
 end
 
 local function buyCabin(camp: Camp)
-	if not Economy.canAddCabin(config, camp.profile.cabins) then
-		notify(camp, "Your camp has every cabin it can fit")
+	local profile = camp.profile
+	if not Economy.canAddCabin(config, profile.cabins, profile.rebirths) then
+		local nextSlot = Seasons.CABIN_SLOTS[profile.cabins + 1]
+		if profile.cabins < config.maxCabins and nextSlot then
+			notify(camp, `{SITE_NAMES[nextSlot]} opens in Season {Seasons.tierOf(nextSlot)}`)
+		else
+			notify(camp, "Your camp has every cabin it can fit")
+		end
 		return
 	end
 	if spend(camp, Economy.cabinCost(config, camp.profile.cabins)) then
@@ -1024,7 +1170,7 @@ local function hireCounselor(camp: Camp)
 		notify(camp, "You have every counselor you can hire")
 		return
 	end
-	if spend(camp, Economy.counselorCost(config, camp.profile.counselors)) then
+	if spend(camp, Economy.counselorCost(config, camp.profile.counselors, camp.profile.rebirths)) then
 		camp.profile.counselors += 1
 		refreshStructures(camp)
 	end
@@ -1032,7 +1178,18 @@ end
 
 local function buyActivity(camp: Camp, id: string)
 	local activity = Economy.activity(id)
-	if not activity or ownedActivities(camp.profile)[id] then
+	if not activity then
+		return
+	end
+	local ok, why = Economy.canBuyActivity(config, camp.profile, id)
+	if not ok then
+		if why == "locked" then
+			notify(camp, `{activity.name} opens in Season {Seasons.tierOf(Sites.activitySite(id) :: string)}`)
+		elseif why == "owned" then
+			notify(camp, `You already have the {activity.name}`)
+		elseif why == "cash" then
+			notify(camp, `Not enough cash: need {Format.cash(activity.cost)}`)
+		end
 		return
 	end
 	if spend(camp, activity.cost) then
@@ -1048,6 +1205,11 @@ local function rebirth(camp: Camp)
 		notify(camp, `A new season needs {Format.cash(cost)}`)
 		return
 	end
+	if not Economy.canStartSeason(config, camp.profile) then
+		notify(camp, `Buy the {andList(siteNames(unbought(camp.profile)))} first`)
+		return
+	end
+	-- The camp rebuilds from its starting buildings; the new season's tier appears with the rest (showSites).
 	SaveData.applyRebirth(camp.profile, config.startingCabins, config.startingCash)
 	for i = #camp.campers, 1, -1 do
 		removeCamper(camp, camp.campers[i])
@@ -1055,7 +1217,12 @@ local function rebirth(camp: Camp)
 	dismissCounselors(camp)
 	camp.arrivalTimer = 0
 	refreshStructures(camp)
-	notify(camp, `Season {camp.profile.rebirths + 1} begins: income x{multiplier(camp)}`)
+	local season = Seasons.season(camp.profile.rebirths)
+	local opened = Seasons.TIERS[season]
+	local news = if opened
+		then `Now open: {andList(siteNames(opened.sites))}`
+		else "Nothing new opens: every building is open"
+	notify(camp, `Season {season} begins: income x{multiplier(camp)}. {news}`)
 	if CampService.onRebirth then
 		CampService.onRebirth(camp.player)
 	end
@@ -1080,10 +1247,11 @@ refreshStructures = function(camp: Camp)
 	end
 
 	local owned = ownedActivities(camp.profile)
+	local rebirths = camp.profile.rebirths
 	for _, activity in Economy.ACTIVITIES do
 		if owned[activity.id] then
 			buildActivity(dynamic, activity)
-		else
+		elseif Seasons.open(ACTIVITY_SITES[activity.id].id, rebirths) then
 			pad(
 				camp,
 				dynamic,
@@ -1101,12 +1269,14 @@ refreshStructures = function(camp: Camp)
 
 	syncCounselors(camp)
 
-	if Economy.canAddCabin(config, camp.profile.cabins) then
+	-- The cabin pad stands at the next cabin slot's door while that slot is open this season; else no pad.
+	if Economy.canAddCabin(config, camp.profile.cabins, rebirths) then
+		local slot = CABIN_SITES[camp.profile.cabins + 1]
 		pad(
 			camp,
 			dynamic,
-			Sites.PADS.cabin,
-			`Cabin {priceText(Economy.cabinCost(config, camp.profile.cabins))}`,
+			frontOf(slot, shellOf(slot) :: Scale.Building, PAD_STANDOFF, 0),
+			`{slot.name} {priceText(Economy.cabinCost(config, camp.profile.cabins))}`,
 			"Buy",
 			function()
 				guarded(camp, function()
@@ -1120,7 +1290,7 @@ refreshStructures = function(camp: Camp)
 			camp,
 			dynamic,
 			Sites.PADS.counselor,
-			`Counselor {priceText(Economy.counselorCost(config, camp.profile.counselors))}`,
+			`Counselor {priceText(Economy.counselorCost(config, camp.profile.counselors, camp.profile.rebirths))}`,
 			"Hire",
 			function()
 				guarded(camp, function()
@@ -1129,6 +1299,10 @@ refreshStructures = function(camp: Camp)
 			end
 		)
 	end
+	-- The season pad and the HUD's shop (attribute SeasonPlan) say the same: this season, what of its tier is still
+	-- unbought, and what the next one opens.
+	local plan = seasonPlan(camp.profile)
+	camp.player:SetAttribute("SeasonPlan", plan)
 	pad(
 		camp,
 		dynamic,
@@ -1140,7 +1314,8 @@ refreshStructures = function(camp: Camp)
 				rebirth(camp)
 			end)
 		end,
-		2 -- a long hold, because a new season wipes the camp
+		2, -- a long hold, because a new season wipes the camp
+		plan
 	)
 
 	setSign(`Camp {camp.player.DisplayName}`)
@@ -1271,7 +1446,7 @@ local function tickCamp(camp: Camp, dt: number)
 		present = present,
 		missing = missing,
 		activitiesOwned = #profile.activities,
-		activitiesTotal = #Economy.ACTIVITIES,
+		activitiesTotal = activitiesTotal(profile),
 	})
 	profile.cash += Economy.tuitionPerSecond(config, present, camp.stars, boost) * dt
 
@@ -1333,6 +1508,15 @@ local function fullCamp(profile: Profile): Profile
 	return full
 end
 
+-- DebugSeason's camp: a copy of the profile at season `season` owning only the starting buildings, as if it had just
+-- begun that season. The saved profile is never touched.
+local function seasonCamp(profile: Profile, season: number): Profile
+	local copy = table.clone(profile)
+	SaveData.applyRebirth(copy, config.startingCabins, config.startingCash)
+	copy.rebirths = season - 1
+	return copy
+end
+
 -- Opens the camp for its director: leaderstats, structures and the sign.
 local function startCamp(player: Player, member: Member)
 	if not player:FindFirstChild("leaderstats") then
@@ -1347,9 +1531,16 @@ local function startCamp(player: Player, member: Member)
 		leaderstats.Parent = player
 	end
 
+	local profile = member.profile
+	if debugSeason then
+		profile = seasonCamp(profile, debugSeason)
+	end
+	if debugFullCamp then
+		profile = fullCamp(profile)
+	end
 	local camp: Camp = {
 		player = player,
-		profile = if debugFullCamp then fullCamp(member.profile) else member.profile,
+		profile = profile,
 		model = campModel,
 		campers = {},
 		nextOrder = 0,
@@ -1457,6 +1648,10 @@ end
 
 function CampService.start()
 	debugFullCamp = RunService:IsStudio() and workspace:GetAttribute("DebugFullCamp") == true
+	local season = workspace:GetAttribute("DebugSeason")
+	if RunService:IsStudio() and type(season) == "number" and season >= 1 and season == math.floor(season) then
+		debugSeason = season
+	end
 	-- The remotes exist before the world build yields, so clients joining meanwhile find them.
 	local remotes = Instance.new("Folder")
 	remotes.Name = "Remotes"
