@@ -595,3 +595,49 @@ describe("Heightmap.material", function()
 		expect(Heightmap.material(95)).toBe("Rock")
 	end)
 end)
+
+describe("Heightmap inflow waterfall & river", function()
+	it("keeps the plunge pool deep and wet at the base of the headwall", function()
+		local pool = Heightmap.PLUNGE_POOL
+		expect(Heightmap.height(pool.x, pool.z) <= pool.bedY + 0.5).toBe(true)
+		expect(Heightmap.water(pool.x, pool.z)).toBe(pool.waterY)
+	end)
+
+	it("keeps every 4-stud column within 4 of the inflow centerline continuously wet and deep", function()
+		local checked = 0
+		for i = 1, 3 do
+			local a, b = CREEK[i], CREEK[i + 1]
+			local len = math.sqrt((b[1] - a[1]) ^ 2 + (b[2] - a[2]) ^ 2)
+			local steps = math.ceil(len / 4)
+			for k = 0, steps do
+				local x, z = a[1] + (b[1] - a[1]) * k / steps, a[2] + (b[2] - a[2]) * k / steps
+				for _, ox in { -4, 0, 4 } do
+					local gx = math.floor((x + ox) / 4) * 4 + 2
+					local gz = math.floor(z / 4) * 4 + 2
+					local w = Heightmap.water(gx, gz)
+					if w == nil then
+						error(`inflow column ({gx}, {gz}) is dry`)
+					end
+					local depth = w - Heightmap.height(gx, gz)
+					if depth < 2.0 and not inPoly(LAKE_WATER_POLY, gx, gz) then
+						error(`inflow column ({gx}, {gz}) is too shallow ({depth})`)
+					end
+					checked += 1
+				end
+			end
+		end
+		expect(checked > 60).toBe(true)
+	end)
+
+	it("exposes monotonic inflowSamples ending at LAKE_WATER_Y", function()
+		local samples = Heightmap.inflowSamples(8)
+		expect(#samples >= 10).toBe(true)
+		local prev = math.huge
+		for _, s in samples do
+			expect(s.waterY <= prev + 1e-6).toBe(true)
+			expect(s.half >= 9).toBe(true)
+			prev = s.waterY
+		end
+		expect(samples[#samples].waterY).toBe(LAKE_WATER_Y)
+	end)
+end)
