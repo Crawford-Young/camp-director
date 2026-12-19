@@ -23,7 +23,7 @@ Heightmap.Z_MAX = 360
 Heightmap.LAKE_WATER_Y = 16
 Heightmap.LAKE_BED_Y = 4
 
-local BLUR = 3 -- grid cells each side: a band edge eases over 2 * BLUR * GRID studs
+local BLUR = 5 -- grid cells each side: a band edge eases over 2 * BLUR * GRID studs
 local NOISE_AMP, NOISE_SCALE, NOISE_RAMP = 10, 60, 30 -- the ramp: studs outside the fence to full noise
 local BANK = 1 -- steepest cut or fill (rise per run) beside a pad or a path
 local BEACH_Y0, BEACH_Y1, BEACH_RUN = 16.5, 17.5, 12 -- the beach rises from the water's edge over BEACH_RUN
@@ -290,8 +290,23 @@ local function natural(x: number, z: number, seed: number): number
 	end
 	local h = band(x, z)
 	if not Boundary.inside(x, z) then
-		local weight = smoothstep(toOutline(Boundary.POLYGON, x, z) / NOISE_RAMP)
+		local outDist = toOutline(Boundary.POLYGON, x, z)
+		local weight = smoothstep(outDist / NOISE_RAMP)
 		h += Heightmap.noise(x / NOISE_SCALE, z / NOISE_SCALE, seed) * NOISE_AMP * weight
+
+		-- Towering snow-capped alpine mountain ring along the outer valley border, keeping hideout foothills walkable
+		-- and the south County Road mountain pass open.
+		local passMask = if z > 205 then smoothstep((math.abs(x) - 120) / 48) else 1
+		local rim = smoothstep((outDist - 24) / 68) * passMask
+		local edgeDist = math.min(Heightmap.X_HALF - math.abs(x), Heightmap.Z_MAX - math.abs(z))
+		local skyline = (1 - smoothstep((edgeDist - 4) / 30)) * passMask
+		if rim > 0 or skyline > 0 then
+			local r1 = 1 - math.abs(Heightmap.noise(x / 88, z / 88, seed + 17))
+			local r2 = 1 - math.abs(Heightmap.noise(x / 42, z / 42, seed + 31))
+			local ridge = r1 * r1 * 0.72 + r2 * r2 * 0.28
+			h += 18 * rim * (0.5 + 0.5 * ridge)
+			h += (58 + ridge * 78) * skyline
+		end
 	end
 	local shore = toOutline(BEACH, x, z)
 	if shore < SHORE then
@@ -530,11 +545,31 @@ local function envelope(x: number, z: number): (number, number)
 	return lo, hi
 end
 
+-- Smooth C1 clamp: rounds sharp folded-cardboard kinks where pads/paths meet natural slopes.
+local function softClamp(v: number, lo: number, hi: number, k: number): number
+	if lo > hi then
+		return (lo + hi) / 2
+	end
+	local span = hi - lo
+	local kk = math.min(k, span * 0.45)
+	if kk <= 1e-4 then
+		return math.clamp(v, lo, hi)
+	end
+	if v < lo + kk then
+		local t = math.clamp((v - (lo - kk)) / (2 * kk), 0, 1)
+		return lo + (t * t) * kk
+	elseif v > hi - kk then
+		local t = math.clamp(((hi + kk) - v) / (2 * kk), 0, 1)
+		return hi - (t * t) * kk
+	end
+	return v
+end
+
 -- The ground before the creek cuts it: natural ground held by the anchors, the lake bed below the water.
 local function shaped(x: number, z: number, seed: number): number
 	local n = natural(x, z, seed)
 	local lo, hi = envelope(x, z)
-	local h = if lo > hi then (lo + hi) / 2 else math.clamp(n, lo, hi)
+	local h = softClamp(n, lo, hi, 3.5)
 	if inPoly(WATER, x, z) then
 		h = math.min(h, lakeBed(x, z))
 	end
