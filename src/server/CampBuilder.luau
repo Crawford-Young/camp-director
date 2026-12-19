@@ -1059,34 +1059,43 @@ local function buildWaterfall(parent: Instance)
 		c0: number,
 		c1: number
 	)
-		local topAnchor = CampBuilder.part({
-			size = Vector3.one,
-			cframe = CFrame.new(from),
-			color = waterCore,
-			collide = false,
-			transparency = 1,
-			name = `{name}Top`,
-		}, folder)
-		local botAnchor = CampBuilder.part({
-			size = Vector3.one,
-			cframe = CFrame.new(to),
-			color = waterCore,
-			collide = false,
-			transparency = 1,
-			name = `{name}Bottom`,
-		}, folder)
-		local attTop = Instance.new("Attachment")
-		attTop.Parent = topAnchor
-		local attBot = Instance.new("Attachment")
-		attBot.Parent = botAnchor
+		local span = to - from
+		local horiz = Vector3.new(span.X, 0, span.Z)
+		local fwd = if horiz.Magnitude > 0.01 then horiz.Unit else Vector3.new(0, 0, 1)
+		local right = fwd:Cross(Vector3.yAxis).Unit
+		local downDir = (span.Unit + Vector3.new(0, -0.5, 0)).Unit
+		-- Beam flows along Attachment +X and spreads its width along +Y, so CFrame.fromMatrix keeps every curtain face-on.
+		local topCF = CFrame.fromMatrix(from, fwd, right)
+		local botCF = CFrame.fromMatrix(to, downDir, right)
 
 		local specs = {
-			{ w0, w1, waterCore, waterLight, 0.16, 2.4, false },
-			{ w0 * 0.85, w1 * 0.88, Color3.fromRGB(140, 224, 248), Color3.fromRGB(240, 252, 255), 0.3, 2.9, true },
-			{ w0 * 0.44, w1 * 0.56, foamColor, foamColor, 0.34, 3.6, true },
+			{ 0.0, w0, w1, waterCore, waterLight, 0.14, 2.2 },
+			{ 0.6, w0 * 0.82, w1 * 0.9, foamColor, Color3.fromRGB(232, 249, 255), 0.28, 3.0 },
 		}
 		for i = 1, math.min(layers, #specs) do
 			local sp = specs[i]
+			local off = fwd * sp[1]
+			local topAnchor = CampBuilder.part({
+				size = Vector3.one,
+				cframe = topCF + off,
+				color = waterCore,
+				collide = false,
+				transparency = 1,
+				name = `{name}Top{i}`,
+			}, folder)
+			local botAnchor = CampBuilder.part({
+				size = Vector3.one,
+				cframe = botCF + off,
+				color = waterCore,
+				collide = false,
+				transparency = 1,
+				name = `{name}Bottom{i}`,
+			}, folder)
+			local attTop = Instance.new("Attachment")
+			attTop.Parent = topAnchor
+			local attBot = Instance.new("Attachment")
+			attBot.Parent = botAnchor
+
 			local beam = Instance.new("Beam")
 			beam.Name = `{name}Beam{i}`
 			beam.Attachment0 = attTop
@@ -1094,17 +1103,17 @@ local function buildWaterfall(parent: Instance)
 			beam.Texture = "rbxasset://textures/particles/smoke_main.dds"
 			beam.TextureMode = Enum.TextureMode.Wrap
 			beam.TextureLength = 4.5
-			beam.TextureSpeed = sp[6] * 0.85
-			beam.LightEmission = 0.14
-			beam.LightInfluence = 0.8
+			beam.TextureSpeed = sp[7]
+			beam.LightEmission = 0.12
+			beam.LightInfluence = 0.82
 			beam.Segments = 16
 			beam.CurveSize0 = c0
 			beam.CurveSize1 = c1
-			beam.Width0 = sp[1]
-			beam.Width1 = sp[2]
-			beam.Color = ColorSequence.new(sp[3], sp[4])
-			beam.Transparency = NumberSequence.new(sp[5])
-			beam.FaceCamera = sp[7]
+			beam.Width0 = sp[2]
+			beam.Width1 = sp[3]
+			beam.Color = ColorSequence.new(sp[4], sp[5])
+			beam.Transparency = NumberSequence.new(sp[6])
+			beam.FaceCamera = false
 			beam.Parent = folder
 		end
 	end
@@ -1148,28 +1157,29 @@ local function buildWaterfall(parent: Instance)
 		em.Parent = anchor
 	end
 
-	-- 1. Main headwall waterfall -> flat Plunge Pool
+	-- 1. Main headwall waterfall anchored straight into the granite cliff face -> flat Plunge Pool.
+	local headY = Heightmap.height(wf.x, wf.z) - 1.0
 	makeCascade(
 		"HeadwallFall",
-		Vector3.new(wf.x, wf.topY, -266),
-		Vector3.new(wf.x, wf.poolY - 0.2, -246),
-		12,
-		16,
-		3,
-		6,
-		-3
+		Vector3.new(wf.x, headY, wf.z),
+		Vector3.new(-14, wf.poolY - 0.2, -245),
+		10,
+		15,
+		2,
+		5,
+		-5
 	)
-	mistAt("HeadwallMist", Vector3.new(wf.x, wf.poolY + 0.6, -246), 28, 4, 12, 0.48, 5, 11)
+	mistAt("HeadwallMist", Vector3.new(-14, wf.poolY + 0.6, -245), 26, 4, 12, 0.5, 5, 11)
 
-	-- 2. Upper gorge cascade -> flat Mid-Gorge Pool
-	makeCascade("UpperCascade", Vector3.new(-13, 54.0, -234), Vector3.new(-18, 28.3, -198), 11, 14, 2, 4, -2)
-	mistAt("UpperMist", Vector3.new(-18, 29.0, -198), 16, 3, 7, 0.54, 3, 6)
+	-- 2. Upper gorge cascade bridging Plunge Pool's south lip -> Mid-Gorge Pool's north edge.
+	makeCascade("UpperCascade", Vector3.new(-13, 54.1, -231), Vector3.new(-18, 28.4, -196), 12, 15, 2, 6, -5)
+	mistAt("UpperMist", Vector3.new(-18, 29.0, -196), 16, 3, 7, 0.54, 3, 6)
 
-	-- 3. Lower cove cascade -> flat Kettle Lake
-	makeCascade("LowerCascade", Vector3.new(-36, 28.5, -152), Vector3.new(-58, 15.8, -130), 12, 16, 2, 4, -2)
-	mistAt("LowerMist", Vector3.new(-58, 16.5, -130), 18, 3.5, 8, 0.52, 3, 7)
+	-- 3. Lower cove cascade bridging Mid-Gorge Pool's south lip -> Kettle Lake's north cove.
+	makeCascade("LowerCascade", Vector3.new(-35, 28.6, -153), Vector3.new(-58, 15.9, -129), 13, 17, 2, 6, -5)
+	mistAt("LowerMist", Vector3.new(-58, 16.5, -129), 18, 3.5, 8, 0.52, 3, 7)
 
-	-- Wide rounded mossy granite river boulders framing all three pools, cascades, and banks.
+	-- Weathered grey alpine granite boulders framing all three pools and flanking spillway lips (never blocking center flow).
 	local boulder = WorldArt.RIVER_BOULDER
 	if boulder and boulder.meshId > 0 then
 		local seed = 42
@@ -1189,12 +1199,12 @@ local function buildWaterfall(parent: Instance)
 
 		-- Headwall plunge pool rim.
 		for _, pt in
-			{ { -25, -248, 12, 6, 9 }, { -22, -234, 9, 4.5, 7 }, { -1, -244, 10, 5, 8 }, { 1, -232, 8.5, 4.2, 6.5 } }
+			{ { -26, -248, 12, 6, 9 }, { -22, -234, 9, 4.5, 7 }, { -1, -244, 10, 5, 8 }, { 1, -232, 8.5, 4.2, 6.5 } }
 		do
 			placeBoulder(pt[1], pt[2], pt[3], pt[4], pt[5], 1.6)
 		end
 
-		-- Banks along the inflow pools and rocky cascade chutes.
+		-- Flank both banks of the inflow pools and cascade spillways.
 		local samples = Heightmap.inflowSamples(12)
 		for i = 1, #samples - 1 do
 			local a, b = samples[i], samples[i + 1]
@@ -1202,7 +1212,7 @@ local function buildWaterfall(parent: Instance)
 			if dir.Magnitude > 0.1 then
 				local right = dir.Unit:Cross(Vector3.yAxis)
 				for _, side in { -1, 1 } do
-					local dist = a.half + 2.5 + rand() * 3.0
+					local dist = a.half + 2.8 + rand() * 3.0
 					local bx = a.x + right.X * side * dist
 					local bz = a.z + right.Z * side * dist
 					placeBoulder(bx, bz, 7 + rand() * 6, 3.5 + rand() * 3, 5 + rand() * 5, 1.2)
@@ -1210,13 +1220,13 @@ local function buildWaterfall(parent: Instance)
 			end
 		end
 
-		-- Natural cascade edge stones.
+		-- Spillway flank boulders (clear of center cascade lanes).
 		for _, m in
 			{
-				{ -11, -220, 7.5, 4, 6 },
-				{ -22, -214, 8, 4.2, 6.5 },
-				{ -32, -162, 8, 4, 6.5 },
-				{ -46, -142, 8.5, 4.5, 7 },
+				{ -4, -220, 8, 4.2, 6.5 },
+				{ -24, -214, 8.5, 4.5, 7 },
+				{ -25, -154, 8, 4, 6.5 },
+				{ -46, -150, 9, 4.5, 7 },
 			}
 		do
 			placeBoulder(m[1], m[2], m[3], m[4], m[5], 1.2)

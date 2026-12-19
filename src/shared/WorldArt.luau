@@ -32,11 +32,36 @@ WorldArt.PROPS = table.freeze({
 	campfire = prop(96026876603370, 7.9, 6, 7.8, 1.1),
 }) :: { [string]: PropArt }
 
--- Wide low rounded mossy granite river boulder (loaded with Art.mesh / CreateMeshPartAsync).
+-- Weathered grey alpine granite river boulder (loaded with Art.mesh / CreateMeshPartAsync).
 WorldArt.RIVER_BOULDER = table.freeze({
-	meshId = 74733493956700,
-	textureId = 86821705009310,
-	size = table.freeze({ x = 4.36, y = 4.0, z = 4.3 }),
+	meshId = 100502202418284,
+	textureId = 138740782731265,
+	size = table.freeze({ x = 4.39, y = 4.0, z = 4.31 }),
+})
+
+-- Realistic Pacific Northwest nature meshes (loaded once per meshId via CreateMeshPartAsync in Scenery).
+export type NatureArt = {
+	meshId: number,
+	textureId: number,
+	size: { x: number, y: number, z: number },
+	scale: number,
+}
+local function nature(meshId: number, textureId: number, x: number, y: number, z: number, scale: number): NatureArt
+	return table.freeze({
+		meshId = meshId,
+		textureId = textureId,
+		size = table.freeze({ x = x, y = y, z = z }),
+		scale = scale,
+	})
+end
+WorldArt.NATURE = table.freeze({
+	trees = table.freeze({
+		nature(128566849381780, 77884404002020, 14.0, 23.96, 13.88, 1.15), -- Douglas fir (~27.5 tall)
+		nature(71887350054898, 88087318742740, 11.58, 13.91, 12.0, 1.5), -- Mountain spruce (~21 tall)
+	}),
+	rocks = table.freeze({
+		nature(100502202418284, 138740782731265, 4.39, 4.0, 4.31, 1.4), -- Weathered granite boulder
+	}),
 })
 
 WorldArt.SUBJECTS = {

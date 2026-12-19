@@ -44,7 +44,7 @@ Heightmap.INFLOW_DEPTH = INFLOW_DEPTH
 Heightmap.INFLOW_END_Z = INFLOW_END_Z
 Heightmap.PLUNGE_POOL = table.freeze({ x = -12, z = -242, radius = 14, waterY = 54, bedY = 47 })
 Heightmap.MID_POOL = table.freeze({ ax = -18, az = -196, bx = -34, bz = -156, half = 11, waterY = 28.5, bedY = 22.5 })
-Heightmap.WATERFALL = table.freeze({ x = -12, z = -266, width = 16, topY = 82, poolY = 54, poolZ = -242 })
+Heightmap.WATERFALL = table.freeze({ x = -17, z = -264, width = 16, topY = 82, poolY = 54, poolZ = -242 })
 
 local function points(list: { { number } }): { Point }
 	local out: { Point } = {}
