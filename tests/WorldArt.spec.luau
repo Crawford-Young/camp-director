@@ -70,3 +70,21 @@ describe("WorldArt furniture meshes", function()
 		expect(math.abs(b.y * k - Scale.BUNK.height) < 0.1).toBe(true)
 	end)
 end)
+
+describe("WorldArt vehicle and waterfront meshes", function()
+	it("defines arrivalCar and waterBlob with positive mesh/texture ids and dimensions", function()
+		local car = WorldArt.VEHICLES.arrivalCar
+		expect(car.meshId > 0 and car.meshId % 1 == 0).toBe(true)
+		expect(car.textureId > 0 and car.textureId % 1 == 0).toBe(true)
+		expect(car.size.x > 0 and car.size.y > 0 and car.size.z > 0).toBe(true)
+		expect(car.scale > 0).toBe(true)
+		expect(type(WorldArt.SUBJECTS.vehicles.arrivalCar)).toBe("string")
+
+		local blob = WorldArt.WATERFRONT.waterBlob
+		expect(blob.meshId > 0 and blob.meshId % 1 == 0).toBe(true)
+		expect(blob.textureId > 0 and blob.textureId % 1 == 0).toBe(true)
+		expect(blob.size.x > 0 and blob.size.y > 0 and blob.size.z > 0).toBe(true)
+		expect(blob.scale > 0).toBe(true)
+		expect(type(WorldArt.SUBJECTS.waterfront.waterBlob)).toBe("string")
+	end)
+end)
