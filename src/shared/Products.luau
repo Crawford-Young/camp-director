@@ -4,7 +4,9 @@
 local Products = {}
 
 Products.gamePasses = table.freeze({ cash2x = 2117004326, headCounselor = 2117682319 })
-Products.developerProducts = table.freeze({ cashPack = 3742200735 })
+-- The outfit products (Shared.Outfits) stay 0 until the director creates them through Open Cloud; the user sets their
+-- Robux prices.
+Products.developerProducts = table.freeze({ cashPack = 3742200735, outfitCampChef = 0, outfitHeadGold = 0 })
 
 -- True for a real ID: a whole number above 0.
 function Products.isEnabled(id: any): boolean
