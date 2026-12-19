@@ -48,6 +48,26 @@ describe("Rating.stars", function()
 		-- 1 * 3 + 0 = 3
 		expect(Rating.stars(inputs(1, 5, 0, 0, 0))).toBeCloseTo(3)
 	end)
+	it("subtracts an optional penalty (Fights.penalty) before clamping", function()
+		local function penalized(base: Rating.Inputs, penalty: number?): Rating.Inputs
+			local out = table.clone(base)
+			out.penalty = penalty
+			return out
+		end
+		-- 1 * 3 + 6/6 * 2 - 0 - 0.5 = 4.5
+		expect(Rating.stars(penalized(inputs(1, 5, 0, 6, 6), 0.5))).toBeCloseTo(4.5)
+		-- 0 + 0 - 0 - 1 = -1 -> 0
+		expect(Rating.stars(penalized(inputs(0, 5, 0, 0, 6), 1))).toBeCloseTo(0)
+		-- no penalty: unchanged
+		expect(Rating.stars(penalized(inputs(1, 5, 0, 6, 6), nil))).toBeCloseTo(5)
+	end)
+	it("rejects a negative penalty", function()
+		local bad = inputs(1, 5, 0, 6, 6) :: Rating.Inputs
+		bad.penalty = -0.5
+		expect(function()
+			Rating.stars(bad)
+		end).toThrow("penalty must be >= 0")
+	end)
 	it("rejects happiness outside 0..1", function()
 		expect(function()
 			Rating.stars(inputs(1.5, 5, 0, 0, 6))
