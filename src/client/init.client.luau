@@ -10,6 +10,7 @@ local Workspace = game:GetService("Workspace")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Economy = require(Shared:WaitForChild("Economy") :: ModuleScript)
+local Fights = require(Shared:WaitForChild("Fights") :: ModuleScript)
 local Format = require(Shared:WaitForChild("Format") :: ModuleScript)
 local Outfits = require(Shared:WaitForChild("Outfits") :: ModuleScript)
 local Products = require(Shared:WaitForChild("Products") :: ModuleScript)
@@ -544,9 +545,17 @@ local function refreshRoster(folder: Instance?)
 	for _, camper in folder:GetChildren() do
 		local missing = camper:GetAttribute("Missing") == true
 		local status = camper:GetAttribute("Status")
-		local row = text(rows, 20, 15, if missing then 0 else 1)
-		row.TextColor3 = if missing then RED else INK
-		row.Text = `{if missing then "! " else ""}{camper.Name}: {if type(status) == "string" then status else ""}`
+		-- Mood and fights (Shared.Fights): fighting campers list right after the missing ones, flagged the same way.
+		local mood = camper:GetAttribute("Mood")
+		local state = camper:GetAttribute("FightState")
+		local fightState: Fights.FightState? = if state == "fighting" or state == "coolingOff" then state else nil
+		local fighting = fightState == "fighting"
+		local feeling = Fights.label(if type(mood) == "number" then mood else Fights.START, fightState)
+		local row = text(rows, 20, 15, if missing then 0 elseif fighting then 1 else 2)
+		row.TextColor3 = if missing or fighting then RED else INK
+		row.Text = `{if missing or fighting then "! " else ""}{camper.Name}: {if type(status) == "string"
+			then status
+			else ""}  ·  {feeling}`
 		row.TextTruncate = Enum.TextTruncate.AtEnd
 	end
 end
