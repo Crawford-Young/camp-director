@@ -74,4 +74,46 @@ function Art.stand(parent: Instance, name: string, id: number, scale: number, at
 	end)
 end
 
+-- From its own thread: a non-colliding MeshPart created directly from `meshId` + `textureId` sized to `size` at
+-- `cframe`, named `name`, in `parent`; if `placeholder` is a BasePart it is hidden once the mesh stands so its
+-- collision remains intact (and stays visible if loading fails).
+function Art.mesh(
+	parent: Instance,
+	name: string,
+	meshId: number,
+	textureId: number,
+	size: Vector3,
+	cframe: CFrame,
+	placeholder: BasePart?
+)
+	task.defer(function()
+		local ok, result = pcall(function()
+			return InsertService:CreateMeshPartAsync(
+				`rbxassetid://{meshId}`,
+				Enum.CollisionFidelity.Box,
+				Enum.RenderFidelity.Automatic
+			)
+		end)
+		if not ok or not result then
+			warn(`[World] mesh {meshId} did not load, keeping its placeholder: {result}`)
+			return
+		end
+		if not parent.Parent then
+			result:Destroy()
+			return
+		end
+		local part = result :: MeshPart
+		part.Name = name
+		part.Anchored = true
+		part.CanCollide = false
+		part.TextureID = `rbxassetid://{textureId}`
+		part.Size = size
+		part.CFrame = cframe
+		part.Parent = parent
+		if placeholder then
+			placeholder.Transparency = 1
+		end
+	end)
+end
+
 return Art
