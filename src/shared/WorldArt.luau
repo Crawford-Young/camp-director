@@ -32,6 +32,13 @@ WorldArt.PROPS = table.freeze({
 	campfire = prop(96026876603370, 7.9, 6, 7.8, 1.1),
 }) :: { [string]: PropArt }
 
+-- Wide low rounded mossy granite river boulder (loaded with Art.mesh / CreateMeshPartAsync).
+WorldArt.RIVER_BOULDER = table.freeze({
+	meshId = 74733493956700,
+	textureId = 86821705009310,
+	size = table.freeze({ x = 4.36, y = 4.0, z = 4.3 }),
+})
+
 WorldArt.SUBJECTS = {
 	trees = {
 		"Short bushy fir tree, wide at the base, bright green needles and a stubby brown trunk",

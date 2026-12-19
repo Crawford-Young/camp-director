@@ -61,7 +61,11 @@ function Scenery.scatter(): Folder
 	folder.Name = "Scenery"
 
 	local placed = 0
-	for index, point in Scatter.points(Heightmap.SEED, Scenery.COUNT) do
+	local allPoints = Scatter.points(Heightmap.SEED, Scenery.COUNT)
+	for _, p in Scatter.forestRim(Heightmap.SEED + 7, 360) do
+		table.insert(allPoints, p)
+	end
+	for index, point in allPoints do
 		local ids: { number } = if point.kind == "tree" then WorldArt.TREES else WorldArt.ROCKS
 		local mesh = if #ids > 0 then template(ids[(index - 1) % #ids + 1]) else nil
 		if mesh then

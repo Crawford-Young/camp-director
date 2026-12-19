@@ -640,4 +640,23 @@ describe("Heightmap inflow waterfall & river", function()
 		end
 		expect(samples[#samples].waterY).toBe(LAKE_WATER_Y)
 	end)
+
+	it(
+		"keeps MID_POOL flat and wet, flags steep drops with isCascade, and raises snow-line peaks outside the fence",
+		function()
+			local mp = Heightmap.MID_POOL
+			expect(Heightmap.water((mp.ax + mp.bx) / 2, (mp.az + mp.bz) / 2)).toBe(mp.waterY)
+			expect(Heightmap.isCascade(-15, -216)).toBe(true)
+			expect(Heightmap.isCascade(-48, -141)).toBe(true)
+			expect(Heightmap.isCascade(-12, -242)).toBe(false)
+			expect(Heightmap.isCascade(-26, -176)).toBe(false)
+			local peak = 0
+			for x = -256, 256, 16 do
+				for z = -356, 356, 16 do
+					peak = math.max(peak, Heightmap.height(x, z))
+				end
+			end
+			expect(peak > 135).toBe(true)
+		end
+	)
 end)

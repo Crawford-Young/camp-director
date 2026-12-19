@@ -39,7 +39,7 @@ A camp starts as the fixed camp (office, washhouse, waterfront, the footbridge, 
 - **Campers and counselors**: `Rigs.luau` builds each as an R15 character rig in its `Looks` look (one rig per body scale, cloned and painted), its root anchored and stepped along the trails by CampService, playing the R15 walk while it walks; if rigs can't be built it warns once and falls back to block bodies. The client finds a camper by its invisible `Body` part.
 - **Sky**: `Sky.luau` sets the time of day, mountain haze and colour grading.
 
-Two settings live in the place, not the code: **Lighting → Technology** is `Future` (scripts can't set it), and **Workspace → StreamingEnabled** stays on.
+Three settings live in the place, not the code: **Lighting → Technology** is `Future` (scripts can't set it), **Terrain → Decoration** stays on (3D grass blades), and **Workspace → StreamingEnabled** stays on.
 
 ## Set up (Windows, once)
 

@@ -2,6 +2,7 @@
 -- Deterministic tree and rock scatter: rejection-sampled over the terrain, kept dry, off every flat and path, and
 -- clear of everything built: site pads, waterfront parts, props and door stubs.
 
+local Boundary = require("./Boundary")
 local Heightmap = require("./Heightmap")
 local Paths = require("./Paths")
 local Props = require("./Props")
@@ -89,13 +90,45 @@ function Scatter.points(seed: number, count: number): { Point }
 		local roll, scale, yaw = next(), next(), next()
 		if clear(x, z, flats) then
 			local h = Heightmap.height(x, z, Heightmap.SEED)
-			table.insert(points, {
-				x = x,
-				z = z,
-				kind = if h > ROCK_LINE or roll < LOW_ROCK_CHANCE then "rock" else "tree",
-				scale = 0.8 + scale * 0.6,
-				yaw = yaw * 2 * math.pi,
-			})
+			if h <= 130 then
+				table.insert(points, {
+					x = x,
+					z = z,
+					kind = if h > ROCK_LINE or roll < LOW_ROCK_CHANCE then "rock" else "tree",
+					scale = 0.8 + scale * 0.6,
+					yaw = yaw * 2 * math.pi,
+				})
+			end
+		end
+	end
+	return points
+end
+
+-- Lush alpine pine forest rim strictly outside the boundary fence below snow line, framing the valley ridges.
+function Scatter.forestRim(seed: number, count: number): { Point }
+	local points: { Point } = {}
+	local next = stream(seed)
+	local flats = Sites.flats()
+	local xLimit = Heightmap.X_HALF - EDGE_MARGIN
+	local zMin, zMax = Heightmap.Z_MIN + EDGE_MARGIN, Heightmap.Z_MAX - EDGE_MARGIN
+	for _ = 1, count * ATTEMPTS_PER_POINT do
+		if #points >= count then
+			break
+		end
+		local x = (next() * 2 - 1) * xLimit
+		local z = zMin + next() * (zMax - zMin)
+		local scale, yaw = next(), next()
+		if not Boundary.inside(x, z) and clear(x, z, flats) then
+			local h = Heightmap.height(x, z, Heightmap.SEED)
+			if h > 18 and h < 128 then
+				table.insert(points, {
+					x = x,
+					z = z,
+					kind = "tree",
+					scale = 0.9 + scale * 0.9,
+					yaw = yaw * 2 * math.pi,
+				})
+			end
 		end
 	end
 	return points

@@ -1038,93 +1038,76 @@ local function buildProps(parent: Instance)
 	folder.Parent = parent
 end
 
--- The north headwall waterfall, plunge pool, and wide mossy-boulder-lined inflow river cascading into Kettle Lake.
--- Terrain sculpting builds the organic rocky cliff (strictly west of the Stargazing Deck at x = +3..+33); animated
--- curved Beams render the falling water curtain; real Roblox Terrain water fills the widened inflow channel; and
--- WorldArt.ROCKS[1] mossy granite boulders frame the banks and bends.
+-- The north headwall waterfall, three terraced flat alpine pools, two crisp rocky cascades, and wide rounded
+-- mossy granite boulders (WorldArt.RIVER_BOULDER via Art.mesh). Zero FillBall spheres and zero sloped voxel water.
 local function buildWaterfall(parent: Instance)
 	local folder = Instance.new("Folder")
 	folder.Name = "Waterfall"
 
 	local wf = Heightmap.WATERFALL
-	local pool = Heightmap.PLUNGE_POOL
-	local terrain = Workspace.Terrain
 	local foamColor = Color3.fromRGB(244, 251, 255)
 	local waterCore = Color3.fromRGB(78, 192, 232)
 	local waterLight = Color3.fromRGB(205, 242, 255)
 
-	-- Sculpt organic rocky headwall cliff into Terrain (strictly west of x = +1 so Stargazing Deck stays clear).
-	local mounds = {
-		{ -24, 64, -264, 13 }, -- left cliff flank
-		{ -22, 72, -272, 12 }, -- left upper crest
-		{ -6, 63, -264, 7 }, -- right cliff flank (max x = +1, clear of Stargazing Deck)
-		{ -6, 70, -271, 7 }, -- right upper crest
-		{ -14, 66, -274, 14 }, -- rear backing lower
-		{ -14, 73, -278, 12 }, -- rear backing upper
-	}
-	for _, m in mounds do
-		terrain:FillBall(Vector3.new(m[1], m[2], m[3]), m[4], Enum.Material.Rock)
-	end
-
-	-- Invisible attachment anchors for the curved animated waterfall Beams.
-	local topAnchor = CampBuilder.part({
-		size = Vector3.one,
-		cframe = CFrame.new(wf.x, wf.topY - 1.5, -261),
-		color = waterCore,
-		collide = false,
-		transparency = 1,
-		name = "WaterfallTop",
-	}, folder)
-	local botAnchor = CampBuilder.part({
-		size = Vector3.one,
-		cframe = CFrame.new(wf.x, wf.poolY - 0.3, -245),
-		color = waterCore,
-		collide = false,
-		transparency = 1,
-		name = "WaterfallBottom",
-	}, folder)
-
-	local attTop = Instance.new("Attachment")
-	attTop.Orientation = Vector3.new(0, 0, 0)
-	attTop.Parent = topAnchor
-	local attBot = Instance.new("Attachment")
-	attBot.Orientation = Vector3.new(0, 0, 0)
-	attBot.Parent = botAnchor
-
-	local function fallBeam(
+	local function makeCascade(
 		name: string,
+		from: Vector3,
+		to: Vector3,
 		w0: number,
 		w1: number,
-		c0: Color3,
-		c1: Color3,
-		transp: number,
-		speed: number,
-		faceCamera: boolean
+		layers: number,
+		c0: number,
+		c1: number
 	)
-		local beam = Instance.new("Beam")
-		beam.Name = name
-		beam.Attachment0 = attTop
-		beam.Attachment1 = attBot
-		beam.Texture = "rbxasset://textures/particles/smoke_main.dds"
-		beam.TextureMode = Enum.TextureMode.Wrap
-		beam.TextureLength = 1.6
-		beam.TextureSpeed = speed
-		beam.LightEmission = 0.12
-		beam.LightInfluence = 0.85
-		beam.Segments = 16
-		beam.CurveSize0 = 5
-		beam.CurveSize1 = -3
-		beam.Width0 = w0
-		beam.Width1 = w1
-		beam.Color = ColorSequence.new(c0, c1)
-		beam.Transparency = NumberSequence.new(transp)
-		beam.FaceCamera = faceCamera
-		beam.Parent = folder
-	end
+		local topAnchor = CampBuilder.part({
+			size = Vector3.one,
+			cframe = CFrame.new(from),
+			color = waterCore,
+			collide = false,
+			transparency = 1,
+			name = `{name}Top`,
+		}, folder)
+		local botAnchor = CampBuilder.part({
+			size = Vector3.one,
+			cframe = CFrame.new(to),
+			color = waterCore,
+			collide = false,
+			transparency = 1,
+			name = `{name}Bottom`,
+		}, folder)
+		local attTop = Instance.new("Attachment")
+		attTop.Parent = topAnchor
+		local attBot = Instance.new("Attachment")
+		attBot.Parent = botAnchor
 
-	fallBeam("FallCurtain", 12, 16, waterCore, waterLight, 0.18, 2.4, false)
-	fallBeam("FallVolume", 10, 14, Color3.fromRGB(140, 224, 248), Color3.fromRGB(240, 252, 255), 0.32, 2.9, true)
-	fallBeam("FallCoreFoam", 5, 9, foamColor, foamColor, 0.35, 3.5, true)
+		local specs = {
+			{ w0, w1, waterCore, waterLight, 0.16, 2.4, false },
+			{ w0 * 0.85, w1 * 0.88, Color3.fromRGB(140, 224, 248), Color3.fromRGB(240, 252, 255), 0.3, 2.9, true },
+			{ w0 * 0.44, w1 * 0.56, foamColor, foamColor, 0.34, 3.6, true },
+		}
+		for i = 1, math.min(layers, #specs) do
+			local sp = specs[i]
+			local beam = Instance.new("Beam")
+			beam.Name = `{name}Beam{i}`
+			beam.Attachment0 = attTop
+			beam.Attachment1 = attBot
+			beam.Texture = "rbxasset://textures/particles/smoke_main.dds"
+			beam.TextureMode = Enum.TextureMode.Wrap
+			beam.TextureLength = 4.5
+			beam.TextureSpeed = sp[6] * 0.85
+			beam.LightEmission = 0.14
+			beam.LightInfluence = 0.8
+			beam.Segments = 16
+			beam.CurveSize0 = c0
+			beam.CurveSize1 = c1
+			beam.Width0 = sp[1]
+			beam.Width1 = sp[2]
+			beam.Color = ColorSequence.new(sp[3], sp[4])
+			beam.Transparency = NumberSequence.new(sp[5])
+			beam.FaceCamera = sp[7]
+			beam.Parent = folder
+		end
+	end
 
 	local function mistAt(
 		name: string,
@@ -1156,7 +1139,7 @@ local function buildWaterfall(parent: Instance)
 			NumberSequenceKeypoint.new(0.6, math.min(1, t0 + 0.22)),
 			NumberSequenceKeypoint.new(1, 1),
 		})
-		em.Lifetime = NumberRange.new(1.2, 2.1)
+		em.Lifetime = NumberRange.new(1.2, 2.2)
 		em.Rate = rate
 		em.Speed = NumberRange.new(sp0, sp1)
 		em.EmissionDirection = Enum.NormalId.Top
@@ -1165,36 +1148,53 @@ local function buildWaterfall(parent: Instance)
 		em.Parent = anchor
 	end
 
-	-- Plunge pool billowing mist and subtle white-water spray at the steep inflow drops.
-	mistAt("WaterfallMist", Vector3.new(wf.x, wf.poolY + 0.7, -246), 26, 4, 12, 0.5, 5, 11)
-	mistAt("RapidSpray1", Vector3.new(-13.5, 42.5, -230), 12, 2, 5, 0.55, 2, 5)
-	mistAt("RapidSpray2", Vector3.new(-15.5, 31.5, -218), 12, 2, 5, 0.55, 2, 5)
-	mistAt("RapidSpray3", Vector3.new(-48, 21, -141), 12, 2, 5, 0.55, 2, 5)
+	-- 1. Main headwall waterfall -> flat Plunge Pool
+	makeCascade(
+		"HeadwallFall",
+		Vector3.new(wf.x, wf.topY, -266),
+		Vector3.new(wf.x, wf.poolY - 0.2, -246),
+		12,
+		16,
+		3,
+		6,
+		-3
+	)
+	mistAt("HeadwallMist", Vector3.new(wf.x, wf.poolY + 0.6, -246), 28, 4, 12, 0.48, 5, 11)
 
-	-- Mossy granite boulders (WorldArt.ROCKS[1]) framing the plunge pool, banks, and main bends.
-	local rockId = WorldArt.ROCKS[1]
-	if rockId then
+	-- 2. Upper gorge cascade -> flat Mid-Gorge Pool
+	makeCascade("UpperCascade", Vector3.new(-13, 54.0, -234), Vector3.new(-18, 28.3, -198), 11, 14, 2, 4, -2)
+	mistAt("UpperMist", Vector3.new(-18, 29.0, -198), 16, 3, 7, 0.54, 3, 6)
+
+	-- 3. Lower cove cascade -> flat Kettle Lake
+	makeCascade("LowerCascade", Vector3.new(-36, 28.5, -152), Vector3.new(-58, 15.8, -130), 12, 16, 2, 4, -2)
+	mistAt("LowerMist", Vector3.new(-58, 16.5, -130), 18, 3.5, 8, 0.52, 3, 7)
+
+	-- Wide rounded mossy granite river boulders framing all three pools, cascades, and banks.
+	local boulder = WorldArt.RIVER_BOULDER
+	if boulder and boulder.meshId > 0 then
 		local seed = 42
 		local function rand(): number
 			seed = (seed * 1664525 + 1013904223) % 4294967296
 			return seed / 4294967296
 		end
 
-		local function placeBoulder(x: number, z: number, scale: number, sink: number)
+		local function placeBoulder(x: number, z: number, sx: number, sy: number, sz: number, sink: number)
 			if x > -2 and z < -250 then
 				return -- keep Stargazing Deck completely clear
 			end
-			local y = Heightmap.height(x, z) - sink
-			local at = CFrame.new(x, y, z) * CFrame.Angles(0, rand() * math.pi * 2, 0)
-			Art.stand(folder, "RiverBoulder", rockId, scale, at)
+			local y = Heightmap.height(x, z) - sink + sy * 0.5
+			local cf = CFrame.new(x, y, z) * CFrame.Angles(0, rand() * math.pi * 2, 0)
+			Art.mesh(folder, "RiverBoulder", boulder.meshId, boulder.textureId, Vector3.new(sx, sy, sz), cf)
 		end
 
-		-- Frame the waterfall rim / plunge pool edges.
-		for _, pt in { { -24, -248, 1.8 }, { -22, -236, 1.4 }, { 0, -244, 1.4 }, { 2, -234, 1.2 } } do
-			placeBoulder(pt[1], pt[2], pt[3], 1.2)
+		-- Headwall plunge pool rim.
+		for _, pt in
+			{ { -25, -248, 12, 6, 9 }, { -22, -234, 9, 4.5, 7 }, { -1, -244, 10, 5, 8 }, { 1, -232, 8.5, 4.2, 6.5 } }
+		do
+			placeBoulder(pt[1], pt[2], pt[3], pt[4], pt[5], 1.6)
 		end
 
-		-- Frame both banks along the widened inflow river.
+		-- Banks along the inflow pools and rocky cascade chutes.
 		local samples = Heightmap.inflowSamples(12)
 		for i = 1, #samples - 1 do
 			local a, b = samples[i], samples[i + 1]
@@ -1205,19 +1205,24 @@ local function buildWaterfall(parent: Instance)
 					local dist = a.half + 2.5 + rand() * 3.0
 					local bx = a.x + right.X * side * dist
 					local bz = a.z + right.Z * side * dist
-					placeBoulder(bx, bz, 1.1 + rand() * 0.9, 1.0)
+					placeBoulder(bx, bz, 7 + rand() * 6, 3.5 + rand() * 3, 5 + rand() * 5, 1.2)
 				end
 			end
 		end
 
-		-- A few mossy stepping boulders partway into the wide channel at bends.
-		for _, m in { { -16, -206, 1.05 }, { -32, -162, 0.95 }, { -46, -142, 1.15 } } do
-			placeBoulder(m[1], m[2], m[3], 0.9)
+		-- Natural cascade edge stones.
+		for _, m in
+			{
+				{ -11, -220, 7.5, 4, 6 },
+				{ -22, -214, 8, 4.2, 6.5 },
+				{ -32, -162, 8, 4, 6.5 },
+				{ -46, -142, 8.5, 4.5, 7 },
+			}
+		do
+			placeBoulder(m[1], m[2], m[3], m[4], m[5], 1.2)
 		end
 	end
 
-	-- Keep pool referenced for clarity (plunge water is filled by TerrainBuilder).
-	local _ = pool
 	folder.Parent = parent
 end
 

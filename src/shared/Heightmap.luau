@@ -23,7 +23,7 @@ Heightmap.Z_MAX = 360
 Heightmap.LAKE_WATER_Y = 16
 Heightmap.LAKE_BED_Y = 4
 
-local BLUR = 3 -- grid cells each side: a band edge eases over 2 * BLUR * GRID studs
+local BLUR = 5 -- grid cells each side: a band edge eases over 2 * BLUR * GRID studs
 local NOISE_AMP, NOISE_SCALE, NOISE_RAMP = 10, 60, 30 -- the ramp: studs outside the fence to full noise
 local BANK = 1 -- steepest cut or fill (rise per run) beside a pad or a path
 local BEACH_Y0, BEACH_Y1, BEACH_RUN = 16.5, 17.5, 12 -- the beach rises from the water's edge over BEACH_RUN
@@ -42,8 +42,9 @@ Heightmap.INFLOW_HALF = INFLOW_HALF
 Heightmap.INFLOW_BANK = INFLOW_BANK
 Heightmap.INFLOW_DEPTH = INFLOW_DEPTH
 Heightmap.INFLOW_END_Z = INFLOW_END_Z
-Heightmap.PLUNGE_POOL = table.freeze({ x = -12, z = -242, radius = 15, waterY = 54.5, bedY = 48 })
-Heightmap.WATERFALL = table.freeze({ x = -12, z = -264, width = 16, topY = 76, poolY = 54.5, poolZ = -242 })
+Heightmap.PLUNGE_POOL = table.freeze({ x = -12, z = -242, radius = 14, waterY = 54, bedY = 47 })
+Heightmap.MID_POOL = table.freeze({ ax = -18, az = -196, bx = -34, bz = -156, half = 11, waterY = 28.5, bedY = 22.5 })
+Heightmap.WATERFALL = table.freeze({ x = -12, z = -266, width = 16, topY = 82, poolY = 54, poolZ = -242 })
 
 local function points(list: { { number } }): { Point }
 	local out: { Point } = {}
@@ -269,8 +270,34 @@ local function natural(x: number, z: number, seed: number): number
 	end
 	local h = band(x, z)
 	if not Boundary.inside(x, z) then
-		local weight = smoothstep(toOutline(Boundary.POLYGON, x, z) / NOISE_RAMP)
+		local outDist = toOutline(Boundary.POLYGON, x, z)
+		local weight = smoothstep(outDist / NOISE_RAMP)
 		h += Heightmap.noise(x / NOISE_SCALE, z / NOISE_SCALE, seed) * NOISE_AMP * weight
+
+		-- Towering snow-capped alpine mountain ring along the outer valley border, keeping hideout foothills walkable
+		-- and the south County Road mountain pass open.
+		local passMask = if z > 205 then smoothstep((math.abs(x) - 120) / 48) else 1
+		local rim = smoothstep((outDist - 24) / 68) * passMask
+		local edgeDist = math.min(Heightmap.X_HALF - math.abs(x), Heightmap.Z_MAX - math.abs(z))
+		local skyline = (1 - smoothstep((edgeDist - 4) / 30)) * passMask
+		if rim > 0 or skyline > 0 then
+			local r1 = 1 - math.abs(Heightmap.noise(x / 88, z / 88, seed + 17))
+			local r2 = 1 - math.abs(Heightmap.noise(x / 42, z / 42, seed + 31))
+			local ridge = r1 * r1 * 0.72 + r2 * r2 * 0.28
+			h += 18 * rim * (0.5 + 0.5 * ridge)
+			h += (58 + ridge * 78) * skyline
+		end
+	end
+	-- Natural north headwall cliff shoulder behind (-12, -266), strictly west of Stargazing Deck (x = +3..+33).
+	-- Uses Heightmap.SEED (not caller seed) so interior height stays deterministic regardless of noise seed.
+	if x < -6 and x > -32 and z < -252 and z > -304 then
+		local wx = smoothstep((-6 - x) / 10) * smoothstep((x + 32) / 10)
+		local wz = smoothstep((-252 - z) / 14) * smoothstep((z + 304) / 18)
+		local shoulder = wx * wz
+		if shoulder > 0 then
+			local crag = 0.8 + 0.2 * (1 - math.abs(Heightmap.noise(x / 24, z / 24, Heightmap.SEED + 53)))
+			h = math.max(h, 54 + 54 * shoulder * crag)
+		end
 	end
 	local shore = toOutline(BEACH, x, z)
 	if shore < SHORE then
@@ -509,11 +536,31 @@ local function envelope(x: number, z: number): (number, number)
 	return lo, hi
 end
 
+-- Smooth C1 clamp: rounds sharp folded-cardboard kinks where pads/paths meet natural slopes.
+local function softClamp(v: number, lo: number, hi: number, k: number): number
+	if lo > hi then
+		return (lo + hi) / 2
+	end
+	local span = hi - lo
+	local kk = math.min(k, span * 0.45)
+	if kk <= 1e-4 then
+		return math.clamp(v, lo, hi)
+	end
+	if v < lo + kk then
+		local t = math.clamp((v - (lo - kk)) / (2 * kk), 0, 1)
+		return lo + (t * t) * kk
+	elseif v > hi - kk then
+		local t = math.clamp(((hi + kk) - v) / (2 * kk), 0, 1)
+		return hi - (t * t) * kk
+	end
+	return v
+end
+
 -- The ground before the creek cuts it: natural ground held by the anchors, the lake bed below the water.
 local function shaped(x: number, z: number, seed: number): number
 	local n = natural(x, z, seed)
 	local lo, hi = envelope(x, z)
-	local h = if lo > hi then (lo + hi) / 2 else math.clamp(n, lo, hi)
+	local h = softClamp(n, lo, hi, 3.5)
 	if inPoly(WATER, x, z) then
 		h = math.min(h, lakeBed(x, z))
 	end
@@ -674,12 +721,44 @@ function Heightmap.inflowSamples(step: number?): { InflowSample }
 	return out
 end
 
--- True when (x, z) sits inside the inflow river channel or its rocky bank rim (TerrainBuilder paints Rock/Slate).
+-- Distance from (x, z) to the flat mid-gorge pool's spine.
+local function midPoolDist(x: number, z: number): number
+	local mp = Heightmap.MID_POOL
+	local d = toSegment(x, z, mp.ax, mp.az, mp.bx, mp.bz)
+	return d
+end
+
+-- True along the two short steep rocky drops between the flat alpine pools (TerrainBuilder skips sloped voxel
+-- water there so CampBuilder's animated curved Beams carry crisp cascades with zero melted-jelly water).
+function Heightmap.isCascade(x: number, z: number): boolean
+	if inPoly(WATER, x, z) then
+		return false
+	end
+	local pool = Heightmap.PLUNGE_POOL
+	if math.sqrt((x - pool.x) ^ 2 + (z - pool.z) ^ 2) <= pool.radius then
+		return false
+	end
+	if midPoolDist(x, z) <= Heightmap.MID_POOL.half then
+		return false
+	end
+	local d, along = nearestCreek(x, z)
+	if along > inflowLength + 4 or d >= creekShape(along) + 2 then
+		return false
+	end
+	return (z > -234 and z < -200) or (z > -152 and z <= -124)
+end
+
+-- True when (x, z) sits inside the inflow river channel, pools, or rocky bank rim (TerrainBuilder paints Rock/Slate).
 function Heightmap.inflowBank(x: number, z: number): string?
 	local pool = Heightmap.PLUNGE_POOL
 	local pd = math.sqrt((x - pool.x) ^ 2 + (z - pool.z) ^ 2)
 	if pd <= pool.radius + 5 then
 		return if pd <= pool.radius then "Rock" else "Slate"
+	end
+	local mp = Heightmap.MID_POOL
+	local md = midPoolDist(x, z)
+	if md <= mp.half + 5 then
+		return if md <= mp.half then "Rock" else "Slate"
 	end
 	local d, along = nearestCreek(x, z)
 	if along <= inflowLength + 4 then
@@ -708,6 +787,13 @@ function Heightmap.height(x: number, z: number, seed: number?): number
 			local bed = surfaceAt(along) - depth
 			h = math.min(h, bed + (h - bed) * smoothstep((d - half) / bank))
 		end
+		local mp = Heightmap.MID_POOL
+		local md = midPoolDist(x, z)
+		if md < mp.half + 6 then
+			local p = smoothstep((md - mp.half) / 6)
+			local bowl = mp.bedY + (h - mp.bedY) * p
+			h = math.min(h, bowl)
+		end
 		local pool = Heightmap.PLUNGE_POOL
 		local pd = math.sqrt((x - pool.x) ^ 2 + (z - pool.z) ^ 2)
 		if pd < pool.radius + 8 then
@@ -728,6 +814,12 @@ function Heightmap.water(x: number, z: number): number?
 	if math.sqrt((x - pool.x) ^ 2 + (z - pool.z) ^ 2) <= pool.radius then
 		if Heightmap.height(x, z) < pool.waterY then
 			return pool.waterY
+		end
+	end
+	local mp = Heightmap.MID_POOL
+	if midPoolDist(x, z) <= mp.half then
+		if Heightmap.height(x, z) < mp.waterY then
+			return mp.waterY
 		end
 	end
 	local d, along = nearestCreek(x, z)
