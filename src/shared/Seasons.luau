@@ -132,4 +132,95 @@ function Seasons.ownedSites(cabins: number, activities: { string }): { [string]:
 	return owned
 end
 
+local SITE_NAMES: { [string]: string } = {}
+for _, site in Sites.all() do
+	SITE_NAMES[site.id] = site.name
+end
+
+-- A site's name as the camp's signs and shop read it.
+function Seasons.siteName(id: string): string
+	return SITE_NAMES[id]
+end
+
+-- The names of sites, in the order given.
+function Seasons.siteNames(ids: { string }): { string }
+	local out: { string } = {}
+	for _, id in ids do
+		table.insert(out, SITE_NAMES[id])
+	end
+	return out
+end
+
+-- "A", "A and B", "A, B and C".
+function Seasons.andList(names: { string }): string
+	if #names <= 1 then
+		return names[1] or ""
+	end
+	return `{table.concat(names, ", ", 1, #names - 1)} and {names[#names]}`
+end
+
+-- The current tier's sites the camp does not own yet, in tier order; none after the last season.
+function Seasons.unbought(rebirths: number, cabins: number, activities: { string }): { string }
+	local current = Seasons.TIERS[Seasons.season(rebirths)]
+	local owned = Seasons.ownedSites(cabins, activities)
+	local out: { string } = {}
+	if current then
+		for _, id in current.sites do
+			if not owned[id] then
+				table.insert(out, id)
+			end
+		end
+	end
+	return out
+end
+
+-- What the season pad and the shop say about the seasons: this season's name, what of its current is still unbought,
+-- and what the next season opens (or that every building is open).
+function Seasons.plan(rebirths: number, cabins: number, activities: { string }): string
+	local season = Seasons.season(rebirths)
+	local current = Seasons.TIERS[season]
+	local lines = { if current then `Season {season}: {current.name}` else `Season {season}` }
+	local left = Seasons.unbought(rebirths, cabins, activities)
+	if #left > 0 then
+		table.insert(lines, `Still to buy: {table.concat(Seasons.siteNames(left), ", ")}`)
+	elseif current then
+		table.insert(lines, `{current.name}: all built`)
+	end
+	local opens = Seasons.opensNext(rebirths)
+	table.insert(
+		lines,
+		if opens
+			then `Season {season + 1} opens: {table.concat(Seasons.siteNames(opens), ", ")}`
+			else "Every building is open: new seasons raise income"
+	)
+	return table.concat(lines, "\n")
+end
+
+-- How many activities the rating weighs owned ones against: those open this season, plus any owned above it (a save
+-- from before seasons), so a building the season has not opened never caps the stars. `owned` is a set of activity ids.
+function Seasons.activitiesTotal(rebirths: number, owned: { [string]: boolean }): number
+	local n = 0
+	for activity in Sites.ACTIVITIES do
+		if owned[activity] or Seasons.open(Sites.activitySite(activity) :: string, rebirths) then
+			n += 1
+		end
+	end
+	return n
+end
+
+-- Owned activities campers are never sent to: their standing spots are across open water from their Routes stop
+-- (the dock trail's end, the shore at (-48, -100)), and campers walk, they do not swim. They stay buyable and built
+-- (and count for the rating), unvisited until swim legs or shore trails reach them. The swim dock is walked on by its
+-- gangway, so it stays visitable.
+local ACROSS_WATER: { [string]: boolean } = { highDive = true, waterBlob = true, waterslide = true }
+
+-- A copy of a set of owned activity ids without those across open water.
+function Seasons.visitable(owned: { [string]: boolean }): { [string]: boolean }
+	local out = table.clone(owned)
+	for id in ACROSS_WATER do
+		out[id] = nil
+	end
+	return out
+end
+
 return table.freeze(Seasons)
