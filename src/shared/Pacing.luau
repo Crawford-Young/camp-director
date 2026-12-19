@@ -1,0 +1,213 @@
+--!strict
+-- The pacing model (camp-director#17): a steady player run through the six seasons against the real Economy, Rating,
+-- Seasons and SaveData rules, to price the camp. The player always buys the cheapest open thing it can afford (an
+-- activity, the next cabin, a counselor), starts the next season the moment it may, and in the last season stops once
+-- every site is owned. Campers arrive as CampService lets them (one per arrival interval, up to capacity, on the
+-- server's tick) and stay the mean of its stay range; happiness is a stated constant and no camper goes missing (the
+-- counselors the player buys are what keeps that true in play). Pure and deterministic.
+
+local Economy = require("./Economy")
+local Rating = require("./Rating")
+local SaveData = require("./SaveData")
+local Seasons = require("./Seasons")
+
+export type Options = {
+	tick: number?, -- seconds per step: CampService's TICK
+	staySeconds: number?, -- how long a camper stays: the mean of CampService's STAY_SECONDS (150 to 240)
+	happiness: number?, -- the campers' mean happiness, 0 to 1: assumed
+	cash2x: boolean?, -- the 2x Cash game pass
+	limitHours: number?, -- stop here if the seasons are not done
+}
+
+export type Season = {
+	season: number,
+	minutes: number, -- from the season's start to the next season's (the last: to every site owned)
+	rebuildMinutes: number, -- from the season's start until every site owned when the last season ended is owned again
+	longestWaitMinutes: number, -- the longest gap between purchases (the season's start and its price count)
+	purchases: number, -- things bought, the next season's price included
+}
+
+export type Result = { seasons: { Season }, totalHours: number }
+
+local Pacing = {}
+
+Pacing.DEFAULTS = table.freeze({
+	tick = 0.5,
+	staySeconds = 195,
+	happiness = 0.75,
+	cash2x = false,
+	limitHours = 100,
+})
+
+-- Whether every site of the tiers before the current season's is owned.
+local function earlierOwned(owned: { [string]: boolean }, rebirths: number): boolean
+	for season = 1, math.min(Seasons.season(rebirths) - 1, Seasons.LAST) do
+		for _, id in Seasons.TIERS[season].sites do
+			if not owned[id] then
+				return false
+			end
+		end
+	end
+	return true
+end
+
+-- Whether every site in `sites` is owned.
+local function ownsAll(owned: { [string]: boolean }, sites: { [string]: boolean }): boolean
+	for id in sites do
+		if not owned[id] then
+			return false
+		end
+	end
+	return true
+end
+
+function Pacing.simulate(config: Economy.Config, opts: Options?): Result
+	local o = opts or {}
+	local tick = o.tick or Pacing.DEFAULTS.tick
+	local stay = o.staySeconds or Pacing.DEFAULTS.staySeconds
+	local happiness = o.happiness or Pacing.DEFAULTS.happiness
+	local cash2x = if o.cash2x == nil then Pacing.DEFAULTS.cash2x else o.cash2x
+	local limit = (o.limitHours or Pacing.DEFAULTS.limitHours) * 3600
+
+	local profile = SaveData.default(config.startingCash, config.startingCabins)
+	local boost = Economy.incomeMultiplier(config, 0, cash2x)
+	local leaves: { number } = {} -- each present camper's leaving time, in arrival order
+	local first = 1
+	local arrivalTimer = 0
+	local stars = 0
+	local now = 0
+	local seasons: { Season } = {}
+	local started, lastBuy, longest, purchases = 0, 0, 0, 0
+	local rebuiltAt: number? = nil
+	local previous: { [string]: boolean } = {} -- the sites owned when the last season ended
+
+	local function bought()
+		longest = math.max(longest, now - lastBuy)
+		lastBuy = now
+		purchases += 1
+	end
+
+	local function close()
+		table.insert(seasons, {
+			season = Seasons.season(profile.rebirths),
+			minutes = (now - started) / 60,
+			rebuildMinutes = ((rebuiltAt or started) - started) / 60,
+			longestWaitMinutes = longest / 60,
+			purchases = purchases,
+		})
+	end
+
+	-- Buys what the player would this step: true once the last season has every site, else the cash it waits for (the
+	-- next price), so the steps between purchases skip the shop.
+	local function shop(): (boolean, number)
+		while true do
+			local owned = Seasons.ownedSites(profile.cabins, profile.activities)
+			if rebuiltAt == nil and ownsAll(owned, previous) then
+				rebuiltAt = now
+			end
+			local last = Seasons.season(profile.rebirths) >= Seasons.LAST
+			if last and earlierOwned(owned, Seasons.LAST) and Seasons.tierComplete(owned, profile.rebirths) then
+				close()
+				return true, 0
+			end
+			if not last and Economy.canStartSeason(config, profile) then
+				profile.cash -= Economy.rebirthCost(config, profile.rebirths)
+				bought()
+				close()
+				previous = owned
+				SaveData.applyRebirth(profile, config.startingCabins, config.startingCash)
+				boost = Economy.incomeMultiplier(config, profile.rebirths, cash2x)
+				leaves, first, arrivalTimer = {}, 1, 0
+				started, lastBuy, longest, purchases, rebuiltAt = now, now, 0, 0, nil
+				continue
+			end
+
+			-- The cheapest open thing, priced as if cash were no object.
+			local rich = { cash = math.huge, rebirths = profile.rebirths, activities = profile.activities }
+			local pick: (() -> ())? = nil
+			local price = math.huge
+			for _, activity in Economy.ACTIVITIES do
+				if Economy.canBuyActivity(config, rich :: any, activity.id) and activity.cost < price then
+					price = activity.cost
+					pick = function()
+						table.insert(profile.activities, activity.id)
+					end
+				end
+			end
+			if Economy.canAddCabin(config, profile.cabins, profile.rebirths) then
+				local cost = Economy.cabinCost(config, profile.cabins)
+				if cost < price then
+					price = cost
+					pick = function()
+						profile.cabins += 1
+					end
+				end
+			end
+			if Economy.canHire(config, profile.counselors) then
+				local cost = Economy.counselorCost(config, profile.counselors, profile.rebirths)
+				if cost < price then
+					price = cost
+					pick = function()
+						profile.counselors += 1
+					end
+				end
+			end
+			-- With the tier complete, saving for a cheaper season price comes first.
+			if not last and Seasons.tierComplete(owned, profile.rebirths) then
+				local seasonPrice = Economy.rebirthCost(config, profile.rebirths)
+				if seasonPrice < price then
+					return false, seasonPrice
+				end
+			end
+			if pick == nil or profile.cash < price then
+				return false, price
+			end
+			profile.cash -= price
+			pick()
+			bought()
+		end
+	end
+
+	local done, need = shop()
+	if not done then
+		while now < limit do
+			now += tick
+			-- Arrivals pay their fee on the way in, at the last step's stars (CampService.tickCamp).
+			arrivalTimer += tick
+			local interval = Rating.arrivalInterval(stars)
+			if #leaves - first + 1 < Economy.capacity(config, profile.cabins) and arrivalTimer >= interval then
+				arrivalTimer = 0
+				table.insert(leaves, now + stay)
+				profile.cash += Economy.fee(config, stars, boost)
+			elseif arrivalTimer > interval then
+				arrivalTimer = interval
+			end
+			while leaves[first] ~= nil and leaves[first] <= now do
+				first += 1
+			end
+			local present = #leaves - first + 1
+			stars = Rating.stars({
+				happiness = happiness,
+				present = present,
+				missing = 0,
+				activitiesOwned = #profile.activities,
+				activitiesTotal = #Economy.ACTIVITIES,
+			})
+			profile.cash += Economy.tuitionPerSecond(config, present, stars, boost) * tick
+			if profile.cash >= need then
+				done, need = shop()
+				if done then
+					break
+				end
+			end
+		end
+	end
+
+	local minutes = 0
+	for _, row in seasons do
+		minutes += row.minutes
+	end
+	return { seasons = seasons, totalHours = minutes / 60 }
+end
+
+return table.freeze(Pacing)

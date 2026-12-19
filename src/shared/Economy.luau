@@ -14,6 +14,7 @@ export type Config = {
 	maxCounselors: number, -- counselor cap
 	counselorBaseCost: number, -- cost of the first counselor
 	counselorGrowth: number, -- each further counselor costs this many times the previous one
+	counselorSeasonGrowth: number, -- counselors are rehired each season at this many times the last season's prices
 	counselorSupervises: number, -- campers one counselor supervises
 	baseFee: number, -- arrival fee at 0 stars
 	feePerStar: number, -- fee = baseFee * (1 + feePerStar * stars) * multiplier
@@ -33,45 +34,45 @@ export type Owner = { cash: number, rebirths: number, cabins: number, activities
 local Economy = {}
 
 Economy.DEFAULT = table.freeze({
-	startingCash = 200,
+	startingCash = 100,
 	startingCabins = 1,
 	maxCabins = 12,
-	cabinBaseCost = 40,
-	cabinGrowth = 1.55,
+	cabinBaseCost = 140,
+	cabinGrowth = 2,
 	cabinCapacity = 4,
-	maxCounselors = 10,
-	counselorBaseCost = 120,
-	counselorGrowth = 1.6,
+	maxCounselors = 16,
+	counselorBaseCost = 280,
+	counselorGrowth = 1.03,
+	counselorSeasonGrowth = 1.4,
 	counselorSupervises = 3,
 	baseFee = 5,
 	feePerStar = 1,
 	tuitionPerSecond = 0.5,
 	tuitionPerStar = 0.2,
-	rebirthBaseCost = 5_000,
-	rebirthGrowth = 3,
-	rebirthBonus = 0.5,
+	rebirthBaseCost = 2_400,
+	rebirthGrowth = 2.5,
+	rebirthBonus = 0.8,
 	cashPackMinutes = 10,
 	cashPackMinimum = 250,
 }) :: Config
 
 Economy.ACTIVITIES = table.freeze({
 	table.freeze({ id = "messHall", name = "Mess Hall", need = "food", cost = 25 }),
-	table.freeze({ id = "hammocks", name = "Hammock Grove", need = "rest", cost = 75 }),
-	table.freeze({ id = "campfire", name = "Campfire Ring", need = "fun", cost = 150 }),
-	table.freeze({ id = "craftHut", name = "Arts & Crafts", need = "fun", cost = 600 }),
-	table.freeze({ id = "snackShack", name = "Snack Shack", need = "food", cost = 2_000 }),
-	table.freeze({ id = "stargazing", name = "Stargazing Deck", need = "rest", cost = 6_000 }),
-	-- The fields, courts and waterfront. PLACEHOLDER costs, rising with their season's tier, until the pacing model
-	-- retunes every price (camp-director#17).
-	table.freeze({ id = "soccer", name = "Soccer Pitch", need = "fun", cost = 1_000 }),
-	table.freeze({ id = "basketball", name = "Basketball Pavilion", need = "fun", cost = 2_500 }),
-	table.freeze({ id = "tennis", name = "Tennis Court", need = "fun", cost = 2_500 }),
-	table.freeze({ id = "swimDock", name = "Swim Dock", need = "fun", cost = 3_000 }),
-	table.freeze({ id = "archery", name = "Archery Range", need = "fun", cost = 4_000 }),
-	table.freeze({ id = "waterBlob", name = "Water Blob", need = "fun", cost = 5_000 }),
-	table.freeze({ id = "highDive", name = "High Dive", need = "fun", cost = 5_000 }),
-	table.freeze({ id = "guitar", name = "Guitar Clearing", need = "rest", cost = 8_000 }),
-	table.freeze({ id = "waterslide", name = "Waterslide", need = "fun", cost = 10_000 }),
+	table.freeze({ id = "hammocks", name = "Hammock Grove", need = "rest", cost = 150 }),
+	table.freeze({ id = "campfire", name = "Campfire Ring", need = "fun", cost = 280 }),
+	table.freeze({ id = "craftHut", name = "Arts & Crafts", need = "fun", cost = 950 }),
+	table.freeze({ id = "snackShack", name = "Snack Shack", need = "food", cost = 560 }),
+	table.freeze({ id = "stargazing", name = "Stargazing Deck", need = "rest", cost = 142_000 }),
+	-- The fields, courts and waterfront.
+	table.freeze({ id = "soccer", name = "Soccer Pitch", need = "fun", cost = 4_000 }),
+	table.freeze({ id = "basketball", name = "Basketball Pavilion", need = "fun", cost = 4_800 }),
+	table.freeze({ id = "tennis", name = "Tennis Court", need = "fun", cost = 8_000 }),
+	table.freeze({ id = "swimDock", name = "Swim Dock", need = "fun", cost = 8_000 }),
+	table.freeze({ id = "archery", name = "Archery Range", need = "fun", cost = 26_000 }),
+	table.freeze({ id = "waterBlob", name = "Water Blob", need = "fun", cost = 30_000 }),
+	table.freeze({ id = "highDive", name = "High Dive", need = "fun", cost = 34_000 }),
+	table.freeze({ id = "guitar", name = "Guitar Clearing", need = "rest", cost = 40_000 }),
+	table.freeze({ id = "waterslide", name = "Waterslide", need = "fun", cost = 74_000 }),
 }) :: { Activity }
 
 local function isWhole(value: number): boolean
@@ -105,10 +106,17 @@ function Economy.cabinCost(config: Config, cabins: number): number
 	return math.floor(config.cabinBaseCost * config.cabinGrowth ^ (cabins - config.startingCabins))
 end
 
--- Cost of the next counselor when `hired` are already hired.
-function Economy.counselorCost(config: Config, hired: number): number
+-- Cost of the next counselor when `hired` are already hired, after `rebirths` new seasons (none when omitted). Staff are
+-- rehired every season at wages in step with the camp: times the cabin slots its open tiers hold, its season income
+-- bonus and counselorSeasonGrowth per season gone by, so counselors stay a season's main sink as the camp grows.
+function Economy.counselorCost(config: Config, hired: number, rebirths: number?): number
 	assert(isWhole(hired), `hired must be a whole number >= 0, got {hired}`)
-	return math.floor(config.counselorBaseCost * config.counselorGrowth ^ hired)
+	local seasons = rebirths or 0
+	assert(isWhole(seasons), `rebirths must be a whole number >= 0, got {seasons}`)
+	local camp = Seasons.maxCabins(seasons) * (1 + seasons * config.rebirthBonus)
+	return math.floor(
+		config.counselorBaseCost * config.counselorGrowth ^ hired * config.counselorSeasonGrowth ^ seasons * camp
+	)
 end
 
 -- Whether one more cabin may be bought: below the cap and, given the camp's rebirths, the next slot's site open this

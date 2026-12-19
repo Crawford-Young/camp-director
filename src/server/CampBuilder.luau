@@ -110,9 +110,11 @@ function CampBuilder.part(props: PartProps, parent: Instance): Part
 	return p
 end
 
-function CampBuilder.label(text: string, parent: BasePart, offset: number, size: number?): TextLabel
+-- A billboard over `parent`, `offset` studs up, `size` pixels tall and 220 wide; given a `width`, that wide and its
+-- text wrapped (several lines).
+function CampBuilder.label(text: string, parent: BasePart, offset: number, size: number?, width: number?): TextLabel
 	local gui = Instance.new("BillboardGui")
-	gui.Size = UDim2.fromOffset(220, size or 40)
+	gui.Size = UDim2.fromOffset(width or 220, size or 40)
 	gui.StudsOffset = Vector3.new(0, offset, 0)
 	gui.MaxDistance = 120
 	gui.Parent = parent
@@ -120,6 +122,7 @@ function CampBuilder.label(text: string, parent: BasePart, offset: number, size:
 	textLabel.Size = UDim2.fromScale(1, 1)
 	textLabel.BackgroundTransparency = 1
 	textLabel.TextScaled = true
+	textLabel.TextWrapped = width ~= nil
 	textLabel.Font = Enum.Font.FredokaOne
 	textLabel.TextColor3 = Color3.new(1, 1, 1)
 	textLabel.TextStrokeTransparency = 0.4
@@ -610,12 +613,13 @@ local WATERFRONT_PAINT: { [string]: Color3 } = {
 }
 local SLIDE = Color3.fromRGB(60, 140, 200)
 
--- A waterfront site from Shared.Waterfront: every box a part (ladders climbable trusses), and for the waterslide its
--- chute, an 8-wide floor with side walls along each leg and a flat pad at each turn.
+-- One waterfront site from Shared.Waterfront (its own pieces only, Waterfront.partsOf: each site is a lot, built once
+-- bought): every box a part (ladders climbable trusses), and for the waterslide its chute, an 8-wide floor with side
+-- walls along each leg and a flat pad at each turn.
 local function waterfront(site: Site, parent: Instance)
 	local labelled: BasePart? = nil
-	for _, q in Waterfront.PARTS do
-		if q.site ~= site.id or q.name == "Chute" then
+	for _, q in Waterfront.partsOf(site.id) do
+		if q.name == "Chute" then
 			continue
 		end
 		local size, cframe = Vector3.new(q.sx, q.sy, q.sz), CFrame.new(q.cx, q.cy, q.cz)
@@ -840,14 +844,15 @@ function CampBuilder.site(id: string, parent: Instance): Model?
 	return model
 end
 
--- An unbought site: a low outline of its pad on the ground, walked through, and its for-sale sign (Decor) facing the
--- trail, a post and board until the mesh replaces them, under its name and price. A Model named by the lot's id under
--- `parent`.
+-- An unbought site: a low outline of its pad on the ground, walked through (none for a water lot, `lot.outline`), and
+-- its for-sale sign (Decor) facing the trail, a post and board until the mesh replaces them, under its name and price.
+-- A Model named by the lot's id under `parent`. A lot locked to a later season is never built (CampService).
 function CampBuilder.lot(lot: Lots.Lot, parent: Instance): Model
 	local model = Instance.new("Model")
 	model.Name = lot.id
 	local y = lot.y + LOT_LINE_LIFT
-	for _, side in { -1, 1 } do
+	-- A water lot's pad lies in the lake: no outline, only the sign on the shore.
+	for _, side in if lot.outline then { -1, 1 } else {} do
 		block(
 			model,
 			"LotLine",

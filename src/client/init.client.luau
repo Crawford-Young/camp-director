@@ -12,6 +12,8 @@ local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Economy = require(Shared:WaitForChild("Economy") :: ModuleScript)
 local Format = require(Shared:WaitForChild("Format") :: ModuleScript)
 local Products = require(Shared:WaitForChild("Products") :: ModuleScript)
+local Seasons = require(Shared:WaitForChild("Seasons") :: ModuleScript)
+local Sites = require(Shared:WaitForChild("Sites") :: ModuleScript)
 
 local Remotes = ReplicatedStorage:WaitForChild("Remotes")
 local Buy = Remotes:WaitForChild("Buy") :: RemoteEvent
@@ -189,7 +191,11 @@ visitingLabel.Parent = gui
 local toast = Instance.new("TextLabel")
 toast.AnchorPoint = Vector2.new(0.5, 0)
 toast.Position = UDim2.new(0.5, 0, 0, 12)
-toast.Size = UDim2.fromOffset(420, 40)
+toast.Size = UDim2.fromOffset(460, 40)
+-- A long notice (what a new season opens) wraps and the toast grows down to fit it.
+toast.AutomaticSize = Enum.AutomaticSize.Y
+toast.TextWrapped = true
+pad(toast, 8)
 toast.BackgroundColor3 = INK
 toast.BackgroundTransparency = 0.15
 toast.Font = Enum.Font.FredokaOne
@@ -249,7 +255,18 @@ local function rebuildShop()
 		return button(shopRows, label, color, order, onClick)
 	end
 
-	if Economy.canAddCabin(config, cabins) then
+	-- The season: its name, what of its tier is still unbought, what the next opens (the server's SeasonPlan).
+	local plan = player:GetAttribute("SeasonPlan")
+	if type(plan) == "string" and plan ~= "" then
+		order += 1
+		local label = text(shopRows, 0, 15, order)
+		label.AutomaticSize = Enum.AutomaticSize.Y
+		label.TextWrapped = true
+		label.Text = plan
+	end
+
+	-- Only what this season can buy is listed: anything locked to a later season is hidden.
+	if Economy.canAddCabin(config, cabins, rebirths) then
 		add(
 			`Cabin (+{config.cabinCapacity} campers)  {Format.cash(Economy.cabinCost(config, cabins))}`,
 			GREEN,
@@ -260,7 +277,9 @@ local function rebuildShop()
 	end
 	if Economy.canHire(config, counselors) then
 		add(
-			`Counselor (watches {config.counselorSupervises})  {Format.cash(Economy.counselorCost(config, counselors))}`,
+			`Counselor (watches {config.counselorSupervises})  {Format.cash(
+				Economy.counselorCost(config, counselors, rebirths)
+			)}`,
 			GREEN,
 			function()
 				Buy:FireServer("counselor")
@@ -269,7 +288,7 @@ local function rebuildShop()
 	end
 	local owned = ownedActivities()
 	for _, activity in Economy.ACTIVITIES do
-		if not owned[activity.id] then
+		if not owned[activity.id] and Seasons.open(Sites.activitySite(activity.id) :: string, rebirths) then
 			add(`{activity.name} ({activity.need})  {Format.cash(activity.cost)}`, GREEN, function()
 				Buy:FireServer("activity", activity.id)
 			end)
@@ -314,7 +333,7 @@ shopToggle.Activated:Connect(function()
 	end
 end)
 
-for _, name in { "Cabins", "Counselors", "Rebirths", "Activities", "Cash2x", "HeadCounselor" } do
+for _, name in { "Cabins", "Counselors", "Rebirths", "Activities", "Cash2x", "HeadCounselor", "SeasonPlan" } do
 	player:GetAttributeChangedSignal(name):Connect(function()
 		if shop.Visible then
 			rebuildShop()
