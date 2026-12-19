@@ -49,4 +49,9 @@ function Plots.canBuy(state: State, userId: number): boolean
 	return Plots.roleOf(state, userId) == "director"
 end
 
+-- Every player with a role in the camp is staff for a fight (camp-director#14): the director and the visitors.
+function Plots.canBreakUp(state: State, userId: number): boolean
+	return Plots.roleOf(state, userId) ~= nil
+end
+
 return table.freeze(Plots)
