@@ -298,3 +298,21 @@ describe("SaveData locks", function()
 		expect(p.lock).toBe(nil)
 	end)
 end)
+
+describe("SaveData and seasons: a save from before seasons after a rebirth", function()
+	it("keeps its season count and everything it owns above tier 2", function()
+		local raw = {
+			version = 1,
+			cash = 900,
+			rebirths = 1,
+			cabins = 10,
+			counselors = 2,
+			activities = { "messHall", "waterslide", "stargazing" },
+			receipts = {},
+		}
+		local p = assert((SaveData.migrate(raw, 200, 1)))
+		expect(p.rebirths).toBe(1)
+		expect(p.cabins).toBe(10)
+		expect(p.activities).toEqual({ "messHall", "waterslide", "stargazing" })
+	end)
+end)
