@@ -96,3 +96,19 @@ describe("WorldArt.RIVER_BOULDER", function()
 		expect(boulder.size.x > 0 and boulder.size.y > 0 and boulder.size.z > 0).toBe(true)
 	end)
 end)
+
+describe("WorldArt.NATURE and RIVER_BOULDER", function()
+	it("defines realistic trees, granite boulders, and river boulder with positive ids and sizes", function()
+		expect(#WorldArt.NATURE.trees >= 2).toBe(true)
+		expect(#WorldArt.NATURE.rocks >= 1).toBe(true)
+		for _, spec in WorldArt.NATURE.trees do
+			expect(spec.meshId > 0 and spec.textureId > 0).toBe(true)
+			expect(spec.size.y > 0 and spec.scale > 0).toBe(true)
+		end
+		for _, spec in WorldArt.NATURE.rocks do
+			expect(spec.meshId > 0 and spec.textureId > 0).toBe(true)
+			expect(spec.size.y > 0 and spec.scale > 0).toBe(true)
+		end
+		expect(WorldArt.RIVER_BOULDER.meshId > 0 and WorldArt.RIVER_BOULDER.textureId > 0).toBe(true)
+	end)
+end)

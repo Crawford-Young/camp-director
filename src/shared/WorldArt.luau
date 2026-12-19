@@ -57,6 +57,31 @@ WorldArt.WATERFRONT = table.freeze({
 -- The weathered granite boulder on the river's banks: Shared.Scatter sizes and places each one.
 WorldArt.RIVER_BOULDER = mesh(100502202418284, 138740782731265, 4.39, 4.0, 4.31, 1.0)
 
+-- Realistic Pacific Northwest nature meshes (loaded once per meshId via CreateMeshPartAsync in Scenery).
+export type NatureArt = {
+	meshId: number,
+	textureId: number,
+	size: { x: number, y: number, z: number },
+	scale: number,
+}
+local function nature(meshId: number, textureId: number, x: number, y: number, z: number, scale: number): NatureArt
+	return table.freeze({
+		meshId = meshId,
+		textureId = textureId,
+		size = table.freeze({ x = x, y = y, z = z }),
+		scale = scale,
+	})
+end
+WorldArt.NATURE = table.freeze({
+	trees = table.freeze({
+		nature(128566849381780, 77884404002020, 14.0, 23.96, 13.88, 1.15), -- Douglas fir (~27.5 tall)
+		nature(71887350054898, 88087318742740, 11.58, 13.91, 12.0, 1.5), -- Mountain spruce (~21 tall)
+	}),
+	rocks = table.freeze({
+		nature(100502202418284, 138740782731265, 4.39, 4.0, 4.31, 1.4), -- Weathered granite boulder
+	}),
+})
+
 WorldArt.SUBJECTS = {
 	trees = {
 		"Short bushy fir tree, wide at the base, bright green needles and a stubby brown trunk",
