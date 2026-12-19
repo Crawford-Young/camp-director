@@ -239,3 +239,19 @@ describe("Scatter.riverBoulders", function()
 		end
 	end)
 end)
+
+describe("Scatter.forestRim", function()
+	local Boundary = require("../src/shared/Boundary")
+
+	it("places trees strictly outside the fence, dry, and below snow line", function()
+		local pts = Scatter.forestRim(Heightmap.SEED + 7, 120)
+		expect(#pts >= 60).toBe(true)
+		for _, p in pts do
+			expect(p.kind).toBe("tree")
+			expect(Boundary.inside(p.x, p.z)).toBe(false)
+			expect(Heightmap.water(p.x, p.z)).toBe(nil)
+			local h = Heightmap.height(p.x, p.z, Heightmap.SEED)
+			expect(h > 18 and h < 128).toBe(true)
+		end
+	end)
+end)
