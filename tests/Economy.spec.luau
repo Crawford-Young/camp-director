@@ -1,6 +1,7 @@
 --!strict
 local Harness = require("./harness")
 local Economy = require("../src/shared/Economy")
+local Seasons = require("../src/shared/Seasons")
 local Sites = require("../src/shared/Sites")
 
 local describe, it, expect = Harness.describe, Harness.it, Harness.expect
@@ -11,23 +12,24 @@ describe("Economy.DEFAULT", function()
 		expect(table.isfrozen(config)).toBe(true)
 	end)
 	it("holds the tuned values", function()
-		expect(config.startingCash).toBe(200)
+		expect(config.startingCash).toBe(100)
 		expect(config.startingCabins).toBe(1)
 		expect(config.maxCabins).toBe(12)
-		expect(config.cabinBaseCost).toBe(40)
-		expect(config.cabinGrowth).toBe(1.55)
+		expect(config.cabinBaseCost).toBe(140)
+		expect(config.cabinGrowth).toBe(2)
 		expect(config.cabinCapacity).toBe(4)
-		expect(config.maxCounselors).toBe(10)
-		expect(config.counselorBaseCost).toBe(120)
-		expect(config.counselorGrowth).toBe(1.6)
+		expect(config.maxCounselors).toBe(16)
+		expect(config.counselorBaseCost).toBe(280)
+		expect(config.counselorGrowth).toBe(1.03)
+		expect(config.counselorSeasonGrowth).toBe(1.4)
 		expect(config.counselorSupervises).toBe(3)
 		expect(config.baseFee).toBe(5)
 		expect(config.feePerStar).toBe(1)
 		expect(config.tuitionPerSecond).toBe(0.5)
 		expect(config.tuitionPerStar).toBe(0.2)
-		expect(config.rebirthBaseCost).toBe(5_000)
-		expect(config.rebirthGrowth).toBe(3)
-		expect(config.rebirthBonus).toBe(0.5)
+		expect(config.rebirthBaseCost).toBe(2_400)
+		expect(config.rebirthGrowth).toBe(2.5)
+		expect(config.rebirthBonus).toBe(0.8)
 		expect(config.cashPackMinutes).toBe(10)
 		expect(config.cashPackMinimum).toBe(250)
 	end)
@@ -43,11 +45,11 @@ describe("Economy.ACTIVITIES", function()
 	it("lists the six first activities in order", function()
 		local expected = {
 			{ "messHall", "Mess Hall", "food", 25 },
-			{ "hammocks", "Hammock Grove", "rest", 75 },
-			{ "campfire", "Campfire Ring", "fun", 150 },
-			{ "craftHut", "Arts & Crafts", "fun", 600 },
-			{ "snackShack", "Snack Shack", "food", 2_000 },
-			{ "stargazing", "Stargazing Deck", "rest", 6_000 },
+			{ "hammocks", "Hammock Grove", "rest", 150 },
+			{ "campfire", "Campfire Ring", "fun", 280 },
+			{ "craftHut", "Arts & Crafts", "fun", 950 },
+			{ "snackShack", "Snack Shack", "food", 560 },
+			{ "stargazing", "Stargazing Deck", "rest", 142_000 },
 		}
 		expect(#Economy.ACTIVITIES).toBe(15)
 		for i, row in expected do
@@ -58,24 +60,40 @@ describe("Economy.ACTIVITIES", function()
 			expect(entry.cost).toBe(row[4])
 		end
 	end)
-	it("sells the fields, courts and waterfront too, named as their signs and priced", function()
-		-- Costs are placeholders until the pacing model retunes them (camp-director#17); only their shape is pinned.
+	it("sells the fields, courts and waterfront too, named as their signs and priced by the pacing model", function()
 		local expected = {
-			{ "soccer", "Soccer Pitch", "fun" },
-			{ "basketball", "Basketball Pavilion", "fun" },
-			{ "tennis", "Tennis Court", "fun" },
-			{ "archery", "Archery Range", "fun" },
-			{ "guitar", "Guitar Clearing", "rest" },
-			{ "swimDock", "Swim Dock", "fun" },
-			{ "waterBlob", "Water Blob", "fun" },
-			{ "highDive", "High Dive", "fun" },
-			{ "waterslide", "Waterslide", "fun" },
+			{ "soccer", "Soccer Pitch", "fun", 4_000 },
+			{ "basketball", "Basketball Pavilion", "fun", 4_800 },
+			{ "tennis", "Tennis Court", "fun", 8_000 },
+			{ "archery", "Archery Range", "fun", 26_000 },
+			{ "guitar", "Guitar Clearing", "rest", 40_000 },
+			{ "swimDock", "Swim Dock", "fun", 8_000 },
+			{ "waterBlob", "Water Blob", "fun", 30_000 },
+			{ "highDive", "High Dive", "fun", 34_000 },
+			{ "waterslide", "Waterslide", "fun", 74_000 },
 		}
 		for _, row in expected do
 			local entry = Economy.activity(row[1])
 			assert(entry, `{row[1]} missing`)
-			expect(`{entry.id} {entry.name} {entry.need}`).toBe(`{row[1]} {row[2]} {row[3]}`)
-			expect(entry.cost > 0 and entry.cost == math.floor(entry.cost)).toBe(true)
+			expect(`{entry.id} {entry.name} {entry.need} {entry.cost}`).toBe(`{row[1]} {row[2]} {row[3]} {row[4]}`)
+		end
+	end)
+	it("prices a later season's activities above an earlier one's", function()
+		-- Every activity of a tier costs more than the dearest of the tiers before it.
+		local dearest = 0
+		for _, t in Seasons.TIERS do
+			local cheapest, top = math.huge, 0
+			for _, entry in Economy.ACTIVITIES do
+				if
+					Sites.activitySite(entry.id)
+					and Seasons.tierOf(Sites.activitySite(entry.id) :: string) == t.season
+				then
+					cheapest = math.min(cheapest, entry.cost)
+					top = math.max(top, entry.cost)
+				end
+			end
+			expect(`season {t.season}: {cheapest > dearest}`).toBe(`season {t.season}: true`)
+			dearest = top
 		end
 	end)
 	it("names every activity as its site's sign reads", function()
@@ -98,7 +116,7 @@ describe("Economy.activity", function()
 		local found = Economy.activity("craftHut")
 		assert(found ~= nil, "craftHut missing")
 		expect(found.name).toBe("Arts & Crafts")
-		expect(found.cost).toBe(600)
+		expect(found.cost).toBe(950)
 	end)
 	it("returns nil for an unknown id", function()
 		expect(Economy.activity("waterPark")).toBe(nil)
@@ -107,15 +125,15 @@ end)
 
 describe("Economy.cabinCost", function()
 	it("costs the base price for the 2nd cabin", function()
-		expect(Economy.cabinCost(config, 1)).toBe(40)
+		expect(Economy.cabinCost(config, 1)).toBe(140)
 	end)
 	it("grows by cabinGrowth per cabin owned, rounded down", function()
-		-- 40 * 1.55^1 = 62
-		expect(Economy.cabinCost(config, 2)).toBe(62)
-		-- 40 * 1.55^2 = 96.1
-		expect(Economy.cabinCost(config, 3)).toBe(96)
-		-- 40 * 1.55^3 = 148.955
-		expect(Economy.cabinCost(config, 4)).toBe(148)
+		-- 140 * 2^1 = 280
+		expect(Economy.cabinCost(config, 2)).toBe(280)
+		-- 140 * 2^2 = 560
+		expect(Economy.cabinCost(config, 3)).toBe(560)
+		-- the 12th cabin: 140 * 2^10 = 143360
+		expect(Economy.cabinCost(config, 11)).toBe(143_360)
 	end)
 	it("rejects fewer than startingCabins and fractional cabins", function()
 		expect(function()
@@ -129,15 +147,35 @@ end)
 
 describe("Economy.counselorCost", function()
 	it("costs the base price for the first hire", function()
-		expect(Economy.counselorCost(config, 0)).toBe(120)
+		expect(Economy.counselorCost(config, 0)).toBe(280)
 	end)
 	it("grows by counselorGrowth per hire, rounded down", function()
-		-- 120 * 1.6 = 192
-		expect(Economy.counselorCost(config, 1)).toBe(192)
-		-- 120 * 1.6^2 = 307.2
-		expect(Economy.counselorCost(config, 2)).toBe(307)
-		-- 120 * 1.6^3 = 491.52
-		expect(Economy.counselorCost(config, 3)).toBe(491)
+		-- 280 * 1.03 = 288.4
+		expect(Economy.counselorCost(config, 1)).toBe(288)
+		-- 280 * 1.03^2 = 297.052
+		expect(Economy.counselorCost(config, 2)).toBe(297)
+		-- the 16th: 280 * 1.03^15 = 436.22...
+		expect(Economy.counselorCost(config, 15)).toBe(436)
+	end)
+	it("pays staff, rehired every season, in step with the camp: its open cabins, season bonus and season", function()
+		local cfg = table.clone(config) :: any
+		cfg.counselorBaseCost = 100
+		cfg.counselorGrowth = 1.5
+		cfg.counselorSeasonGrowth = 2
+		cfg.rebirthBonus = 0.5
+		-- Season 1: 100 * 1.5^2 = 225 (one open cabin slot, no bonus).
+		expect(Economy.counselorCost(cfg, 2)).toBe(225)
+		expect(Economy.counselorCost(cfg, 2, 0)).toBe(225)
+		-- Season 2: 225 * 2^1 * 2 open cabin slots * (1 + 0.5) = 1350.
+		expect(Economy.counselorCost(cfg, 2, 1)).toBe(1350)
+		-- Season 4: 225 * 2^3 * 7 open cabin slots * (1 + 1.5) = 31500.
+		expect(Economy.counselorCost(cfg, 2, 3)).toBe(31_500)
+		-- After the last season the slots stop at 12; the bonus and the growth go on.
+		-- Season 8: 225 * 2^7 * 12 * (1 + 3.5) = 1555200.
+		expect(Economy.counselorCost(cfg, 2, 7)).toBe(1_555_200)
+		expect(function()
+			Economy.counselorCost(cfg, 0, 0.5)
+		end).toThrow("rebirths must be a whole number")
 	end)
 	it("rejects negative and fractional hires", function()
 		expect(function()
@@ -166,8 +204,8 @@ describe("Economy.canAddCabin / canHire", function()
 		expect(Economy.canAddCabin(config, 6, 0)).toBe(false)
 	end)
 	it("allows a hire below maxCounselors only", function()
-		expect(Economy.canHire(config, 9)).toBe(true)
-		expect(Economy.canHire(config, 10)).toBe(false)
+		expect(Economy.canHire(config, 15)).toBe(true)
+		expect(Economy.canHire(config, 16)).toBe(false)
 	end)
 end)
 
@@ -183,13 +221,13 @@ describe("Economy.incomeMultiplier", function()
 		expect(Economy.incomeMultiplier(config, 0, false)).toBeCloseTo(1)
 	end)
 	it("adds rebirthBonus per rebirth", function()
-		-- 1 + 2 * 0.5 = 2
-		expect(Economy.incomeMultiplier(config, 2, false)).toBeCloseTo(2)
+		-- 1 + 2 * 0.8 = 2.6
+		expect(Economy.incomeMultiplier(config, 2, false)).toBeCloseTo(2.6)
 	end)
 	it("doubles with the 2x Cash pass", function()
 		expect(Economy.incomeMultiplier(config, 0, true)).toBeCloseTo(2)
-		-- (1 + 2 * 0.5) * 2 = 4
-		expect(Economy.incomeMultiplier(config, 2, true)).toBeCloseTo(4)
+		-- (1 + 2 * 0.8) * 2 = 5.2
+		expect(Economy.incomeMultiplier(config, 2, true)).toBeCloseTo(5.2)
 	end)
 	it("rejects negative and fractional rebirths", function()
 		expect(function()
@@ -306,10 +344,12 @@ describe("Economy.cashPackAmount", function()
 end)
 
 describe("Economy.rebirthCost", function()
-	it("triples with each rebirth", function()
-		expect(Economy.rebirthCost(config, 0)).toBe(5_000)
-		expect(Economy.rebirthCost(config, 1)).toBe(15_000)
-		expect(Economy.rebirthCost(config, 2)).toBe(45_000)
+	it("grows by rebirthGrowth with each rebirth, rounded down", function()
+		expect(Economy.rebirthCost(config, 0)).toBe(2_400)
+		expect(Economy.rebirthCost(config, 1)).toBe(6_000)
+		expect(Economy.rebirthCost(config, 2)).toBe(15_000)
+		-- the season 6 price: 2400 * 2.5^4 = 93750
+		expect(Economy.rebirthCost(config, 4)).toBe(93_750)
 	end)
 	it("rejects negative and fractional rebirths", function()
 		expect(function()
