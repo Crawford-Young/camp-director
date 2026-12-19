@@ -8,6 +8,8 @@ Each server runs one camp. The first player to join is its director; later joine
 
 Campers arrive (paying a fee) up to cabin capacity, pay tuition while they stay, and walk between activities to keep their fun, food and rest up. A camper whose need runs out, or who wanders off, slips away towards the woods looking like any other walker; the director who catches one on the way holds **Call back**. Once past the fence the camper is missing: a red **!** marks them on the hillside around the camp and the camper list flags them, and the director walks over and holds **Bring back**. Missing campers cost stars; the star rating sets how fast campers arrive and how much they pay. Spend on cabins, activities and counselors (each watches 3 campers so they don't go missing) at the buy pads (a building's at its lot, the next cabin's at its door, the counselor's and the New Season's by the spawn) or in the **Shop**. The camp opens in six seasons: only the current season's lots show (a later season's ground shows nothing) and can be bought. **New Season** needs its cash and every building of the season bought; it resets the camp to its starting buildings for a permanent +80% income per season and opens the next season's lots (after the sixth, income only). The New Season pad and the Shop say what is still to buy and what the next season opens. The high dive, water blob and waterslide are built when bought, but campers do not visit them yet: their decks are across open water from the trails.
 
+The Shop's **Counselor outfits** section dresses every counselor (hired later too) in one outfit the director picks, shown on a preview rig before buying: Classic Green is free, two are bought with cash, one is earned by reaching its season and two are Robux products (hidden until created). Each shows its price; an owned outfit is worn with **Wear**, and outfits survive a new season and a rejoin. They change looks only.
+
 ## The world
 
 Nothing is hand-placed: the server builds the world at start (`src/server/CampBuilder.luau`) and prints `[World] built in … s`.
@@ -72,7 +74,7 @@ Game passes and developer products are created on the [Creator Dashboard](https:
 | `cash2x` | Game pass | Doubles all income |
 | `headCounselor` | Game pass | One extra counselor, and a beam pointing at the nearest missing camper |
 | `cashPack` | Developer product | Cash equal to 10 minutes of current income (at least $250) |
-| `outfitCampChef` | Developer product | The Camp Chef counselor outfit (`Shared.Outfits`); not created yet |
-| `outfitHeadGold` | Developer product | The Head Counselor Gold counselor outfit; not created yet |
+| `outfitCampChef` | Developer product | The Camp Chef counselor outfit (`Shared.Outfits`), saved and worn at once, never cash; not created yet |
+| `outfitHeadGold` | Developer product | The Head Counselor Gold counselor outfit, the same way; not created yet |
 
 Set the place's **Max Players** to 60 (one camp: a director plus visitors) in Game Settings.
