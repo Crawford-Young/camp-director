@@ -640,6 +640,16 @@ describe("Heightmap inflow waterfall & river", function()
 		end
 		expect(samples[#samples].waterY).toBe(LAKE_WATER_Y)
 	end)
+
+	it("raises snow-line peaks outside the fence", function()
+		local peak = 0
+		for x = -256, 256, 16 do
+			for z = -356, 356, 16 do
+				peak = math.max(peak, Heightmap.height(x, z))
+			end
+		end
+		expect(peak > 135).toBe(true)
+	end)
 end)
 
 -- The river as TerrainBuilder builds it: every column of the grid, read through Heightmap.column.
