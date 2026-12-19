@@ -1,6 +1,7 @@
 --!strict
 local Harness = require("./harness")
 local Looks = require("../src/shared/Looks")
+local Outfits = require("../src/shared/Outfits")
 
 local describe, it, expect = Harness.describe, Harness.it, Harness.expect
 
@@ -126,6 +127,79 @@ describe("Looks", function()
 		it("is deterministic from the counselor's index", function()
 			for index = 1, 12 do
 				expect(same(Looks.counselor(index, false).skin, Looks.counselor(index, false).skin)).toBe(true)
+			end
+		end)
+	end)
+
+	describe("headShade", function()
+		it("darkens every channel of a colour by the same share, staying a valid colour", function()
+			for _, colour in { { 200, 30, 30 }, { 212, 175, 55 }, { 255, 255, 255 }, { 0, 0, 0 } } do
+				local shade = Looks.headShade(colour)
+				expect(validColour(shade)).toBe(true)
+				for c = 1, 3 do
+					expect(shade[c]).toBe(math.floor(colour[c] * Looks.HEAD_SHADE + 0.5))
+				end
+			end
+			expect(Looks.HEAD_SHADE > 0.5 and Looks.HEAD_SHADE < 0.8).toBe(true)
+		end)
+	end)
+
+	describe("counselor outfits", function()
+		it("leaves the two-argument call exactly as it was: Classic Green", function()
+			for index = 1, 12 do
+				for _, isHead in { false, true } do
+					local plain = Looks.counselor(index, isHead)
+					local classic = Looks.counselor(index, isHead, "classicGreen")
+					expect(same(plain.shirt, classic.shirt)).toBe(true)
+					expect(same(plain.shorts, classic.shorts)).toBe(true)
+					expect(same(plain.skin, classic.skin)).toBe(true)
+					expect(plain.scale).toBe(classic.scale)
+				end
+			end
+			expect(same(Looks.counselor(1, true).shirt, { 24, 110, 60 })).toBe(true)
+		end)
+
+		it("dresses counselors in the outfit's shirt and shorts, keeping skin and scale", function()
+			for _, outfit in Outfits.CATALOG do
+				for index = 1, 12 do
+					local look = Looks.counselor(index, false, outfit.id)
+					local plain = Looks.counselor(index, false)
+					expect(same(look.shirt, outfit.shirt)).toBe(true)
+					expect(same(look.shorts, outfit.shorts)).toBe(true)
+					expect(same(look.skin, plain.skin)).toBe(true)
+					expect(look.scale).toBe(plain.scale)
+				end
+			end
+		end)
+
+		it("keeps the head counselor distinguishable: a darker shirt, the same shorts, skin and scale", function()
+			for _, outfit in Outfits.CATALOG do
+				local head = Looks.counselor(1, true, outfit.id)
+				local plain = Looks.counselor(1, false, outfit.id)
+				expect(validColour(head.shirt)).toBe(true)
+				expect(same(head.shirt, plain.shirt)).toBe(false)
+				expect(brightness(head.shirt) < brightness(plain.shirt)).toBe(true)
+				expect(same(head.shirt, outfit.head or Looks.headShade(outfit.shirt))).toBe(true)
+				expect(same(head.shorts, plain.shorts)).toBe(true)
+				expect(same(head.skin, plain.skin)).toBe(true)
+				expect(head.scale).toBe(plain.scale)
+			end
+		end)
+
+		it("falls back to Classic Green for an unknown outfit", function()
+			local look = Looks.counselor(3, true, "nope")
+			expect(same(look.shirt, Looks.counselor(3, true).shirt)).toBe(true)
+			expect(same(look.shorts, Looks.KHAKI)).toBe(true)
+		end)
+
+		it("changes nothing about campers", function()
+			expect(debug.info(Looks.camper, "a")).toBe(1)
+			for order = 1, 48 do
+				local look = Looks.camper(order)
+				for _, outfit in Outfits.CATALOG do
+					expect(same(look.shirt, outfit.shirt)).toBe(false)
+					expect(same(look.shirt, Looks.counselor(1, true, outfit.id).shirt)).toBe(false)
+				end
 			end
 		end)
 	end)

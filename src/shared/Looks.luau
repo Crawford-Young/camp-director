@@ -1,8 +1,11 @@
 --!strict
 -- How campers and counselors look: skin, shirt and shorts colours as { r, g, b } (0-255) and a body scale, picked
 -- deterministically from a camper's arrival order or a counselor's index. Campers wear camp-bright shirts (never
--- the counselor green) at a kid's scale; counselors wear the green with khaki shorts at nearly a player's height,
--- the head counselor a darker green. Server Rigs turns a look into a character rig.
+-- the counselor green) at a kid's scale; counselors wear the director's outfit (Shared.Outfits; Classic Green, the
+-- green with khaki shorts, by default) at nearly a player's height, the head counselor a darker shade of its shirt.
+-- Server Rigs turns a look into a character rig.
+
+local Outfits = require("./Outfits")
 
 export type Rgb = { number }
 export type Look = { skin: Rgb, shirt: Rgb, shorts: Rgb, scale: number }
@@ -35,8 +38,8 @@ Looks.SHORTS = table.freeze({
 }) :: { Rgb }
 
 Looks.KHAKI = table.freeze({ 195, 176, 145 }) :: Rgb
-local COUNSELOR_GREEN = table.freeze({ 39, 174, 96 }) :: Rgb
-local HEAD_GREEN = table.freeze({ 24, 110, 60 }) :: Rgb
+-- The head counselor's shirt is the outfit's shirt at this share of its brightness (unless the outfit names one).
+Looks.HEAD_SHADE = 0.63
 
 -- Kids' scales, cycled by arrival order; counselors stand at COUNSELOR_SCALE (a player is 1).
 local CAMPER_SCALES = { 0.72, 0.77, 0.82 }
@@ -54,12 +57,23 @@ function Looks.camper(order: number): Look
 	}
 end
 
--- Counselor `index` (1, 2, ...): the counselor green, or the head counselor's darker green.
-function Looks.counselor(index: number, isHead: boolean): Look
+-- A darker shade of `colour`: every channel at HEAD_SHADE, rounded.
+function Looks.headShade(colour: Rgb): Rgb
+	local shade = {}
+	for c = 1, 3 do
+		shade[c] = math.floor(colour[c] * Looks.HEAD_SHADE + 0.5)
+	end
+	return table.freeze(shade)
+end
+
+-- Counselor `index` (1, 2, ...) in outfit `outfitId` (Classic Green when nil or unknown): its shirt and shorts, the
+-- head counselor in a darker shirt. Skin and scale never depend on the outfit.
+function Looks.counselor(index: number, isHead: boolean, outfitId: string?): Look
+	local outfit = Outfits.get(outfitId) or Outfits.get(Outfits.DEFAULT) :: Outfits.Outfit
 	return {
 		skin = Looks.SKINS[(index - 1) % #Looks.SKINS + 1],
-		shirt = if isHead then HEAD_GREEN else COUNSELOR_GREEN,
-		shorts = Looks.KHAKI,
+		shirt = if isHead then outfit.head or Looks.headShade(outfit.shirt) else outfit.shirt,
+		shorts = outfit.shorts,
 		scale = COUNSELOR_SCALE,
 	}
 end
