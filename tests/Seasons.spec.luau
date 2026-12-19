@@ -187,3 +187,94 @@ describe("Seasons cabins", function()
 		expect(sorted(ids)).toEqual(sorted({ "lodge_1", "lodge_2", "mess_hall", "waterfront_dock" }))
 	end)
 end)
+
+describe("Seasons.andList", function()
+	it("joins one, two and three names", function()
+		expect(Seasons.andList({})).toBe("")
+		expect(Seasons.andList({ "A" })).toBe("A")
+		expect(Seasons.andList({ "A", "B" })).toBe("A and B")
+		expect(Seasons.andList({ "A", "B", "C" })).toBe("A, B and C")
+	end)
+end)
+
+describe("Seasons.siteNames", function()
+	it("reads sites as a camper does, in the order given", function()
+		expect(Seasons.siteNames({ "snack_shack", "mess_hall" })).toEqual({ "Snack Shack", "Mess Hall" })
+	end)
+end)
+
+describe("Seasons.unbought", function()
+	it("lists the current tier's sites the camp lacks, in tier order", function()
+		expect(Seasons.unbought(0, 1, {})).toEqual({ "mess_hall", "campfire_ring", "hammocks" })
+		expect(Seasons.unbought(0, 1, { "campfire" })).toEqual({ "mess_hall", "hammocks" })
+	end)
+	it("is empty once the tier is owned and after the last season", function()
+		expect(#Seasons.unbought(0, 1, { "messHall", "campfire", "hammocks" })).toBe(0)
+		expect(#Seasons.unbought(6, 1, {})).toBe(0)
+	end)
+end)
+
+describe("Seasons.plan", function()
+	it("names season 1 and what is still to buy when nothing is bought", function()
+		expect(Seasons.plan(0, 1, {})).toBe(
+			"Season 1: Opening summer\n"
+				.. "Still to buy: Mess Hall, Campfire Ring, Hammock Grove\n"
+				.. "Season 2 opens: Lodge 2, Snack Shack, Arts & Crafts, Soccer Pitch"
+		)
+	end)
+	it("shortens the list mid-tier", function()
+		expect(Seasons.plan(0, 1, { "messHall" })).toBe(
+			"Season 1: Opening summer\n"
+				.. "Still to buy: Campfire Ring, Hammock Grove\n"
+				.. "Season 2 opens: Lodge 2, Snack Shack, Arts & Crafts, Soccer Pitch"
+		)
+	end)
+	it("says the tier is all built when it is", function()
+		expect(Seasons.plan(0, 1, { "messHall", "campfire", "hammocks" })).toBe(
+			"Season 1: Opening summer\nOpening summer: all built\n"
+				.. "Season 2 opens: Lodge 2, Snack Shack, Arts & Crafts, Soccer Pitch"
+		)
+	end)
+	it("says every building is open from the last season on", function()
+		expect(Seasons.plan(5, 12, { "stargazing" })).toBe(
+			"Season 6: Summit\nSummit: all built\nEvery building is open: new seasons raise income"
+		)
+		expect(Seasons.plan(6, 12, {})).toBe("Season 7\nEvery building is open: new seasons raise income")
+	end)
+end)
+
+describe("Seasons.activitiesTotal", function()
+	it("counts the activities open this season", function()
+		expect(Seasons.activitiesTotal(0, {})).toBe(3)
+		expect(Seasons.activitiesTotal(1, {})).toBe(6)
+	end)
+	it("adds owned activities above the season", function()
+		expect(Seasons.activitiesTotal(0, { stargazing = true })).toBe(4)
+		expect(Seasons.activitiesTotal(0, { messHall = true })).toBe(3)
+	end)
+	it("counts every activity once all seasons are open", function()
+		expect(Seasons.activitiesTotal(5, {})).toBe(15)
+	end)
+end)
+
+describe("Seasons.visitable", function()
+	it("drops the activities across open water and keeps the rest", function()
+		local out = Seasons.visitable({
+			highDive = true,
+			waterBlob = true,
+			waterslide = true,
+			swimDock = true,
+			messHall = true,
+		})
+		expect(out.highDive).toBe(nil)
+		expect(out.waterBlob).toBe(nil)
+		expect(out.waterslide).toBe(nil)
+		expect(out.swimDock).toBe(true)
+		expect(out.messHall).toBe(true)
+	end)
+	it("does not change the set it is given", function()
+		local owned = { highDive = true }
+		Seasons.visitable(owned)
+		expect(owned.highDive).toBe(true)
+	end)
+end)

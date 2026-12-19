@@ -57,11 +57,6 @@ local OPEN_CORNER = { 4, 5 }
 -- A water site's buy pad stands this far beside its for-sale sign on the shore, its whole 6 x 6 top on dry ground.
 local SHORE_PAD_OFFSET = 5
 local PAD_HALF = 3
--- Owned activities campers are never sent to: their standing spots are across open water from their Routes stop
--- (the dock trail's end, the shore at (-48, -100)), and campers walk, they do not swim. They stay buyable and built
--- (and count for the rating), unvisited until swim legs or shore trails reach them. The swim dock is walked on by its
--- gangway, so it stays visitable.
-local ACROSS_WATER: { [string]: boolean } = { highDive = true, waterBlob = true, waterslide = true }
 -- The owned-structure band over a door, between the door's top and the ceiling.
 local BAND_HEIGHT = 1.5
 local BAND_DEPTH = 0.2
@@ -358,88 +353,6 @@ local function ownedActivities(profile: Profile): { [string]: boolean }
 		owned[id] = true
 	end
 	return owned
-end
-
--- The owned activities campers may be sent to: all but those across open water (ACROSS_WATER).
-local function visitableActivities(profile: Profile): { [string]: boolean }
-	local out = ownedActivities(profile)
-	for id in ACROSS_WATER do
-		out[id] = nil
-	end
-	return out
-end
-
--- Seasons -----------------------------------------------------------------------------------------------------------
-
-local SITE_NAMES: { [string]: string } = {}
-for _, site in Sites.all() do
-	SITE_NAMES[site.id] = site.name
-end
-
-local function siteNames(ids: { string }): { string }
-	local out: { string } = {}
-	for _, id in ids do
-		table.insert(out, SITE_NAMES[id])
-	end
-	return out
-end
-
--- "A", "A and B", "A, B and C".
-local function andList(names: { string }): string
-	if #names <= 1 then
-		return names[1] or ""
-	end
-	return `{table.concat(names, ", ", 1, #names - 1)} and {names[#names]}`
-end
-
--- The current tier's sites the camp does not own yet, in tier order; none after the last season.
-local function unbought(profile: Profile): { string }
-	local tier = Seasons.TIERS[Seasons.season(profile.rebirths)]
-	local owned = Seasons.ownedSites(profile.cabins, profile.activities)
-	local out: { string } = {}
-	if tier then
-		for _, id in tier.sites do
-			if not owned[id] then
-				table.insert(out, id)
-			end
-		end
-	end
-	return out
-end
-
--- What the season pad and the shop say about the seasons: this season's name, what of its tier is still unbought,
--- and what the next season opens (or that every building is open).
-local function seasonPlan(profile: Profile): string
-	local season = Seasons.season(profile.rebirths)
-	local tier = Seasons.TIERS[season]
-	local lines = { if tier then `Season {season}: {tier.name}` else `Season {season}` }
-	local left = unbought(profile)
-	if #left > 0 then
-		table.insert(lines, `Still to buy: {table.concat(siteNames(left), ", ")}`)
-	elseif tier then
-		table.insert(lines, `{tier.name}: all built`)
-	end
-	local opens = Seasons.opensNext(profile.rebirths)
-	table.insert(
-		lines,
-		if opens
-			then `Season {season + 1} opens: {table.concat(siteNames(opens), ", ")}`
-			else "Every building is open: new seasons raise income"
-	)
-	return table.concat(lines, "\n")
-end
-
--- How many activities the rating weighs owned ones against: those open this season, plus any owned above it (a save
--- from before seasons), so a building the season has not opened never caps the stars.
-local function activitiesTotal(profile: Profile): number
-	local owned = ownedActivities(profile)
-	local n = 0
-	for _, activity in Economy.ACTIVITIES do
-		if owned[activity.id] or Seasons.open(Sites.activitySite(activity.id) :: string, profile.rebirths) then
-			n += 1
-		end
-	end
-	return n
 end
 
 local function counselorCount(camp: Camp): number
@@ -829,8 +742,12 @@ end
 
 -- Picks the camper's next stop once it is free.
 local function nextStop(camp: Camp, camper: Camper)
-	local activityId =
-		Needs.chooseActivity(camper.needs, visitableActivities(camp.profile), Economy.ACTIVITIES, camp.rng:NextNumber())
+	local activityId = Needs.chooseActivity(
+		camper.needs,
+		Seasons.visitable(ownedActivities(camp.profile)),
+		Economy.ACTIVITIES,
+		camp.rng:NextNumber()
+	)
 	camper.activityId = activityId
 	if activityId then
 		local activity = Economy.activity(activityId)
@@ -1153,7 +1070,7 @@ local function buyCabin(camp: Camp)
 	if not Economy.canAddCabin(config, profile.cabins, profile.rebirths) then
 		local nextSlot = Seasons.CABIN_SLOTS[profile.cabins + 1]
 		if profile.cabins < config.maxCabins and nextSlot then
-			notify(camp, `{SITE_NAMES[nextSlot]} opens in Season {Seasons.tierOf(nextSlot)}`)
+			notify(camp, `{Seasons.siteName(nextSlot)} opens in Season {Seasons.tierOf(nextSlot)}`)
 		else
 			notify(camp, "Your camp has every cabin it can fit")
 		end
@@ -1206,7 +1123,12 @@ local function rebirth(camp: Camp)
 		return
 	end
 	if not Economy.canStartSeason(config, camp.profile) then
-		notify(camp, `Buy the {andList(siteNames(unbought(camp.profile)))} first`)
+		notify(
+			camp,
+			`Buy the {Seasons.andList(
+				Seasons.siteNames(Seasons.unbought(camp.profile.rebirths, camp.profile.cabins, camp.profile.activities))
+			)} first`
+		)
 		return
 	end
 	-- The camp rebuilds from its starting buildings; the new season's tier appears with the rest (showSites).
@@ -1220,7 +1142,7 @@ local function rebirth(camp: Camp)
 	local season = Seasons.season(camp.profile.rebirths)
 	local opened = Seasons.TIERS[season]
 	local news = if opened
-		then `Now open: {andList(siteNames(opened.sites))}`
+		then `Now open: {Seasons.andList(Seasons.siteNames(opened.sites))}`
 		else "Nothing new opens: every building is open"
 	notify(camp, `Season {season} begins: income x{multiplier(camp)}. {news}`)
 	if CampService.onRebirth then
@@ -1301,7 +1223,7 @@ refreshStructures = function(camp: Camp)
 	end
 	-- The season pad and the HUD's shop (attribute SeasonPlan) say the same: this season, what of its tier is still
 	-- unbought, and what the next one opens.
-	local plan = seasonPlan(camp.profile)
+	local plan = Seasons.plan(camp.profile.rebirths, camp.profile.cabins, camp.profile.activities)
 	camp.player:SetAttribute("SeasonPlan", plan)
 	pad(
 		camp,
@@ -1446,7 +1368,7 @@ local function tickCamp(camp: Camp, dt: number)
 		present = present,
 		missing = missing,
 		activitiesOwned = #profile.activities,
-		activitiesTotal = activitiesTotal(profile),
+		activitiesTotal = Seasons.activitiesTotal(profile.rebirths, ownedActivities(profile)),
 	})
 	profile.cash += Economy.tuitionPerSecond(config, present, camp.stars, boost) * dt
 
