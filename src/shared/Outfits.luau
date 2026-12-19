@@ -5,6 +5,8 @@
 -- the outfits bought or granted (`outfits`) and the worn pick (`outfit`); season outfits are owned from the rebirths
 -- count. Pure.
 
+local Format = require("./Format")
+
 export type Rgb = { number }
 export type How =
 	{ kind: "free" }
@@ -169,6 +171,53 @@ function Outfits.wearing(profile: Wearer): string
 		return pick
 	end
 	return Outfits.DEFAULT
+end
+
+-- The ids in `owned`, in shop (catalog) order; unknown ids are skipped. The server joins them into the Outfits
+-- attribute the client reads.
+function Outfits.ownedIds(owned: Owned): { string }
+	local out: { string } = {}
+	for _, entry in Outfits.CATALOG do
+		if owned[entry.id] then
+			table.insert(out, entry.id)
+		end
+	end
+	return out
+end
+
+-- The notice for a refused cash buy of `id` (a canBuy reason); nil when there is nothing to tell (a Robux outfit is
+-- prompted on the client, an unknown id is ignored).
+function Outfits.refusal(id: string, reason: string?): string?
+	local entry = Outfits.get(id)
+	if not entry then
+		return nil
+	end
+	local how = entry.how
+	if reason == "owned" then
+		return `You already own {entry.name}`
+	elseif reason == "season" and how.kind == "season" then
+		return `{entry.name} is earned in Season {how.season}`
+	elseif reason == "cash" and how.kind == "cash" then
+		return `Not enough cash: need {Format.cash(how.price)}`
+	end
+	return nil
+end
+
+-- A shop row's state for `id`: "wearing" (the `worn` pick), "wear" (owned), else how it is got ("cash", "season",
+-- "robux"); nil for an unknown id.
+function Outfits.state(owned: Owned, worn: string, id: string): ("wearing" | "wear" | "cash" | "season" | "robux")?
+	local entry = Outfits.get(id)
+	if not entry then
+		return nil
+	elseif owned[id] then
+		return if id == worn then "wearing" else "wear"
+	end
+	local kind = entry.how.kind
+	if kind == "cash" or kind == "season" or kind == "robux" then
+		return kind
+	end
+	-- Not owned yet free: never happens (owned always holds the free outfit), so offer it to wear.
+	return "wear"
 end
 
 -- A new saved list with a known `id` added once (a cash buy or a receipt grant); an unknown id changes nothing.

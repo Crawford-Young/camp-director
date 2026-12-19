@@ -18,6 +18,7 @@ local Heightmap = require(Shared:WaitForChild("Heightmap") :: ModuleScript)
 local Lots = require(Shared:WaitForChild("Lots") :: ModuleScript)
 local MissingRules = require(Shared:WaitForChild("MissingRules") :: ModuleScript)
 local Needs = require(Shared:WaitForChild("Needs") :: ModuleScript)
+local Outfits = require(Shared:WaitForChild("Outfits") :: ModuleScript)
 local Paths = require(Shared:WaitForChild("Paths") :: ModuleScript)
 local Patrol = require(Shared:WaitForChild("Patrol") :: ModuleScript)
 local Plots = require(Shared:WaitForChild("Plots") :: ModuleScript)
@@ -1000,9 +1001,10 @@ local function openSites(profile: Profile): { string }
 	return open
 end
 
--- A new counselor at the green's stop, in the counselor's look (Shared.Looks, Rigs), moved by the walk stepper.
-local function makeCounselor(index: number): Counselor
-	local model = Rigs.make(Looks.counselor(index, false))
+-- A new counselor at the green's stop, in the counselor's look in `outfit` (Shared.Looks, Rigs), moved by the walk
+-- stepper.
+local function makeCounselor(index: number, outfit: string): Counselor
+	local model = Rigs.make(Looks.counselor(index, false, outfit))
 	model.Name = `Counselor {index}`
 	local root = model.PrimaryPart :: BasePart
 	local lift = Rigs.lift(model)
@@ -1024,14 +1026,16 @@ local function dismissCounselors(camp: Camp)
 end
 
 -- Hires or dismisses counselors (from the last) to match counselorCount; counselor 1 carries the "Head Counselor"
--- label and the head counselor's darker green while the director has it. Counselors already walking are left alone.
+-- label and the head counselor's shade of the outfit while the director has it. Every counselor wears the director's
+-- outfit (Outfits.wearing). Counselors already walking are left alone.
 local function syncCounselors(camp: Camp)
 	local total = counselorCount(camp)
+	local outfit = Outfits.wearing(camp.profile)
 	while #camp.counselors > total do
 		dismissCounselor(table.remove(camp.counselors) :: Counselor)
 	end
 	while #camp.counselors < total do
-		table.insert(camp.counselors, makeCounselor(#camp.counselors + 1))
+		table.insert(camp.counselors, makeCounselor(#camp.counselors + 1, outfit))
 	end
 	local first = camp.counselors[1]
 	if first then
@@ -1041,12 +1045,33 @@ local function syncCounselors(camp: Camp)
 			local text = CampBuilder.label("Head Counselor", first.root, 4, 24)
 			local gui = text.Parent :: BillboardGui
 			gui.Name = "HeadLabel"
-			Rigs.dress(first.model, Looks.counselor(1, true))
+			Rigs.dress(first.model, Looks.counselor(1, true, outfit))
 		elseif label and not wanted then
 			label:Destroy()
-			Rigs.dress(first.model, Looks.counselor(1, false))
+			Rigs.dress(first.model, Looks.counselor(1, false, outfit))
 		end
 	end
+end
+
+-- Tells the client the worn outfit and every owned one (free and season-earned included), in shop order.
+local function showOutfits(camp: Camp)
+	local profile = camp.profile
+	camp.player:SetAttribute("Outfit", Outfits.wearing(profile))
+	camp.player:SetAttribute(
+		"Outfits",
+		table.concat(Outfits.ownedIds(Outfits.owned(profile.outfits, profile.rebirths)), ",")
+	)
+end
+
+-- Re-dresses every counselor in the worn outfit (counselor 1 in the head shade while it carries the label), after a
+-- wear change, a purchase or a new season.
+local function dressCounselors(camp: Camp)
+	local outfit = Outfits.wearing(camp.profile)
+	for index, counselor in camp.counselors do
+		local isHead = index == 1 and counselor.root:FindFirstChild("HeadLabel") ~= nil
+		Rigs.dress(counselor.model, Looks.counselor(index, isHead, outfit))
+	end
+	showOutfits(camp)
 end
 
 -- Each counselor that has stood its time at a stop walks the trails to the next stop of its beat.
@@ -1121,6 +1146,43 @@ local function buyActivity(camp: Camp, id: string)
 	end
 end
 
+-- A cash outfit (Shared.Outfits): bought, saved with the profile and worn at once. Season and Robux outfits are
+-- never bought here (a Robux one is granted by MarketService's receipt).
+local function buyOutfit(camp: Camp, id: string)
+	local profile = camp.profile
+	local ok, why = Outfits.canBuy(profile.cash, Outfits.owned(profile.outfits, profile.rebirths), id)
+	local entry = Outfits.get(id)
+	local how = entry and entry.how
+	if not ok or not entry or not how or how.kind ~= "cash" then
+		local refusal = Outfits.refusal(id, why)
+		if refusal then
+			notify(camp, refusal)
+		end
+		return
+	end
+	if spend(camp, how.price) then
+		profile.outfits = Outfits.grant(profile.outfits, id)
+		profile.outfit = id
+		dressCounselors(camp)
+		notify(camp, `Bought {entry.name}: your counselors wear it now`)
+	end
+end
+
+-- Puts every counselor in an owned outfit.
+local function wearOutfit(camp: Camp, id: string)
+	local profile = camp.profile
+	local entry = Outfits.get(id)
+	if not entry or not Outfits.canWear(Outfits.owned(profile.outfits, profile.rebirths), id) then
+		return
+	end
+	if Outfits.wearing(profile) == id then
+		return
+	end
+	profile.outfit = id
+	dressCounselors(camp)
+	notify(camp, `Your counselors now wear {entry.name}`)
+end
+
 local function rebirth(camp: Camp)
 	local cost = Economy.rebirthCost(config, camp.profile.rebirths)
 	if camp.profile.cash < cost then
@@ -1144,6 +1206,8 @@ local function rebirth(camp: Camp)
 	dismissCounselors(camp)
 	camp.arrivalTimer = 0
 	refreshStructures(camp)
+	-- A season outfit may have just been earned.
+	dressCounselors(camp)
 	local season = Seasons.season(camp.profile.rebirths)
 	local opened = Seasons.TIERS[season]
 	local news = if opened
@@ -1388,6 +1452,7 @@ local function tickCamp(camp: Camp, dt: number)
 	player:SetAttribute("Counselors", profile.counselors)
 	player:SetAttribute("Rebirths", profile.rebirths)
 	player:SetAttribute("Activities", table.concat(profile.activities, ","))
+	showOutfits(camp)
 
 	local leaderstats = player:FindFirstChild("leaderstats")
 	local cash = leaderstats and leaderstats:FindFirstChild("Cash")
@@ -1479,6 +1544,7 @@ local function startCamp(player: Player, member: Member)
 	}
 	running = camp
 	refreshStructures(camp)
+	dressCounselors(camp)
 end
 
 -- Tears the director's camp down to a free camp.
@@ -1533,6 +1599,34 @@ function CampService.notify(player: Player, text: string)
 	if members[player] then
 		tell(player, text)
 	end
+end
+
+-- After a receipt changed `player`'s saved outfits: re-dresses their counselors if they run the camp. A Studio debug
+-- camp runs on a copy of the profile, so the copy takes the saved outfit fields first.
+function CampService.outfitsChanged(player: Player)
+	local camp = running
+	local member = members[player]
+	if not camp or camp.player ~= player or not member then
+		return
+	end
+	if camp.profile ~= member.profile then
+		camp.profile.outfits = member.profile.outfits
+		camp.profile.outfit = member.profile.outfit
+	end
+	dressCounselors(camp)
+end
+
+-- One counselor rig per outfit under ReplicatedStorage.OutfitPreviews (named by outfit id, root at the origin, never
+-- in the workspace), cloned by the client's shop into its preview viewport; client code can't build rigs.
+local function buildOutfitPreviews()
+	local folder = Instance.new("Folder")
+	folder.Name = "OutfitPreviews"
+	for _, outfit in Outfits.CATALOG do
+		local model = Rigs.make(Looks.counselor(1, false, outfit.id))
+		model.Name = outfit.id
+		model.Parent = folder
+	end
+	folder.Parent = ReplicatedStorage
 end
 
 -- Joins the player to the server's one camp: the first to join directs it, later joiners visit and
@@ -1602,6 +1696,7 @@ function CampService.start()
 	counselorFolder.Name = "Counselors"
 	counselorFolder.Parent = campModel
 	showSites(nil)
+	buildOutfitPreviews()
 
 	-- The client only asks; every argument is checked here, and spending is rate limited. Only the
 	-- director buys.
@@ -1619,6 +1714,10 @@ function CampService.start()
 				buyActivity(camp, arg)
 			elseif kind == "rebirth" then
 				rebirth(camp)
+			elseif kind == "outfit" and type(arg) == "string" and Outfits.get(arg) then
+				buyOutfit(camp, arg)
+			elseif kind == "wear" and type(arg) == "string" and Outfits.get(arg) then
+				wearOutfit(camp, arg)
 			end
 		end)
 	end)
