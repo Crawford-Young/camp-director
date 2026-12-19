@@ -1,6 +1,8 @@
 --!strict
 -- Player save profile: defaults, migration from older shapes, rebirth reset and the session lock. Pure.
 
+local Outfits = require("./Outfits")
+
 export type Lock = { jobId: string, time: number }
 export type Profile = {
 	version: number,
@@ -10,12 +12,14 @@ export type Profile = {
 	counselors: number,
 	activities: { string },
 	receipts: { string },
+	outfits: { string }, -- counselor outfits bought with cash or granted by a receipt (Shared.Outfits)
+	outfit: string, -- the outfit the counselors wear
 	lock: Lock?,
 }
 
 local SaveData = {}
 
-SaveData.VERSION = 1
+SaveData.VERSION = 2
 SaveData.LOCK_TIMEOUT = 180 -- seconds before another server may take over a lock (3 autosaves)
 
 function SaveData.default(startingCash: number, startingCabins: number): Profile
@@ -27,6 +31,8 @@ function SaveData.default(startingCash: number, startingCabins: number): Profile
 		counselors = 0,
 		activities = {},
 		receipts = {},
+		outfits = {},
+		outfit = Outfits.DEFAULT,
 		lock = nil,
 	}
 end
@@ -76,7 +82,7 @@ local function cleanLock(value: any): Lock?
 	return nil
 end
 
--- Turns whatever the DataStore returned into a v1 profile, or nil plus "corrupt" / "newer".
+-- Turns whatever the DataStore returned into a v2 profile (v1 had no outfits: none bought, Classic Green worn), or nil plus "corrupt" / "newer".
 function SaveData.migrate(raw: any, startingCash: number, startingCabins: number): (Profile?, string?)
 	if raw == nil then
 		return SaveData.default(startingCash, startingCabins), nil
@@ -103,13 +109,16 @@ function SaveData.migrate(raw: any, startingCash: number, startingCabins: number
 	profile.counselors = cleanWhole(raw.counselors, 0)
 	profile.activities = cleanStrings(raw.activities)
 	profile.receipts = cleanStrings(raw.receipts)
+	-- Unknown outfit ids (a retired outfit) are dropped; an unknown worn pick goes back to the default.
+	profile.outfits = Outfits.clean(raw.outfits)
+	profile.outfit = if Outfits.get(raw.outfit) then raw.outfit else Outfits.DEFAULT
 	profile.lock = cleanLock(raw.lock)
 	return profile, nil
 end
 
 -- Mutates: a new season. Counts a rebirth and rebuilds everything: the starting cash and cabins, no counselors, no
--- activities (the profile holds no other upgrades). Receipts (Robux purchases) and the lock are kept; game passes are
--- owned on Roblox, not in the profile.
+-- activities (the profile holds no other upgrades). Receipts (Robux purchases), counselor outfits and the worn pick
+-- (cosmetic, never progress) and the lock are kept; game passes are owned on Roblox, not in the profile.
 function SaveData.applyRebirth(profile: Profile, startingCabins: number, startingCash: number)
 	profile.rebirths += 1
 	profile.cash = startingCash
