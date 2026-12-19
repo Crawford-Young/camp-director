@@ -13,6 +13,7 @@ local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Boundary = require(Shared:WaitForChild("Boundary") :: ModuleScript)
 local CamperNames = require(Shared:WaitForChild("CamperNames") :: ModuleScript)
 local Economy = require(Shared:WaitForChild("Economy") :: ModuleScript)
+local Fights = require(Shared:WaitForChild("Fights") :: ModuleScript)
 local Format = require(Shared:WaitForChild("Format") :: ModuleScript)
 local Heightmap = require(Shared:WaitForChild("Heightmap") :: ModuleScript)
 local Lots = require(Shared:WaitForChild("Lots") :: ModuleScript)
@@ -66,6 +67,13 @@ local BAND_DEPTH = 0.2
 local BANNER_POLE = 10
 -- How long a counselor stands at each stop of its beat (Shared.Patrol).
 local COUNSELOR_STAND = { 6, 12 }
+-- Fighters stand this far either side of the fight's centre, shoved out to SHOVE_REACH and back each tick.
+local FIGHT_GAP = 1.5
+local SHOVE_REACH = 2.4
+-- Campers that gather to watch one fight, at most (the nearest).
+local WATCHERS_PER_FIGHT = 6
+-- The "Fight!" sign over a fight: readable from about 150 studs.
+local FIGHT_SIGN_DISTANCE = 160
 local CAMPER_NAMES = {
 	"Ava",
 	"Ben",
@@ -101,7 +109,20 @@ type Site = Sites.Site
 
 -- "straying": walking out to a hideout, still inside the fence, looking like any walker (no marker, flag or penalty);
 -- it turns "missing" once outside (MissingRules.stage).
-type CamperState = "walking" | "activity" | "idle" | "returning" | "straying" | "missing" | "leaving"
+-- "arriving": walking in from the drop-off. "fighting": in a fight (Shared.Fights), held where it stands.
+-- "coolingOff": broken up, standing at the cool-off site until coolLeft runs out. "watching": gathered round a fight.
+type CamperState =
+	"arriving"
+	| "walking"
+	| "activity"
+	| "idle"
+	| "returning"
+	| "straying"
+	| "missing"
+	| "leaving"
+	| "fighting"
+	| "coolingOff"
+	| "watching"
 
 type Camper = {
 	id: string,
@@ -127,6 +148,29 @@ type Camper = {
 	-- again; a spot is free while no camper in the camp holds it.
 	spot: Spots.Spot?,
 	spotSite: string?,
+	-- 0..Fights.MAX (Shared.Fights.step); two low-mood campers near each other fight.
+	mood: number,
+	-- Seconds of cooling off left while "coolingOff".
+	coolLeft: number,
+	-- The fight it is in while "fighting", or gathered round while "watching".
+	fight: Fight?,
+	watches: Fight?,
+}
+
+-- A running fight between campers a and b, centred at (x, z): how long it has run, how long a counselor has stood
+-- near it (Fights.counselorStep), the anchor at its centre carrying its sign, dust and "Break up" prompt, the campers
+-- watching and the counselor sent to it.
+type Fight = {
+	a: Camper,
+	b: Camper,
+	elapsed: number,
+	nearFor: number,
+	x: number,
+	z: number,
+	anchor: BasePart,
+	watchers: { Camper },
+	counselor: Counselor?,
+	shoved: boolean,
 }
 
 -- Anything the walk stepper moves: its body's root part, carried `lift` above the ground along a walk while `moving`.
@@ -142,6 +186,8 @@ type Counselor = {
 	at: string,
 	step: number,
 	standLeft: number,
+	-- The fight it was sent to, off its beat until that fight ends.
+	fight: Fight?,
 }
 
 -- The running camp, owned by the director.
@@ -157,6 +203,7 @@ type Camp = {
 	-- By index, counselor 1 first: kept across structure rebuilds, outside the Dynamic folder.
 	counselors: { Counselor },
 	lastAction: number,
+	fights: { Fight },
 }
 
 -- Every opened player, kept so a visitor can be promoted to director from their own profile.
@@ -632,6 +679,7 @@ end
 local function rescue(camp: Camp, camper: Camper)
 	clearMissing(camper)
 	camper.needs = Needs.restore(camper.needs, MissingRules.RETURN_FLOOR)
+	camper.mood = Fights.calm(camper.mood)
 	-- "returning" skips the boundary check until the camper is back inside the fence.
 	camper.state = "returning"
 	camper.graceLeft = MissingRules.RESCUE_GRACE
@@ -724,7 +772,7 @@ local function spawnCamper(camp: Camp)
 		root = root,
 		lift = lift,
 		needs = Needs.full(),
-		state = "idle",
+		state = "arriving",
 		moving = false,
 		activityId = nil,
 		activityLeft = 0,
@@ -735,14 +783,23 @@ local function spawnCamper(camp: Camp)
 		graceLeft = 0,
 		spot = nil,
 		spotSite = nil,
+		mood = Fights.START,
+		coolLeft = 0,
+		fight = nil,
+		watches = nil,
 	}
 	model:SetAttribute("Missing", false)
+	model:SetAttribute("Mood", camper.mood)
 	setStatus(camper, "Arriving")
 	table.insert(camp.campers, camper)
 	walkTo(camper, ARRIVE_AT, GREEN.id)
 end
 
+-- Takes the camper out of any fight it is in or watches (defined with the fights, below).
+local leaveFight: (camp: Camp, camper: Camper) -> ()
+
 local function removeCamper(camp: Camp, camper: Camper)
+	leaveFight(camp, camper)
 	stopWalking(camper)
 	camper.spot, camper.spotSite = nil, nil
 	camper.model:Destroy()
@@ -781,6 +838,7 @@ end
 local function callBack(camp: Camp, camper: Camper)
 	clearMissing(camper)
 	camper.needs = Needs.restore(camper.needs, MissingRules.RETURN_FLOOR)
+	camper.mood = Fights.calm(camper.mood)
 	camper.graceLeft = MissingRules.RESCUE_GRACE
 	nextStop(camp, camper)
 	notify(camp, `{camper.name} is back at camp`)
@@ -800,6 +858,377 @@ local function stray(camp: Camp, camper: Camper, reason: MissingRules.Reason)
 	directorPrompt(camp, camper, "Call back", "straying", function()
 		callBack(camp, camper)
 	end)
+end
+
+-- Fights (Shared.Fights) -----------------------------------------------------------------------------------------
+
+local fightsFolder: Folder
+
+-- Whatever stops a camper's walk to fight: anything but walking somewhere of its own.
+local BUSY: { [CamperState]: boolean } = {
+	arriving = true,
+	returning = true,
+	straying = true,
+	missing = true,
+	leaving = true,
+	fighting = true,
+	coolingOff = true,
+}
+
+local function setFightState(camper: Camper, state: Fights.FightState?)
+	camper.model:SetAttribute("FightState", state)
+end
+
+-- Ends the fight: its sign, dust and prompt go, its counselor goes back to its beat and its watchers on to their next
+-- stop. The fighters are the caller's to move on; their `fight` is cleared here.
+local function endFight(camp: Camp, fight: Fight)
+	local index = table.find(camp.fights, fight)
+	if index then
+		table.remove(camp.fights, index)
+	end
+	fight.anchor:Destroy()
+	for _, camper in { fight.a, fight.b } do
+		if camper.fight == fight then
+			camper.fight = nil
+			setFightState(camper, nil)
+		end
+	end
+	local counselor = fight.counselor
+	if counselor and counselor.fight == fight then
+		counselor.fight = nil
+		-- Back on its beat: at the next patrol it walks on to its next stop.
+		counselor.standLeft = 0
+		counselor.at = ""
+	end
+	for _, watcher in fight.watchers do
+		if watcher.watches == fight then
+			watcher.watches = nil
+			if watcher.state == "watching" then
+				nextStop(camp, watcher)
+			end
+		end
+	end
+end
+
+-- Sends the camper to a free standing spot at `siteId` to cool off for `seconds`; then it rejoins (tickCamp).
+local function coolOff(camp: Camp, camper: Camper, seconds: number, siteId: string)
+	camper.state = "coolingOff"
+	camper.activityId = nil
+	camper.coolLeft = seconds
+	setFightState(camper, "coolingOff")
+	setStatus(camper, `Cooling off at the {Seasons.siteName(siteId)}`)
+	local spot = activitySpot(camp, camper, siteId)
+	setOff(camper, toSpot(siteId, spot), spot.facing)
+	camper.spot, camper.spotSite = spot, siteId
+end
+
+-- A fight broken up by `by` (a player's name, or a counselor): both calmed and sent to cool off (Fights.breakUp).
+local function breakUpFight(camp: Camp, fight: Fight, by: string)
+	local a, b = fight.a, fight.b
+	local result = Fights.breakUp(a.mood, b.mood)
+	a.mood, b.mood = result.moodA, result.moodB
+	endFight(camp, fight)
+	coolOff(camp, a, result.coolLeft, result.site)
+	coolOff(camp, b, result.coolLeft, result.site)
+	notify(camp, `{by} broke up {a.name} and {b.name}'s fight`)
+end
+
+-- A fight left too long: the stormer (Fights.stormer) strays towards the boundary like any camper (MissingRules),
+-- the other cools off.
+local function stormOff(camp: Camp, fight: Fight)
+	local a, b = fight.a, fight.b
+	local id = Fights.stormer({ id = a.id, mood = a.mood }, { id = b.id, mood = b.mood })
+	local stormer = if id == a.id then a else b
+	local other = if stormer == a then b else a
+	endFight(camp, fight)
+	other.mood = Fights.calm(other.mood)
+	coolOff(camp, other, Fights.COOL_OFF, Fights.COOL_OFF_SITE)
+	setStatus(stormer, "Storming off")
+	stray(camp, stormer, "unhappy")
+	notify(camp, `{stormer.name} stormed off after a fight!`)
+end
+
+-- Steps the walker to (x, z) at the ground height it stands on now, turning to `face` (a fighter on a raised floor
+-- stays on it).
+local function standTo(walker: Walker, x: number, z: number, face: Point)
+	local here = walker.root.Position
+	local y = here.Y - walker.lift
+	local level: Floor = function(_: number, _: number): number?
+		return y
+	end
+	walkAlong(walker, { { x = here.X, z = here.Z }, { x = x, z = z } }, { [1] = level }, face)
+end
+
+-- The fighters face each other across the centre, one shoved back each tick, the other the next.
+local function shove(fight: Fight)
+	local pa, pb = fight.a.root.Position, fight.b.root.Position
+	local dx, dz = pb.X - pa.X, pb.Z - pa.Z
+	local d = math.sqrt(dx * dx + dz * dz)
+	if d < 1e-3 then
+		dx, dz, d = 1, 0, 1
+	end
+	dx, dz = dx / d, dz / d
+	fight.shoved = not fight.shoved
+	local reachA = if fight.shoved then SHOVE_REACH else FIGHT_GAP
+	local reachB = if fight.shoved then FIGHT_GAP else SHOVE_REACH
+	standTo(fight.a, fight.x - dx * reachA, fight.z - dz * reachA, { x = dx, z = dz })
+	standTo(fight.b, fight.x + dx * reachB, fight.z + dz * reachB, { x = -dx, z = -dz })
+end
+
+-- The fight's anchor at its centre: a "Fight!" sign readable from about 150 studs, a dust cloud, and the "Break up"
+-- prompt any player with a role in the camp may use from within reach (checked here too, as in directorPrompt).
+local function fightAnchor(camp: Camp, fight: Fight)
+	local anchor = fight.anchor
+	local sign = Instance.new("BillboardGui")
+	sign.Name = "FightSign"
+	sign.AlwaysOnTop = true
+	-- Studs plus pixels: it grows up close and stays legible far off.
+	sign.Size = UDim2.new(6, 60, 2, 24)
+	sign.StudsOffset = Vector3.new(0, 7, 0)
+	sign.MaxDistance = FIGHT_SIGN_DISTANCE
+	sign.Parent = anchor
+	local label = Instance.new("TextLabel")
+	label.Size = UDim2.fromScale(1, 1)
+	label.BackgroundColor3 = Color3.fromRGB(231, 76, 60)
+	label.TextColor3 = Color3.new(1, 1, 1)
+	label.Font = Enum.Font.FredokaOne
+	label.TextScaled = true
+	label.Text = "Fight!"
+	label.Parent = sign
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(0.3, 0)
+	corner.Parent = label
+
+	local dust = Instance.new("ParticleEmitter")
+	dust.Name = "Dust"
+	dust.Color = ColorSequence.new(Color3.fromRGB(196, 170, 130))
+	dust.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(1, 3) })
+	dust.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.3), NumberSequenceKeypoint.new(1, 1) })
+	dust.Lifetime = NumberRange.new(0.6, 1.2)
+	dust.Speed = NumberRange.new(2, 5)
+	dust.SpreadAngle = Vector2.new(60, 60)
+	dust.Rate = 15
+	dust.Parent = anchor
+
+	local prompt = Instance.new("ProximityPrompt")
+	prompt.ActionText = "Break up"
+	prompt.ObjectText = `{fight.a.name} and {fight.b.name}`
+	prompt.HoldDuration = 0.5
+	prompt.MaxActivationDistance = MissingRules.RESCUE_RANGE
+	prompt.RequiresLineOfSight = false
+	prompt.Parent = anchor
+	prompt.Triggered:Connect(function(by: Player)
+		if running ~= camp or not table.find(camp.fights, fight) or not Plots.canBreakUp(roles, by.UserId) then
+			return
+		end
+		local character = by.Character
+		local hrp = character and character:FindFirstChild("HumanoidRootPart")
+		if
+			hrp
+			and hrp:IsA("BasePart")
+			and MissingRules.canRescue((hrp.Position - anchor.Position).Magnitude, MissingRules.RESCUE_RANGE + 4)
+		then
+			breakUpFight(camp, fight, by.DisplayName)
+			if by ~= camp.player then
+				tell(by, `You broke up {fight.a.name} and {fight.b.name}'s fight`)
+			end
+		end
+	end)
+end
+
+-- Idle and walking campers within WATCH_RADIUS gather round to watch, the nearest first, up to WATCHERS_PER_FIGHT.
+local function gather(camp: Camp, fight: Fight)
+	local room = WATCHERS_PER_FIGHT
+	for _, watcher in fight.watchers do
+		if watcher.watches == fight then
+			room -= 1
+		end
+	end
+	if room <= 0 then
+		return
+	end
+	local near: { { camper: Camper, d: number } } = {}
+	for _, camper in camp.campers do
+		if (camper.state == "idle" or camper.state == "walking") and not camper.watches then
+			local p = camper.root.Position
+			local d = (p.X - fight.x) ^ 2 + (p.Z - fight.z) ^ 2
+			if d <= Fights.WATCH_RADIUS ^ 2 then
+				table.insert(near, { camper = camper, d = d })
+			end
+		end
+	end
+	table.sort(near, function(l, r)
+		return l.d < r.d
+	end)
+	for i = 1, math.min(#near, room) do
+		local camper = near[i].camper
+		local p = camper.root.Position
+		local gx, gz = Fights.gatherAt(fight.x, fight.z, p.X, p.Z)
+		camper.state = "watching"
+		camper.activityId = nil
+		camper.watches = fight
+		setStatus(camper, "Watching a fight")
+		setOff(camper, function(from)
+			return { from, { x = gx, z = gz } }, nil, nil
+		end, { x = fight.x - gx, z = fight.z - gz })
+		table.insert(fight.watchers, camper)
+	end
+end
+
+-- Sends the nearest counselor not already at a fight, when none of the camp's is on its way to this one.
+local function sendCounselor(camp: Camp, fight: Fight)
+	local sent = fight.counselor
+	if sent and table.find(camp.counselors, sent) then
+		return
+	end
+	fight.counselor = nil
+	local best: Counselor? = nil
+	local bestD = math.huge
+	for _, counselor in camp.counselors do
+		if not counselor.fight then
+			local p = counselor.root.Position
+			local d = (p.X - fight.x) ^ 2 + (p.Z - fight.z) ^ 2
+			if d < bestD then
+				best, bestD = counselor, d
+			end
+		end
+	end
+	if best then
+		best.fight = fight
+		fight.counselor = best
+		local p = best.root.Position
+		local gx, gz = Fights.gatherAt(fight.x, fight.z, p.X, p.Z)
+		walkTo(best, { x = gx, z = gz })
+	end
+end
+
+-- Campers `a` and `b` start fighting: both stop where they are and square up at their midpoint, the sign, dust and
+-- prompt go up, watchers gather and the nearest free counselor heads over.
+local function startFight(camp: Camp, a: Camper, b: Camper)
+	local pa, pb = a.root.Position, b.root.Position
+	local x, z = (pa.X + pb.X) / 2, (pa.Z + pb.Z) / 2
+	local anchor = CampBuilder.part({
+		size = Vector3.new(1, 1, 1),
+		cframe = CFrame.new(CampBuilder.ground({ x = x, z = z }, 0.5)),
+		color = Color3.new(1, 1, 1),
+		collide = false,
+		transparency = 1,
+		name = `Fight {a.name} {b.name}`,
+	}, fightsFolder)
+	local fight: Fight = {
+		a = a,
+		b = b,
+		elapsed = 0,
+		nearFor = 0,
+		x = x,
+		z = z,
+		anchor = anchor,
+		watchers = {},
+		counselor = nil,
+		shoved = false,
+	}
+	table.insert(camp.fights, fight)
+	for _, camper in { a, b } do
+		local other = if camper == a then b else a
+		local watched = camper.watches
+		if watched then
+			camper.watches = nil
+			local index = table.find(watched.watchers, camper)
+			if index then
+				table.remove(watched.watchers, index)
+			end
+		end
+		stopWalking(camper)
+		camper.state = "fighting"
+		camper.activityId = nil
+		camper.fight = fight
+		setFightState(camper, "fighting")
+		setStatus(camper, `Squaring up to {other.name}`)
+	end
+	shove(fight)
+	fightAnchor(camp, fight)
+	gather(camp, fight)
+	sendCounselor(camp, fight)
+	notify(camp, `{a.name} and {b.name} are fighting!`)
+end
+
+leaveFight = function(camp: Camp, camper: Camper)
+	local watched = camper.watches
+	if watched then
+		camper.watches = nil
+		local index = table.find(watched.watchers, camper)
+		if index then
+			table.remove(watched.watchers, index)
+		end
+	end
+	local fight = camper.fight
+	if fight then
+		local other = if fight.a == camper then fight.b else fight.a
+		endFight(camp, fight)
+		if other.state == "fighting" then
+			other.mood = Fights.calm(other.mood)
+			nextStop(camp, other)
+		end
+	end
+end
+
+-- Starts at most one fight a tick: the pair Fights.pair picks among the free campers, within the camp's cap.
+local function pairUp(camp: Camp)
+	local records: { Fights.Camper } = {}
+	local byId: { [string]: Camper } = {}
+	for _, camper in camp.campers do
+		local p = camper.root.Position
+		table.insert(
+			records,
+			{ id = camper.id, x = p.X, z = p.Z, mood = camper.mood, busy = BUSY[camper.state] == true }
+		)
+		byId[camper.id] = camper
+	end
+	local idA, idB = Fights.pair(records, #camp.fights)
+	if idA and idB then
+		startFight(camp, byId[idA], byId[idB])
+	end
+end
+
+-- Runs every fight `dt` on: a counselor near long enough breaks it up, one left to STORM_OFF_AT ends with a camper
+-- storming off; otherwise the fighters shove, watchers gather and a counselor is on its way. Returns the stars the
+-- running fights cost (Fights.penalty, summed).
+local function tickFights(camp: Camp, dt: number): number
+	local counselors: { Point } = {}
+	for _, counselor in camp.counselors do
+		table.insert(counselors, { x = counselor.root.Position.X, z = counselor.root.Position.Z })
+	end
+	for i = #camp.fights, 1, -1 do
+		local fight = camp.fights[i]
+		fight.elapsed += dt
+		local broken
+		fight.nearFor, broken = Fights.counselorStep(fight.nearFor, dt, { x = fight.x, z = fight.z }, counselors)
+		if broken then
+			breakUpFight(camp, fight, "A counselor")
+		elseif Fights.stage(fight.elapsed) == "stormOff" then
+			stormOff(camp, fight)
+		else
+			shove(fight)
+			gather(camp, fight)
+			sendCounselor(camp, fight)
+		end
+	end
+	local penalty = 0
+	for _, fight in camp.fights do
+		penalty += Fights.penalty(fight.elapsed)
+	end
+	return penalty
+end
+
+-- The camper's mood `dt` on (Fights.step), shown on its model; Studio only, a DebugMood = n attribute sets it first.
+local function stepMood(camper: Camper, dt: number, conditions: Fights.Conditions)
+	local forced = camper.model:GetAttribute("DebugMood")
+	if type(forced) == "number" and RunService:IsStudio() then
+		camper.model:SetAttribute("DebugMood", nil)
+		camper.mood = math.clamp(forced, 0, Fights.MAX)
+	end
+	camper.mood = Fights.step(camper.mood, dt, conditions)
+	camper.model:SetAttribute("Mood", math.round(camper.mood * 100) / 100)
 end
 
 -- Camp structures ----------------------------------------------------------------------------
@@ -1013,7 +1442,16 @@ local function makeCounselor(index: number, outfit: string): Counselor
 	local green = Routes.stop(GREEN.id)
 	model:PivotTo(standAt(green.x, green.z, lift))
 	model.Parent = campModel:FindFirstChild("Counselors")
-	return { model = model, root = root, lift = lift, moving = false, at = GREEN.id, step = 0, standLeft = 0 }
+	return {
+		model = model,
+		root = root,
+		lift = lift,
+		moving = false,
+		at = GREEN.id,
+		step = 0,
+		standLeft = 0,
+		fight = nil,
+	}
 end
 
 local function dismissCounselor(counselor: Counselor)
@@ -1083,12 +1521,13 @@ local function dressCounselors(camp: Camp)
 	showOutfits(camp)
 end
 
--- Each counselor that has stood its time at a stop walks the trails to the next stop of its beat.
+-- Each counselor that has stood its time at a stop walks the trails to the next stop of its beat; one sent to a fight
+-- stays there until it ends.
 local function patrol(camp: Camp, dt: number)
 	local open = openSites(camp.profile)
 	local total = #camp.counselors
 	for index, counselor in camp.counselors do
-		if not counselor.moving then
+		if not counselor.moving and not counselor.fight then
 			counselor.standLeft -= dt
 			if counselor.standLeft <= 0 then
 				local beat = Patrol.beat(index, total, open)
@@ -1350,6 +1789,11 @@ local function tickCamp(camp: Camp, dt: number)
 		end
 	end
 	local watched = MissingRules.supervised(order, MissingRules.slots(counselorCount(camp), config.counselorSupervises))
+	-- Campers near a running fight lose mood watching it (Fights.watching).
+	local centres: { Point } = {}
+	for _, fight in camp.fights do
+		table.insert(centres, { x = fight.x, z = fight.z })
+	end
 
 	local present, missing, happiness = 0, 0, 0
 	for i = #camp.campers, 1, -1 do
@@ -1370,6 +1814,27 @@ local function tickCamp(camp: Camp, dt: number)
 				present += 1
 				happiness += Needs.happiness(camper.needs)
 			end
+		elseif camper.state == "fighting" or camper.state == "coolingOff" then
+			-- Held by its fight or its cool-off: no next stop, no wandering off, no going home until it is over.
+			local at = camper.root.Position
+			camper.needs = Needs.drain(camper.needs, dt, nil)
+			stepMood(camper, dt, {
+				at = nil,
+				bored = false,
+				hungry = Fights.isHungry(camper.needs),
+				supervised = watched[camper.id] == true,
+				watching = Fights.watching(at.X, at.Z, centres),
+			})
+			present += 1
+			happiness += Needs.happiness(camper.needs)
+			if camper.state == "coolingOff" then
+				camper.coolLeft -= dt
+				if camper.coolLeft <= 0 then
+					camper.coolLeft = 0
+					setFightState(camper, nil)
+					nextStop(camp, camper)
+				end
+			end
 		else
 			local supervised = watched[camper.id] == true
 			local activity = if camper.state == "activity" and camper.activityId
@@ -1382,6 +1847,15 @@ local function tickCamp(camp: Camp, dt: number)
 			if supervised and Needs.isDepleted(camper.needs) then
 				camper.needs = Needs.restore(camper.needs, MissingRules.RETURN_FLOOR)
 			end
+			local at = camper.root.Position
+			stepMood(camper, dt, {
+				at = if activity then activity.need else nil,
+				-- "Bored: nothing to do" (nextStop found no activity to go to).
+				bored = camper.state == "idle" and camper.activityId == nil,
+				hungry = Fights.isHungry(camper.needs),
+				supervised = supervised,
+				watching = Fights.watching(at.X, at.Z, centres),
+			})
 
 			local returning = camper.state == "returning"
 			if returning and not camper.moving then
@@ -1434,14 +1908,18 @@ local function tickCamp(camp: Camp, dt: number)
 					if camper.activityLeft <= 0 then
 						nextStop(camp, camper)
 					end
-				elseif camper.state == "idle" and not camper.moving then
+				elseif (camper.state == "idle" or camper.state == "arriving") and not camper.moving then
 					nextStop(camp, camper)
 				end
 			end
 		end
 	end
 
+	local penalty = tickFights(camp, dt)
+	pairUp(camp)
+
 	camp.stars = Rating.stars({
+		penalty = penalty,
 		happiness = if present > 0 then happiness / present else 1,
 		present = present,
 		missing = missing,
@@ -1550,6 +2028,7 @@ local function startCamp(player: Player, member: Member)
 		rng = Random.new(),
 		counselors = {},
 		lastAction = 0,
+		fights = {},
 	}
 	running = camp
 	refreshStructures(camp)
@@ -1720,6 +2199,10 @@ function CampService.start()
 	local counselorFolder = Instance.new("Folder")
 	counselorFolder.Name = "Counselors"
 	counselorFolder.Parent = campModel
+	-- Each running fight's anchor (its sign, dust and prompt), outside Dynamic and Campers.
+	fightsFolder = Instance.new("Folder")
+	fightsFolder.Name = "Fights"
+	fightsFolder.Parent = campModel
 	showSites(nil)
 	buildOutfitPreviews()
 
