@@ -81,7 +81,8 @@ local SIGN_HEIGHT = 5
 
 -- A lamp post's lantern light this far under the top of its 12-tall mesh, and how far it reaches.
 local LANTERN_DROP = 1.5
-local LANTERN_RANGE = 24
+local LANTERN_RANGE = 28
+local LANTERN_BRIGHTNESS = 1.5
 
 export type PartProps = {
 	size: Vector3,
@@ -117,7 +118,7 @@ function CampBuilder.label(text: string, parent: BasePart, offset: number, size:
 	local gui = Instance.new("BillboardGui")
 	gui.Size = UDim2.fromOffset(width or 220, size or 40)
 	gui.StudsOffset = Vector3.new(0, offset, 0)
-	gui.MaxDistance = 120
+	gui.MaxDistance = 85
 	gui.Parent = parent
 	local textLabel = Instance.new("TextLabel")
 	textLabel.Size = UDim2.fromScale(1, 1)
@@ -513,7 +514,8 @@ local function campfireRing(site: Site, parent: Instance)
 	local light = Instance.new("PointLight")
 	light.Color = FIRE
 	light.Range = 40
-	light.Brightness = 1
+	light.Brightness = 2.6
+	light.Shadows = false
 	light.Parent = glow
 	CampBuilder.label(site.name, glow, 3)
 end
@@ -638,6 +640,18 @@ local function waterfront(site: Site, parent: Instance)
 			local color = WATERFRONT_PAINT[q.name] or PLANK
 			local material = if color == PLANK then Enum.Material.WoodPlanks else Enum.Material.SmoothPlastic
 			part = block(parent, q.name, size, cframe, color, material, q.solid)
+			if q.name == "Blob" then
+				local art = WorldArt.WATERFRONT.waterBlob
+				Art.mesh(
+					parent,
+					"BlobMesh",
+					art.meshId,
+					art.textureId,
+					Vector3.new(q.sz, q.sy, q.sx),
+					cframe * CFrame.Angles(0, math.pi / 2, 0),
+					part
+				)
+			end
 		end
 		if q.deck and (labelled == nil or q.cy > labelled.Position.Y) then
 			labelled = part
@@ -942,6 +956,46 @@ local function flight(parent: Instance, s: Segment, index: number)
 	model.Parent = parent
 end
 
+-- A flat plank landing wherever two or more stairs flights share an endpoint, bridging V-troughs like staircase C's
+-- bend at (96, -222).
+local function junctionLandings(parent: Instance)
+	local counts: { [string]: { x: number, z: number, width: number, n: number } } = {}
+	for _, s in Paths.BUILT do
+		if s.kind == "stairs" then
+			for _, p in { s.a, s.b } do
+				local key = `{math.round(p.x * 10)},{math.round(p.z * 10)}`
+				local entry = counts[key]
+				if entry then
+					entry.n += 1
+					entry.width = math.max(entry.width, s.width)
+				else
+					counts[key] = { x = p.x, z = p.z, width = s.width, n = 1 }
+				end
+			end
+		end
+	end
+	for _, entry in counts do
+		if entry.n >= 2 then
+			local pad = entry.width + 2
+			local top = Heightmap.height(entry.x, entry.z)
+			local low = groundUnder(entry.x, entry.z, pad / 2, pad / 2)
+			local bottom = low - 1
+			block(
+				parent,
+				"JunctionLanding",
+				Vector3.new(pad, top - bottom, pad),
+				CFrame.new(entry.x, (top + bottom) / 2, entry.z),
+				PLANK,
+				Enum.Material.WoodPlanks
+			)
+			TerrainBuilder.clear(
+				CFrame.new(entry.x, top + CARVE_HEIGHT / 2, entry.z),
+				Vector3.new(pad, CARVE_HEIGHT, pad)
+			)
+		end
+	end
+end
+
 -- The built network's flights (Paths.BUILT's stairs legs): every other leg is painted into the terrain by
 -- TerrainBuilder, and a wet run is carried by a bridge site's deck.
 local function buildPaths(parent: Instance)
@@ -952,6 +1006,7 @@ local function buildPaths(parent: Instance)
 			flight(folder, s, index)
 		end
 	end
+	junctionLandings(folder)
 	folder.Parent = parent
 end
 
@@ -1022,7 +1077,7 @@ local function buildProps(parent: Instance)
 			local light = Instance.new("PointLight")
 			light.Color = LAMP
 			light.Range = LANTERN_RANGE
-			light.Brightness = 1
+			light.Brightness = LANTERN_BRIGHTNESS
 			light.Enabled = false
 			CollectionService:AddTag(light, "TrailLamp")
 			light.Parent = lantern
@@ -1049,10 +1104,17 @@ local function buildSpawn(parent: Instance)
 	local spawn = Instance.new("SpawnLocation")
 	spawn.Name = "CampSpawn"
 	spawn.Anchored = true
+	spawn.CanCollide = false
+	spawn.Transparency = 1
 	spawn.Size = Vector3.new(8, 1, 8)
 	local _, high = groundUnder(Sites.SPAWN.x, Sites.SPAWN.z, 4, 4)
 	spawn.CFrame = CFrame.new(Sites.SPAWN.x, high + 0.5, Sites.SPAWN.z)
 	spawn.Neutral = true
+	for _, child in spawn:GetChildren() do
+		if child:IsA("Decal") then
+			child:Destroy()
+		end
+	end
 	spawn.Parent = parent
 end
 
