@@ -13,6 +13,7 @@ local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Boundary = require(Shared:WaitForChild("Boundary") :: ModuleScript)
 local Decor = require(Shared:WaitForChild("Decor") :: ModuleScript)
 local Economy = require(Shared:WaitForChild("Economy") :: ModuleScript)
+local Entrance = require(Shared:WaitForChild("Entrance") :: ModuleScript)
 local Furniture = require(Shared:WaitForChild("Furniture") :: ModuleScript)
 local Greybox = require(Shared:WaitForChild("Greybox") :: ModuleScript)
 local Heightmap = require(Shared:WaitForChild("Heightmap") :: ModuleScript)
@@ -49,6 +50,8 @@ type Segment = { kind: string, a: Point, b: Point, width: number }
 type Building = { width: number, depth: number, ceiling: number, door: string?, open: boolean? }
 
 local WOOD = Color3.fromRGB(120, 81, 45)
+local CEDAR = Color3.fromRGB(148, 98, 56)
+local LOG_END = Color3.fromRGB(184, 140, 92)
 local PLANK = Color3.fromRGB(168, 124, 80)
 local FLOOR = Color3.fromRGB(150, 98, 56) -- a warm oak floor
 local WALL = Color3.fromRGB(124, 84, 52) -- warm brown log walls and gables
@@ -58,8 +61,14 @@ local LAMP = Color3.fromRGB(255, 214, 160)
 local FLOOR_CUT = 3 -- studs of terrain cut away below a shell floor's top
 local ROOF = Color3.fromRGB(58, 94, 62) -- forest-green shingles
 local STONE = Color3.fromRGB(128, 128, 122)
+local STONE_CAP = Color3.fromRGB(186, 184, 176)
+local IRON = Color3.fromRGB(48, 50, 54)
 local PAINT = Color3.fromRGB(240, 240, 232)
 local GRAVEL = Color3.fromRGB(150, 140, 124)
+local DROP_OFF_PAD = Color3.fromRGB(78, 82, 88)
+local AMBER = Color3.fromRGB(238, 192, 72)
+local SIGN_CREAM = Color3.fromRGB(252, 242, 220)
+local SIGN_STROKE = Color3.fromRGB(48, 28, 12)
 local TOY = Color3.fromRGB(245, 200, 60)
 local FIRE = Color3.fromRGB(255, 140, 60)
 
@@ -68,11 +77,6 @@ local RAIL_HEIGHT = 3.5
 local FENCE_SPAN = 20
 local FENCE_HEIGHT = 3
 local CARVE_HEIGHT = 12 -- terrain headroom cleared above every stairs tread and landing
-
--- The entrance arch spans the 24-stud county road with room for #12's cars: 28 wide and 17 tall clear.
-local ARCH_CLEAR_WIDTH = 28
-local ARCH_CLEAR_HEIGHT = 17
-local ARCH_POST = 2
 
 -- An empty lot: its pad outlined by a line LOT_LINE.X wide and .Y thick just above the pad, and a sign post
 -- SIGN_HEIGHT tall.
@@ -114,12 +118,19 @@ function CampBuilder.part(props: PartProps, parent: Instance): Part
 end
 
 -- A billboard over `parent`, `offset` studs up, `size` pixels tall and 220 wide; given a `width`, that wide and its
--- text wrapped (several lines).
-function CampBuilder.label(text: string, parent: BasePart, offset: number, size: number?, width: number?): TextLabel
+-- text wrapped (several lines). It shows within `maxDistance` studs.
+function CampBuilder.label(
+	text: string,
+	parent: BasePart,
+	offset: number,
+	size: number?,
+	width: number?,
+	maxDistance: number?
+): TextLabel
 	local gui = Instance.new("BillboardGui")
 	gui.Size = UDim2.fromOffset(width or 220, size or 40)
 	gui.StudsOffset = Vector3.new(0, offset, 0)
-	gui.MaxDistance = 85
+	gui.MaxDistance = maxDistance or 85
 	gui.Parent = parent
 	local textLabel = Instance.new("TextLabel")
 	textLabel.Size = UDim2.fromScale(1, 1)
@@ -307,13 +318,13 @@ end
 -- A walk-in one is dressed as a log building (Greybox.exterior, `extras` its chimney and porch).
 local function building(
 	parent: Instance,
-	label: string,
+	label: string?,
 	spec: Building,
 	x: number,
 	z: number,
 	yaw: number,
 	furniture: { Furniture.Piece }?,
-	extras: { chimney: boolean?, porch: boolean? }?
+	extras: { chimney: boolean?, porch: boolean?, foundationMaterial: Enum.Material? }?
 )
 	local wall = Scale.WALL
 	local footW = if spec.open then spec.width else spec.width + 2 * wall
@@ -362,10 +373,12 @@ local function building(
 			Vector3.new(footW, top - bottom, footD),
 			origin.Rotation + Vector3.new(x, (top + bottom) / 2, z),
 			STONE,
-			Enum.Material.Slate
+			(extras and extras.foundationMaterial) or Enum.Material.Slate
 		)
 	end
-	CampBuilder.label(label, parts.Roof, labelOver)
+	if label ~= nil then
+		CampBuilder.label(label, parts.Roof, labelOver)
+	end
 end
 
 -- A Decor prop's WorldArt.PROPS mesh standing on the ground at its spot, turned by its yaw, in `parent` once it has
@@ -379,53 +392,453 @@ end
 
 -- Sites -----------------------------------------------------------------------------------------------------------
 
--- The arch over the county road and the gatehouse booth just east of it, its door facing the road.
-local function entranceArch(site: Site, parent: Instance)
-	local y = Heightmap.height(site.x, site.z)
-	local beamBottom = y + ARCH_CLEAR_HEIGHT
-	local postX = ARCH_CLEAR_WIDTH / 2 + ARCH_POST / 2
-	for _, side in { -1, 1 } do
-		post(parent, "ArchPost", site.x + side * postX, site.z, beamBottom + ARCH_POST, ARCH_POST, WOOD)
+local function entranceStyle(role: Entrance.Role): (Color3, Enum.Material)
+	if role == "stone" then
+		return STONE, Enum.Material.Cobblestone
+	elseif role == "stoneCap" then
+		return STONE_CAP, Enum.Material.Concrete
+	elseif role == "log" then
+		return CEDAR, Enum.Material.Wood
+	elseif role == "logEnd" then
+		return LOG_END, Enum.Material.Wood
+	elseif role == "roof" then
+		return ROOF, Enum.Material.RoofShingles
+	elseif role == "trim" then
+		return CORNER, Enum.Material.Wood
+	elseif role == "wall" then
+		return WALL, Enum.Material.Wood
 	end
-	block(
-		parent,
-		"ArchBeam",
-		Vector3.new(ARCH_CLEAR_WIDTH + 4 * ARCH_POST, ARCH_POST, ARCH_POST),
-		CFrame.new(site.x, beamBottom + ARCH_POST / 2, site.z),
-		WOOD,
-		Enum.Material.Wood
-	)
-	local booth: Building = Scale.BUILDINGS.gatehouse
-	local boothX = site.x + postX + ARCH_POST / 2 + 5 + booth.depth / 2 + Scale.WALL
-	-- No porch: the booth's door wall stands 5 from the arch post, so its 6-wide doorway is clear to walk out of.
-	building(parent, "Gatehouse", booth, boothX, site.z, math.pi / 2, nil, { porch = false })
+	return IRON, Enum.Material.Metal
 end
 
--- The owner sign stands on the arch's beam, facing arriving cars. CampService finds Camp.Sign's OwnerLabel.
+local function placeEntrancePiece(parent: Instance, p: Entrance.Piece, origin: CFrame): Part
+	local color, material = entranceStyle(p.role)
+	if p.kind == "cylinder" and p.from and p.to and p.diameter then
+		local a = Vector3.new(p.from.x, p.from.y, p.from.z)
+		local b = Vector3.new(p.to.x, p.to.y, p.to.z)
+		local len = (b - a).Magnitude
+		-- Roblox cylinder length runs along local X; align +X from a to b.
+		local cf = origin * CFrame.lookAt((a + b) / 2, b) * CFrame.Angles(0, math.pi / 2, 0)
+		return CampBuilder.part({
+			size = Vector3.new(len, p.diameter, p.diameter),
+			cframe = cf,
+			color = color,
+			material = material,
+			shape = Enum.PartType.Cylinder,
+			name = p.name,
+		}, parent)
+	end
+	local cf = origin * CFrame.new(p.cx, p.cy, p.cz) * CFrame.Angles(p.rx or 0, p.ry or 0, p.rz or 0)
+	if p.kind == "wedge" then
+		local w = Instance.new("WedgePart")
+		w.Anchored = true
+		w.Size = Vector3.new(p.sx, p.sy, p.sz)
+		w.CFrame = cf
+		w.Color = color
+		w.Material = material
+		w.TopSurface = Enum.SurfaceType.Smooth
+		w.BottomSurface = Enum.SurfaceType.Smooth
+		w.Name = p.name
+		w.Parent = parent
+		return w :: any
+	end
+	return block(parent, p.name, Vector3.new(p.sx, p.sy, p.sz), cf, color, material)
+end
+
+local function surfaceLabel(
+	parent: BasePart,
+	guiName: string,
+	labelName: string,
+	text: string,
+	face: Enum.NormalId,
+	pixelsPerStud: number,
+	maxDistance: number,
+	padX: number,
+	padY: number
+): TextLabel
+	local gui = Instance.new("SurfaceGui")
+	gui.Name = guiName
+	gui.Face = face
+	gui.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
+	gui.PixelsPerStud = pixelsPerStud
+	gui.LightInfluence = 0.25
+	gui.MaxDistance = maxDistance
+	gui.Parent = parent
+
+	local textLabel = Instance.new("TextLabel")
+	textLabel.Name = labelName
+	textLabel.Size = UDim2.fromScale(1, 1)
+	textLabel.BackgroundTransparency = 1
+	textLabel.Font = Enum.Font.FredokaOne
+	textLabel.TextScaled = true
+	textLabel.TextColor3 = SIGN_CREAM
+	textLabel.TextStrokeColor3 = SIGN_STROKE
+	textLabel.TextStrokeTransparency = 0.1
+	textLabel.Text = text
+	textLabel.Parent = gui
+
+	local padding = Instance.new("UIPadding")
+	padding.PaddingLeft = UDim.new(padX, 0)
+	padding.PaddingRight = UDim.new(padX, 0)
+	padding.PaddingTop = UDim.new(padY, 0)
+	padding.PaddingBottom = UDim.new(padY, 0)
+	padding.Parent = textLabel
+
+	return textLabel
+end
+
+-- Diegetic wooden plaque with dark trim and crisp carved text facing `face`.
+local function woodPlaque(
+	parent: Instance,
+	name: string,
+	text: string,
+	size: Vector3,
+	cframe: CFrame,
+	face: Enum.NormalId
+): Part
+	block(parent, `{name}Trim`, size + Vector3.new(0.35, 0.25, -0.06), cframe, CORNER, Enum.Material.Wood, false)
+	local board = block(parent, name, size, cframe, CEDAR, Enum.Material.Wood, false)
+	surfaceLabel(board, `{name}Gui`, "Text", text, face, 45, 160, 0.06, 0.10)
+	return board
+end
+
+-- Warm iron-and-glass lantern hung from a bracket at `origin`.
+local function pierLantern(
+	parent: Instance,
+	name: string,
+	mount: Vector3,
+	outDir: Vector3,
+	brightness: number,
+	range: number
+)
+	local tip = mount + outDir * 0.9
+	bar(parent, `{name}Arm`, mount, tip, 0.18, 0.18, IRON, Enum.Material.Metal, false)
+	block(
+		parent,
+		`{name}Cap`,
+		Vector3.new(0.95, 0.2, 0.95),
+		CFrame.new(tip + Vector3.new(0, -0.25, 0)),
+		IRON,
+		Enum.Material.Metal,
+		false
+	)
+	local bulb = CampBuilder.part({
+		size = Vector3.new(0.65, 0.85, 0.65),
+		cframe = CFrame.new(tip + Vector3.new(0, -0.75, 0)),
+		color = LAMP,
+		material = Enum.Material.Neon,
+		collide = false,
+		name = name,
+	}, parent)
+	block(
+		parent,
+		`{name}Base`,
+		Vector3.new(0.85, 0.16, 0.85),
+		CFrame.new(tip + Vector3.new(0, -1.25, 0)),
+		IRON,
+		Enum.Material.Metal,
+		false
+	)
+	local light = Instance.new("PointLight")
+	light.Color = LAMP
+	light.Brightness = brightness
+	light.Range = range
+	light.Shadows = false
+	light.Parent = bulb
+end
+
+-- Split-rail west connector bridging the arch pier straight to the boundary fence post at (-29, 222).
+local function buildWestWing(parent: Instance)
+	local a, b = Entrance.WEST_WING[1], Entrance.WEST_WING[2]
+	local spans = 2
+	for k = 0, spans do
+		local t = k / spans
+		local x, z = a.x + (b.x - a.x) * t, a.z + (b.z - a.z) * t
+		local y = Heightmap.height(x, z)
+		local bottom = y - 1.5
+		local top = y + FENCE_HEIGHT + 0.2
+		block(
+			parent,
+			"WestWingPost",
+			Vector3.new(0.75, top - bottom, 0.75),
+			CFrame.new(x, (top + bottom) / 2, z),
+			WOOD,
+			Enum.Material.Wood,
+			false
+		)
+	end
+	for k = 0, spans - 1 do
+		local t0, t1 = k / spans, (k + 1) / spans
+		local x0, z0 = a.x + (b.x - a.x) * t0, a.z + (b.z - a.z) * t0
+		local x1, z1 = a.x + (b.x - a.x) * t1, a.z + (b.z - a.z) * t1
+		local y0, y1 = Heightmap.height(x0, z0), Heightmap.height(x1, z1)
+		for _, railY in { 1.3, 2.6 } do
+			bar(
+				parent,
+				"WestWingRail",
+				Vector3.new(x0, y0 + railY, z0),
+				Vector3.new(x1, y1 + railY, z1),
+				0.4,
+				0.4,
+				WOOD,
+				Enum.Material.Wood,
+				false
+			)
+		end
+	end
+end
+
+-- Low stone planter ring, mulch bed, accent rocks, and central timber lantern inside the drop-off loop.
+local function buildIsland(parent: Instance)
+	local island = Instance.new("Model")
+	island.Name = "DropOffIsland"
+	local cx, cz, r = Entrance.ISLAND.x, Entrance.ISLAND.z, Entrance.ISLAND.radius
+	local y = Heightmap.height(cx, cz)
+	local sides = 12
+	for i = 0, sides - 1 do
+		local a0 = 2 * math.pi * i / sides
+		local a1 = 2 * math.pi * (i + 1) / sides
+		local p0 = Vector2.new(cx + r * math.cos(a0), cz + r * math.sin(a0))
+		local p1 = Vector2.new(cx + r * math.cos(a1), cz + r * math.sin(a1))
+		local mid = (p0 + p1) / 2
+		local my = Heightmap.height(mid.X, mid.Y)
+		local segLen = (p1 - p0).Magnitude + 0.35
+		local top = my + 1.3
+		local bottom = my - 1.5
+		local cf =
+			CFrame.lookAt(Vector3.new(mid.X, (top + bottom) / 2, mid.Y), Vector3.new(p1.X, (top + bottom) / 2, p1.Y))
+		block(island, "IslandCurb", Vector3.new(1.0, top - bottom, segLen), cf, STONE, Enum.Material.Cobblestone)
+	end
+	local mulchTop = y + 0.85
+	local mulchBottom = y - 1.4
+	CampBuilder.part({
+		size = Vector3.new(mulchTop - mulchBottom, r * 2 - 0.8, r * 2 - 0.8),
+		cframe = CFrame.new(cx, (mulchTop + mulchBottom) / 2, cz) * UPRIGHT,
+		color = Color3.fromRGB(112, 84, 58),
+		material = Enum.Material.Ground,
+		shape = Enum.PartType.Cylinder,
+		name = "IslandMulch",
+	}, island)
+	for i, off in
+		{
+			{ -0.34 * r, -0.24 * r, 1.3, 0.95, 1.15 },
+			{ 0.36 * r, 0.16 * r, 1.15, 0.85, 1.05 },
+			{ -0.14 * r, 0.36 * r, 1.05, 0.75, 0.95 },
+		}
+	do
+		local rx, rz = cx + off[1], cz + off[2]
+		local ry = mulchTop + off[4] * 0.35
+		block(
+			island,
+			`IslandRock{i}`,
+			Vector3.new(off[3], off[4], off[5]),
+			CFrame.new(rx, ry, rz) * CFrame.Angles(0, i * 0.9, 0),
+			STONE,
+			Enum.Material.Rock
+		)
+	end
+	local poleBottom = y - 1.0
+	local poleTop = y + 7.5
+	block(
+		island,
+		"IslandLampPost",
+		Vector3.new(0.85, poleTop - poleBottom, 0.85),
+		CFrame.new(cx, (poleTop + poleBottom) / 2, cz),
+		CEDAR,
+		Enum.Material.Wood
+	)
+	pierLantern(island, "IslandLantern", Vector3.new(cx, poleTop - 0.2, cz), Vector3.new(0, 0, 1), 1.1, 24)
+	island.Parent = parent
+end
+
+-- River-stone-and-timber entrance arch, matching gatehouse booth, west wing fence, and drop-off island.
+local function entranceArch(site: Site, parent: Instance)
+	local y = Heightmap.height(site.x, site.z)
+	local origin = CFrame.new(site.x, y, site.z)
+	for _, p in Entrance.archParts() do
+		placeEntrancePiece(parent, p, origin)
+	end
+	for _, side in { -1, 1 } do
+		local tag = if side < 0 then "West" else "East"
+		local mount = origin * Vector3.new(side * Entrance.PIER_X, 11.0, 1.15)
+		pierLantern(parent, `{tag}PierLantern`, mount, Vector3.new(0, 0, 1), 1.2, 26)
+	end
+
+	local booth: Building = Scale.BUILDINGS.gatehouse
+	local boothX = Entrance.GATEHOUSE_X
+	-- No porch and no floating billboard: diegetic wood plaques label the gatehouse cleanly on both faces.
+	building(parent, nil, booth, boothX, site.z, math.pi / 2, nil, {
+		porch = false,
+		foundationMaterial = Enum.Material.Cobblestone,
+	})
+	local _, floorY =
+		groundUnder(boothX, site.z, (booth.depth + 2 * Scale.WALL) / 2, (booth.width + 2 * Scale.WALL) / 2)
+	local southWallZ = site.z + booth.width / 2 + Scale.WALL
+	-- Check-in counter ledge + angled brackets under the +Z window facing arriving cars.
+	block(
+		parent,
+		"GatehouseCounter",
+		Vector3.new(5.2, 0.35, 1.5),
+		CFrame.new(boothX, floorY + 4.0 - 0.175, southWallZ + 0.75),
+		PLANK,
+		Enum.Material.WoodPlanks
+	)
+	for _, dx in { -1.9, 1.9 } do
+		bar(
+			parent,
+			"CounterBracket",
+			Vector3.new(boothX + dx, floorY + 2.8, southWallZ),
+			Vector3.new(boothX + dx, floorY + 3.7, southWallZ + 1.2),
+			0.35,
+			0.35,
+			WOOD,
+			Enum.Material.Wood
+		)
+	end
+	-- Diegetic plaques above the +Z County Road window and the -X doorway.
+	woodPlaque(
+		parent,
+		"GatehouseSignFront",
+		"Gatehouse",
+		Vector3.new(5.8, 1.3, 0.25),
+		CFrame.new(boothX, floorY + 9.4, southWallZ + 0.15),
+		Enum.NormalId.Back
+	)
+	local doorWallX = boothX - (booth.depth / 2 + Scale.WALL)
+	woodPlaque(
+		parent,
+		"GatehouseSignDoor",
+		"Gatehouse",
+		Vector3.new(5.8, 1.3, 0.25),
+		CFrame.new(doorWallX - 0.15, floorY + 10.4, site.z) * CFrame.Angles(0, -math.pi / 2, 0),
+		Enum.NormalId.Back
+	)
+	-- Grounded timber threshold step outside the -X doorway when ground sits below the floor slab.
+	local stepX = doorWallX - 1.2
+	local stepGround = Heightmap.height(stepX, site.z)
+	if stepGround < floorY - 0.35 then
+		local stepTop = floorY - 0.45
+		local stepBottom = stepGround - 1.0
+		block(
+			parent,
+			"GatehouseStep",
+			Vector3.new(2.2, stepTop - stepBottom, 6.2),
+			CFrame.new(stepX, (stepTop + stepBottom) / 2, site.z),
+			PLANK,
+			Enum.Material.WoodPlanks
+		)
+	end
+
+	buildWestWing(parent)
+	buildIsland(parent)
+end
+
+-- The carved owner signboard suspended between the arch crossbeams. CampService finds Camp.Sign's OwnerLabel.
 local function buildSign(parent: Instance)
 	local sign = Instance.new("Model")
 	sign.Name = "Sign"
-	local beamTop = Heightmap.height(Sites.GATE.x, Sites.GATE.z) + ARCH_CLEAR_HEIGHT + ARCH_POST
-	local board = block(
-		sign,
-		"Board",
-		Vector3.new(22, 4, 0.6),
-		CFrame.new(Sites.GATE.x, beamTop + 2, Sites.GATE.z),
-		WOOD,
-		Enum.Material.Wood
+	local origin = CFrame.new(Sites.GATE.x, Heightmap.height(Sites.GATE.x, Sites.GATE.z), Sites.GATE.z)
+	local board: Part? = nil
+	for _, p in Entrance.signParts() do
+		local placed = placeEntrancePiece(sign, p, origin)
+		if p.name == "Board" then
+			board = placed
+		end
+	end
+	local signBoard = board :: Part
+	local ownerLabel =
+		surfaceLabel(signBoard, "FrontSignGui", "OwnerLabel", "Free camp", Enum.NormalId.Back, 35, 260, 0.04, 0.08)
+	local backLabel = surfaceLabel(
+		signBoard,
+		"BackSignGui",
+		"BackOwnerLabel",
+		ownerLabel.Text,
+		Enum.NormalId.Front,
+		35,
+		260,
+		0.04,
+		0.08
 	)
-	CampBuilder.label("Free camp", board, 0, 50).Name = "OwnerLabel"
+	ownerLabel:GetPropertyChangedSignal("Text"):Connect(function()
+		backLabel.Text = ownerLabel.Text
+	end)
 	sign.Parent = parent
 end
 
 local function parkingBay(site: Site, parent: Instance)
-	local bay = slab(parent, "ParkingBay", site.x, site.z, site.w, site.d, 0.3, GRAVEL, Enum.Material.Pebble)
+	local y = Heightmap.height(site.x, site.z)
+	local top = y + 0.35
+	local bottom = y - 1.65
+	local bay = block(
+		parent,
+		"ParkingBay",
+		Vector3.new(site.w, top - bottom, site.d),
+		CFrame.new(site.x, (top + bottom) / 2, site.z),
+		GRAVEL,
+		Enum.Material.Pebble
+	)
 	-- Three stalls deep along z, an aisle down the west side.
 	for k = 0, 3 do
 		local z = site.z - site.d / 2 + 0.5 + (site.d - 1) * k / 3
-		slab(parent, "StallLine", site.x + 3, z, site.w - 6, 0.5, 0.32, PAINT, Enum.Material.SmoothPlastic)
+		block(
+			parent,
+			"StallLine",
+			Vector3.new(site.w - 6, 0.06, 0.5),
+			CFrame.new(site.x + 3, top + 0.03, z),
+			PAINT,
+			Enum.Material.SmoothPlastic,
+			false
+		)
 	end
-	CampBuilder.label("Parking", bay, 4)
+	-- Grounded low cobblestone curbs on north, east, and south edges (west side open to the drive spur).
+	local curbTop = y + 0.9
+	local curbBottom = y - 1.2
+	local curbH = curbTop - curbBottom
+	local curbY = (curbTop + curbBottom) / 2
+	block(
+		parent,
+		"ParkingCurbNorth",
+		Vector3.new(site.w + 0.8, curbH, 0.8),
+		CFrame.new(site.x, curbY, site.z - site.d / 2),
+		STONE,
+		Enum.Material.Cobblestone
+	)
+	block(
+		parent,
+		"ParkingCurbSouth",
+		Vector3.new(site.w + 0.8, curbH, 0.8),
+		CFrame.new(site.x, curbY, site.z + site.d / 2),
+		STONE,
+		Enum.Material.Cobblestone
+	)
+	block(
+		parent,
+		"ParkingCurbEast",
+		Vector3.new(0.8, curbH, site.d),
+		CFrame.new(site.x + site.w / 2, curbY, site.z),
+		STONE,
+		Enum.Material.Cobblestone
+	)
+	-- Grounded wooden directional sign at the southwest spur entrance angled toward the drop-off loop.
+	local sx, sz = site.x - site.w / 2 + 1.0, site.z + site.d / 2 - 2.0
+	local sy = Heightmap.height(sx, sz)
+	block(
+		parent,
+		"ParkingSignPost",
+		Vector3.new(0.55, 6.2, 0.55),
+		CFrame.new(sx, sy + 2.1, sz),
+		WOOD,
+		Enum.Material.Wood
+	)
+	woodPlaque(
+		parent,
+		"ParkingSignBoard",
+		"Parking",
+		Vector3.new(4.4, 1.4, 0.25),
+		CFrame.new(sx, sy + 4.8, sz) * CFrame.Angles(0, -math.rad(35), 0),
+		Enum.NormalId.Back
+	)
+	CampBuilder.label("Parking", bay, 5, nil, nil, 46)
 end
 
 -- A plank footbridge from `from` to `to` (both at their deck top), railed both sides; returns the deck.
@@ -1009,15 +1422,41 @@ local function buildPaths(parent: Instance)
 	folder.Parent = parent
 end
 
--- The drop-off zone at the loop's -Z apex: arriving cars stop on its painted box.
+-- The drop-off zone at the loop's -Z apex: sloped flush to terrain so arriving cars stop cleanly on it.
 local function buildDropOff(parent: Instance)
 	local at = Paths.DROP_OFF
-	local zone = slab(parent, "DropOff", at.x, at.z, 12, 14, 0.4, PAINT, Enum.Material.SmoothPlastic)
-	zone.Transparency = 0.4
-	CampBuilder.label("Drop-off", zone, 4)
+	local yN = Heightmap.height(at.x, at.z - 6)
+	local yS = Heightmap.height(at.x, at.z + 6)
+	-- Roblox R_x(pitch) moves +Z down when pitch > 0, so atan2(yN - yS, 12) matches north/south ground heights.
+	local pitch = math.atan2(yN - yS, 12)
+	local midY = (yN + yS) / 2 + 0.12 - 1.0
+	local frame = CFrame.new(at.x, midY, at.z) * CFrame.Angles(pitch, 0, 0)
+	local zone = block(parent, "DropOff", Vector3.new(12, 2.0, 12), frame, DROP_OFF_PAD, Enum.Material.Concrete)
+	local stripeY = 1.04
+	for _, side in { -1, 1 } do
+		block(
+			parent,
+			"DropOffStripe",
+			Vector3.new(12, 0.06, 0.5),
+			frame * CFrame.new(0, stripeY, side * 5.75),
+			AMBER,
+			Enum.Material.SmoothPlastic,
+			false
+		)
+		block(
+			parent,
+			"DropOffStripe",
+			Vector3.new(0.5, 0.06, 11.0),
+			frame * CFrame.new(side * 5.75, stripeY, 0),
+			PAINT,
+			Enum.Material.SmoothPlastic,
+			false
+		)
+	end
+	CampBuilder.label("Drop-off", zone, 4, nil, nil, 46)
 end
 
--- The boundary fence: a low rail on posts along Boundary.POLYGON, walked through, open where a path crosses it.
+-- The boundary fence: a low rail on posts along Boundary.POLYGON, walked through, open across paths and parking.
 local function buildFence(parent: Instance)
 	local folder = Instance.new("Folder")
 	folder.Name = "Fence"
@@ -1029,16 +1468,30 @@ local function buildFence(parent: Instance)
 		end
 		return false
 	end
+	local pb = Entrance.PARKING_BOUNDS
+	local function inParking(x: number, z: number): boolean
+		return x >= pb.xMin and x <= pb.xMax and z >= pb.zMin and z <= pb.zMax
+	end
+	local placedPost: { [string]: boolean } = {}
+	local function fencePost(x: number, z: number)
+		local key = `{math.round(x * 10)},{math.round(z * 10)}`
+		if not placedPost[key] then
+			placedPost[key] = true
+			post(folder, "FencePost", x, z, Heightmap.height(x, z) + FENCE_HEIGHT, 0.6, WOOD, false)
+		end
+	end
 	local poly = Boundary.POLYGON
 	for i, a in poly do
 		local b = poly[i % #poly + 1]
 		local n = math.max(1, math.ceil(math.sqrt((b.x - a.x) ^ 2 + (b.z - a.z) ^ 2) / FENCE_SPAN))
+		local prevDrawn = false
 		for k = 0, n - 1 do
 			local x0, z0 = a.x + (b.x - a.x) * k / n, a.z + (b.z - a.z) * k / n
 			local x1, z1 = a.x + (b.x - a.x) * (k + 1) / n, a.z + (b.z - a.z) * (k + 1) / n
-			if not onPath((x0 + x1) / 2, (z0 + z1) / 2) then
+			local mx, mz = (x0 + x1) / 2, (z0 + z1) / 2
+			if not onPath(mx, mz) and not inParking(mx, mz) then
 				local y0, y1 = Heightmap.height(x0, z0), Heightmap.height(x1, z1)
-				post(folder, "FencePost", x0, z0, y0 + FENCE_HEIGHT, 0.6, WOOD, false)
+				fencePost(x0, z0)
 				bar(
 					folder,
 					"FenceRail",
@@ -1050,7 +1503,16 @@ local function buildFence(parent: Instance)
 					Enum.Material.Wood,
 					false
 				)
+				prevDrawn = true
+			else
+				if prevDrawn then
+					fencePost(x0, z0)
+				end
+				prevDrawn = false
 			end
+		end
+		if prevDrawn then
+			fencePost(b.x, b.z)
 		end
 	end
 	folder.Parent = parent
