@@ -5,7 +5,6 @@ local Boundary = require("./Boundary")
 local Heightmap = require("./Heightmap")
 local Paths = require("./Paths")
 local Routes = require("./Routes")
-local Scale = require("./Scale")
 local Sites = require("./Sites")
 
 type Point = Sites.Point
@@ -17,6 +16,8 @@ local MissingRules = {}
 MissingRules.WANDER_CHANCE_PER_SECOND = 1 / 120
 MissingRules.RESCUE_RANGE = 12
 MissingRules.RETURN_FLOOR = 60
+-- Where a rescued camper walks back to: the green's east side, between the flagpole and the camp office.
+MissingRules.RESCUE_TO = table.freeze({ x = Sites.SPAWN.x - 8, z = Sites.SPAWN.z + 8 }) :: Point
 
 -- Campers the counselors can supervise at once.
 function MissingRules.slots(counselors: number, perCounselor: number): number
@@ -57,13 +58,9 @@ function MissingRules.isOutside(x: number, z: number): boolean
 	return not Boundary.inside(x, z) and fenceDistance(x, z) > MissingRules.OUTSIDE_MARGIN
 end
 
--- Hideouts -------------------------------------------------------------------------------------------------------------
+-- Exit routes ----------------------------------------------------------------------------------------------------------
 
-local HIDEOUT_MIN, HIDEOUT_MAX = 25, 90 -- studs outside the fence
-local HIDEOUT_EDGE = 40 -- studs in from the terrain's edges
-local HIDEOUT_SPACING = 60
-local HIDEOUT_COUNT = 10
-local SCAN = 4 -- studs between candidate spots, and between route grid cells
+local SCAN = 4 -- studs between route grid cells
 local LEG = 60 -- longest leg of an exit route
 local SAMPLE = 0.5 -- studs between dry-ground samples along a leg
 local SHORE_CLEAR = 1 -- a leg keeps this far off the water but at its ends
@@ -71,74 +68,6 @@ local SHORE_CLEAR = 1 -- a leg keeps this far off the water but at its ends
 local function dry(x: number, z: number): boolean
 	return Heightmap.water(x, z) == nil
 end
-
--- Dry, and level enough within 4 studs for a player to walk.
-local function standable(x: number, z: number): boolean
-	if not dry(x, z) then
-		return false
-	end
-	local y = Heightmap.height(x, z)
-	for k = 0, 7 do
-		local a = k * math.pi / 4
-		local px, pz = x + math.cos(a) * 4, z + math.sin(a) * 4
-		if not dry(px, pz) or math.abs(Heightmap.height(px, pz) - y) / 4 >= Scale.WALK_GRADE_MAX then
-			return false
-		end
-	end
-	return true
-end
-
-local cachedHideouts: { Point }? = nil
-
--- Where a wandered camper ends up: HIDEOUT_COUNT dry, walkable spots HIDEOUT_MIN to HIDEOUT_MAX outside the fence, at
--- least HIDEOUT_SPACING apart, spread round the camp by farthest-point picking. Built on first use and cached.
-function MissingRules.hideouts(): { Point }
-	if cachedHideouts then
-		return cachedHideouts
-	end
-	local candidates: { Point } = {}
-	local xLimit = Heightmap.X_HALF - HIDEOUT_EDGE
-	for x = -xLimit, xLimit, SCAN do
-		for z = Heightmap.Z_MIN + HIDEOUT_EDGE, Heightmap.Z_MAX - HIDEOUT_EDGE, SCAN do
-			if not Boundary.inside(x, z) then
-				local d = fenceDistance(x, z)
-				if d >= HIDEOUT_MIN and d <= HIDEOUT_MAX and standable(x, z) then
-					table.insert(candidates, { x = x, z = z })
-				end
-			end
-		end
-	end
-	assert(#candidates > 0, "no hideout candidates")
-	-- Each candidate's distance to the nearest spot picked so far; start from the first in scan order.
-	local picked: { Point } = { candidates[1] }
-	local nearest: { number } = {}
-	for i, c in candidates do
-		nearest[i] = math.sqrt((c.x - candidates[1].x) ^ 2 + (c.z - candidates[1].z) ^ 2)
-	end
-	while #picked < HIDEOUT_COUNT do
-		local best, bestD = 0, -1
-		for i, d in nearest do
-			if d > bestD then
-				best, bestD = i, d
-			end
-		end
-		if bestD < HIDEOUT_SPACING then
-			break
-		end
-		local p = candidates[best]
-		table.insert(picked, p)
-		for i, c in candidates do
-			nearest[i] = math.min(nearest[i], math.sqrt((c.x - p.x) ^ 2 + (c.z - p.z) ^ 2))
-		end
-	end
-	for i, p in picked do
-		picked[i] = table.freeze(p)
-	end
-	cachedHideouts = table.freeze(picked)
-	return picked
-end
-
--- Exit routes ----------------------------------------------------------------------------------------------------------
 
 -- Whether a -> b goes round the water: every sample along it dry, and away from its ends every sample SHORE_CLEAR
 -- either side of it dry too, so a leg never cuts across a bit of shore narrower than the sample step.

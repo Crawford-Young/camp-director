@@ -18,6 +18,7 @@ local Economy = require(Shared:WaitForChild("Economy") :: ModuleScript)
 local Fights = require(Shared:WaitForChild("Fights") :: ModuleScript)
 local Format = require(Shared:WaitForChild("Format") :: ModuleScript)
 local Heightmap = require(Shared:WaitForChild("Heightmap") :: ModuleScript)
+local HidingSpots = require(Shared:WaitForChild("HidingSpots") :: ModuleScript)
 local Lots = require(Shared:WaitForChild("Lots") :: ModuleScript)
 local MissingRules = require(Shared:WaitForChild("MissingRules") :: ModuleScript)
 local Needs = require(Shared:WaitForChild("Needs") :: ModuleScript)
@@ -373,10 +374,11 @@ local GREEN: Site = (function()
 	end
 	error("no flagpole_green site")
 end)()
--- Arrivals stop on main street at the green's north edge; rescued campers come back to the green's east side,
--- between the flagpole and the camp office.
+-- Arrivals stop on main street at the green's north edge.
 local ARRIVE_AT: Point = { x = GREEN.x + 3, z = GREEN.z + 12 }
-local RESCUE_TO: Point = { x = GREEN.x + 12, z = GREEN.z + 8 }
+-- Where straying campers head, worked out here (about 0.3 s) so that the first one to stray doesn't stall the server.
+local HIDEOUTS = HidingSpots.spots()
+assert(#HIDEOUTS > 0, "nowhere outside the fence for a camper to hide")
 
 -- Whether (x, z) is inside a walk-in shell's pad grown by `margin`.
 local function inShell(x: number, z: number, margin: number): boolean
@@ -710,7 +712,7 @@ local function rescue(camp: Camp, camper: Camper)
 	camper.state = "returning"
 	camper.graceLeft = MissingRules.RESCUE_GRACE
 	setStatus(camper, "Heading back to camp")
-	walkTo(camper, RESCUE_TO)
+	walkTo(camper, MissingRules.RESCUE_TO)
 	notify(camp, `{camper.name} is back at camp`)
 end
 
@@ -951,15 +953,14 @@ local function callBack(camp: Camp, camper: Camper)
 	notify(camp, `{camper.name} is back at camp`)
 end
 
--- Sets the camper walking out to a random hideout (MissingRules.walkOut), its status left as it was: nothing shows
--- until it is outside (tickCamp). The director can "Call back" a camper they catch on the way.
+-- Sets the camper walking out to a random hideout (HidingSpots, MissingRules.walkOut), its status left as it was:
+-- nothing shows until it is outside (tickCamp). The director can "Call back" a camper they catch on the way.
 local function stray(camp: Camp, camper: Camper, reason: MissingRules.Reason)
 	getUp(camper)
 	camper.state = "straying"
 	camper.activityId = nil
 	camper.reason = reason
-	local hideouts = MissingRules.hideouts()
-	local hideout = hideouts[camp.rng:NextInteger(1, #hideouts)]
+	local hideout = HIDEOUTS[camp.rng:NextInteger(1, #HIDEOUTS)]
 	setOff(camper, function(from)
 		return MissingRules.walkOut(from.x, from.z, hideout), nil, nil
 	end)

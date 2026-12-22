@@ -2,10 +2,10 @@
 local Harness = require("./harness")
 local Boundary = require("../src/shared/Boundary")
 local Heightmap = require("../src/shared/Heightmap")
+local HidingSpots = require("../src/shared/HidingSpots")
 local MissingRules = require("../src/shared/MissingRules")
 local Paths = require("../src/shared/Paths")
 local Routes = require("../src/shared/Routes")
-local Scale = require("../src/shared/Scale")
 local Sites = require("../src/shared/Sites")
 
 local describe, it, expect = Harness.describe, Harness.it, Harness.expect
@@ -18,6 +18,24 @@ local function fenceDistance(x: number, z: number): number
 		best = math.min(best, Paths.pointToSegment(x, z, a, poly[i % #poly + 1]))
 	end
 	return best
+end
+
+-- The first water on a straight walk from a to b that no trail or bridge carries it over.
+local function wades(a: Sites.Point, b: Sites.Point): Sites.Point?
+	local n = math.max(1, math.ceil(math.sqrt((b.x - a.x) ^ 2 + (b.z - a.z) ^ 2)))
+	for k = 0, n do
+		local x, z = a.x + (b.x - a.x) * k / n, a.z + (b.z - a.z) * k / n
+		if Heightmap.water(x, z) ~= nil then
+			local onTrail = false
+			for _, seg in Paths.BUILT do
+				onTrail = onTrail or Paths.pointToSegment(x, z, seg.a, seg.b) <= seg.width / 2 + 1
+			end
+			if not onTrail then
+				return { x = x, z = z }
+			end
+		end
+	end
+	return nil
 end
 
 describe("MissingRules constants", function()
@@ -91,70 +109,6 @@ describe("MissingRules.isOutside", function()
 	end)
 end)
 
-describe("MissingRules.hideouts", function()
-	local function hideouts(): { Sites.Point }
-		return MissingRules.hideouts()
-	end
-	it("is 8 to 12 spots, the same each call", function()
-		local spots = hideouts()
-		expect(#spots >= 8 and #spots <= 12).toBe(true)
-		expect(MissingRules.hideouts()).toBe(spots)
-		expect(table.isfrozen(spots)).toBe(true)
-	end)
-	it("stands each 25 to 90 studs outside the fence, inside the terrain's edges less 40", function()
-		for _, h in hideouts() do
-			expect(Boundary.inside(h.x, h.z)).toBe(false)
-			local d = fenceDistance(h.x, h.z)
-			if d < 25 or d > 90 then
-				error(`hideout {h.x}, {h.z} is {d} from the fence`)
-			end
-			expect(math.abs(h.x) <= Heightmap.X_HALF - 40).toBe(true)
-			expect(h.z >= Heightmap.Z_MIN + 40 and h.z <= Heightmap.Z_MAX - 40).toBe(true)
-		end
-	end)
-	it("stands each on dry ground a player can walk", function()
-		for _, h in hideouts() do
-			expect(Heightmap.water(h.x, h.z)).toBe(nil)
-			local y = Heightmap.height(h.x, h.z)
-			for k = 0, 7 do
-				local a = k * math.pi / 4
-				local x, z = h.x + math.cos(a) * 4, h.z + math.sin(a) * 4
-				expect(Heightmap.water(x, z)).toBe(nil)
-				local grade = math.abs(Heightmap.height(x, z) - y) / 4
-				if grade >= Scale.WALK_GRADE_MAX then
-					error(`hideout {h.x}, {h.z} has a {grade} grade`)
-				end
-			end
-		end
-	end)
-	it("keeps each at least 60 from every other", function()
-		for i, a in hideouts() do
-			for j, b in hideouts() do
-				if i < j and math.sqrt((a.x - b.x) ^ 2 + (a.z - b.z) ^ 2) < 60 then
-					error(`hideouts {i} and {j} are within 60`)
-				end
-			end
-		end
-	end)
-	it("spreads them round the camp: no gap of more than 120 degrees between neighbours", function()
-		local cx, cz = 0, 0
-		for _, p in Boundary.POLYGON do
-			cx += p.x / #Boundary.POLYGON
-			cz += p.z / #Boundary.POLYGON
-		end
-		local angles = {}
-		for _, h in hideouts() do
-			table.insert(angles, math.atan2(h.z - cz, h.x - cx))
-		end
-		table.sort(angles)
-		local widest = angles[1] + 2 * math.pi - angles[#angles]
-		for i = 2, #angles do
-			widest = math.max(widest, angles[i] - angles[i - 1])
-		end
-		expect(widest <= math.rad(120)).toBe(true)
-	end)
-end)
-
 describe("MissingRules.exitFor", function()
 	local starts: { Sites.Point } = { Sites.SPAWN, Paths.DROP_OFF }
 	for activity, p in Sites.ACTIVITIES do
@@ -166,7 +120,7 @@ describe("MissingRules.exitFor", function()
 		table.insert(starts, p)
 	end
 	it("walks from a point in camp to the hideout on dry ground, in legs of at most 60", function()
-		for _, h in MissingRules.hideouts() do
+		for _, h in HidingSpots.spots() do
 			for _, s in starts do
 				local route = MissingRules.exitFor(s.x, s.z, h)
 				expect(#route >= 1).toBe(true)
@@ -190,8 +144,8 @@ describe("MissingRules.exitFor", function()
 			end
 		end
 	end)
-	it("goes straight-ish: at most 9 times the straight line", function()
-		for _, h in MissingRules.hideouts() do
+	it("goes straight-ish: at most 7 times the straight line", function()
+		for _, h in HidingSpots.spots() do
 			for _, s in starts do
 				local route = MissingRules.exitFor(s.x, s.z, h)
 				local walked, prev = 0, s
@@ -200,9 +154,9 @@ describe("MissingRules.exitFor", function()
 					prev = p
 				end
 				local straight = math.sqrt((h.x - s.x) ^ 2 + (h.z - s.z) ^ 2)
-				-- 9, not 1.6: the creek splits the valley south of z -245 with no dry crossing, so a hideout across
-				-- it is reached round the creek's north end (worst: snack shack -> -112, 232 walks 8.59 times).
-				if walked > 9 * straight then
+				-- 7, not 1.6: the creek splits the valley south of z -245 with no dry crossing, so a hideout across
+				-- it is reached round the creek's north end (worst: -82, 118 -> -18, 246 walks 6.93 times).
+				if walked > 7 * straight then
 					error(`{walked} walked for {straight} from {s.x}, {s.z} to {h.x}, {h.z}`)
 				end
 			end
@@ -222,7 +176,7 @@ describe("MissingRules.stage", function()
 		expect(MissingRules.stage(250, 0)).toBe("outside")
 	end)
 	it("is outside at every hideout", function()
-		for _, h in MissingRules.hideouts() do
+		for _, h in HidingSpots.spots() do
 			expect(MissingRules.stage(h.x, h.z)).toBe("outside")
 		end
 	end)
@@ -243,7 +197,7 @@ describe("MissingRules.walkOut", function()
 	it("starts where the camper stands and ends at the hideout", function()
 		for name, s in starts do
 			expect(Heightmap.water(s.x, s.z)).toBe(nil)
-			for _, h in MissingRules.hideouts() do
+			for _, h in HidingSpots.spots() do
 				local route = MissingRules.walkOut(s.x, s.z, h)
 				expect(#route >= 2).toBe(true)
 				if route[1].x ~= s.x or route[1].z ~= s.z then
@@ -256,7 +210,7 @@ describe("MissingRules.walkOut", function()
 	end)
 	it("crosses from inside to outside exactly once", function()
 		for name, s in starts do
-			for _, h in MissingRules.hideouts() do
+			for _, h in HidingSpots.spots() do
 				local route = MissingRules.walkOut(s.x, s.z, h)
 				local stage = MissingRules.stage(s.x, s.z)
 				expect(stage).toBe("inside")
@@ -279,29 +233,43 @@ describe("MissingRules.walkOut", function()
 		end
 	end)
 	it("never wades: every step is dry ground or on a trail (bridges cross the creek)", function()
-		local function onTrail(x: number, z: number): boolean
-			for _, seg in Paths.BUILT do
-				if Paths.pointToSegment(x, z, seg.a, seg.b) <= seg.width / 2 + 1 then
-					return true
+		for name, s in starts do
+			for _, h in HidingSpots.spots() do
+				local route = MissingRules.walkOut(s.x, s.z, h)
+				for i = 2, #route do
+					local wet = wades(route[i - 1], route[i])
+					if wet then
+						error(`{name} -> {h.x}, {h.z} wades at {wet.x}, {wet.z}`)
+					end
 				end
 			end
-			return false
 		end
+	end)
+	it("lets a camper found anywhere on it walk the trails back to RESCUE_TO without wading", function()
+		local found = 0
 		for name, s in starts do
-			for _, h in MissingRules.hideouts() do
+			for _, h in HidingSpots.spots() do
 				local route = MissingRules.walkOut(s.x, s.z, h)
 				for i = 2, #route do
 					local a, b = route[i - 1], route[i]
-					local n = math.max(1, math.ceil(math.sqrt((b.x - a.x) ^ 2 + (b.z - a.z) ^ 2)))
+					local n = math.max(1, math.ceil(math.sqrt((b.x - a.x) ^ 2 + (b.z - a.z) ^ 2) / 6))
 					for k = 0, n do
 						local x, z = a.x + (b.x - a.x) * k / n, a.z + (b.z - a.z) * k / n
-						if Heightmap.water(x, z) ~= nil and not onTrail(x, z) then
-							error(`{name} -> {h.x}, {h.z} wades at {x}, {z}`)
+						if MissingRules.stage(x, z) == "outside" then
+							found += 1
+							local back = Routes.path(x, z, MissingRules.RESCUE_TO.x, MissingRules.RESCUE_TO.z)
+							for j = 2, #back do
+								local wet = wades(back[j - 1], back[j])
+								if wet then
+									error(`{name}, found at {x}, {z}, wades at {wet.x}, {wet.z} on the way back`)
+								end
+							end
 						end
 					end
 				end
 			end
 		end
+		expect(found > 0).toBe(true)
 	end)
 end)
 
