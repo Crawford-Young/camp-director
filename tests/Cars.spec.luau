@@ -1,12 +1,14 @@
 --!strict
 local Harness = require("./harness")
 local ArrivalQueue = require("../src/shared/ArrivalQueue")
+local CampDay = require("../src/shared/CampDay")
 local Cars = require("../src/shared/Cars")
 local Decor = require("../src/shared/Decor")
 local Economy = require("../src/shared/Economy")
 local Paths = require("../src/shared/Paths")
 local Rating = require("../src/shared/Rating")
 local Sites = require("../src/shared/Sites")
+local Timetable = require("../src/shared/Timetable")
 
 local describe, it, expect = Harness.describe, Harness.it, Harness.expect
 
@@ -116,8 +118,8 @@ describe("the lanes", function()
 
 	it("pass clear of every prop, the waiting campers and the ones getting out", function()
 		local spots: { Sites.Point } = { Cars.GET_OUT }
-		for _, x in Cars.KERB do
-			table.insert(spots, { x = x, z = Cars.KERB_Z })
+		for _, spot in Cars.KERB do
+			table.insert(spots, spot)
 		end
 		local props = 0
 		for _, entry in Decor.world() do
@@ -160,13 +162,18 @@ end)
 
 describe("Cars.KERB", function()
 	it("stands the campers apart, clear of the props, on the camp's side of the stop", function()
-		for i, x in Cars.KERB do
-			expect(i == 1 or x - Cars.KERB[i - 1] >= 2).toBe(true)
-			for _, entry in Decor.world() do
-				expect(math.sqrt((entry.x - x) ^ 2 + (entry.z - Cars.KERB_Z) ^ 2) > 3).toBe(true)
+		for i, spot in Cars.KERB do
+			for j = 1, i - 1 do
+				local other = Cars.KERB[j]
+				expect(math.sqrt((other.x - spot.x) ^ 2 + (other.z - spot.z) ^ 2) >= 2).toBe(true)
 			end
+			for _, entry in Decor.world() do
+				expect(math.sqrt((entry.x - spot.x) ^ 2 + (entry.z - spot.z) ^ 2) > 3).toBe(true)
+			end
+			expect(spot.z < Cars.GET_OUT.z).toBe(true)
+			-- The front rows fill first.
+			expect(i == 1 or spot.z <= Cars.KERB[i - 1].z).toBe(true)
 		end
-		expect(Cars.KERB_Z < Cars.GET_OUT.z).toBe(true)
 	end)
 end)
 
@@ -284,9 +291,10 @@ describe("Cars.step", function()
 
 	it("calls the next ride once the last is clear of the road's end", function()
 		local traffic = Cars.new()
-		Cars.step(traffic, FRAME, 2)
-		Cars.step(traffic, FRAME, 2)
-		expect(#traffic.cars).toBe(1)
+		while #traffic.cars < 2 do
+			Cars.step(traffic, FRAME, 2)
+		end
+		expect(traffic.cars[1].at - traffic.cars[2].at >= Cars.GAP - Cars.SPEED * FRAME).toBe(true)
 	end)
 
 	it("lets a waiting car drive up beside a ride", function()
@@ -329,7 +337,7 @@ describe("Cars.step", function()
 	end)
 
 	it("never drives one car into another or backwards, in a busy camp", function()
-		-- Season 6's camp at 5 stars, beds opening and campers going home at random, for an hour.
+		-- The biggest camp at 5 stars, for six camp days. Campers whose stay runs out at night all go home at wake-up.
 		local traffic = Cars.new()
 		local queue = ArrivalQueue.new(ArrivalQueue.DEFAULT)
 		local seed = 7
@@ -339,11 +347,16 @@ describe("Cars.step", function()
 		end
 		local interval = Rating.arrivalInterval(Rating.MAX)
 		local beds = Economy.capacity(Economy.DEFAULT, Economy.DEFAULT.maxCabins)
-		local campers, riders, arrived, left = 0, 0, 0, 0
-		local closest, back, full = math.huge, 0, 0
-		for i = 1, 3600 / FRAME do
+		-- Seconds of each camper's stay left, then of its walk to the kerb.
+		local staying: { number }, walking: { number } = {}, {}
+		local riders, arrived, left = 0, 0, 0
+		local closest, back, full, goingHome = math.huge, 0, 0, 0
+		local day = CampDay.seconds(CampDay.DEFAULT.day) + CampDay.seconds(CampDay.DEFAULT.night)
+		for i = 1, 6 * day / FRAME do
 			if i % 15 == 0 then
-				local free = math.max(beds - campers - Cars.arriving(traffic), 0)
+				local campers = #staying + #walking + riders
+				assert(campers + Cars.arriving(traffic) <= beds, "more campers than beds")
+				local free = beds - campers - Cars.arriving(traffic)
 				local enters
 				queue, enters = ArrivalQueue.step(
 					ArrivalQueue.DEFAULT,
@@ -356,9 +369,22 @@ describe("Cars.step", function()
 				if queue.waiting == ArrivalQueue.DEFAULT.cap then
 					full += 1
 				end
-			end
-			if campers > riders and rand() < (campers - riders) / 720 * FRAME then
-				riders += 1
+				local block = CampDay.at(CampDay.DEFAULT, i * FRAME).block.id
+				for c = #staying, 1, -1 do
+					staying[c] -= 0.5
+					if Timetable.goesHome(staying[c], block) then
+						table.remove(staying, c)
+						table.insert(walking, 20 + 60 * rand())
+					end
+				end
+				for c = #walking, 1, -1 do
+					walking[c] -= 0.5
+					if walking[c] <= 0 then
+						table.remove(walking, c)
+						riders += 1
+					end
+				end
+				goingHome = math.max(goingHome, #walking + riders)
 			end
 			local before: { [Cars.Car]: number } = {}
 			for _, car in traffic.cars do
@@ -366,10 +392,10 @@ describe("Cars.step", function()
 			end
 			for _, car in Cars.step(traffic, FRAME, riders) do
 				if car.lane == "arrivals" then
-					campers += 1
+					-- CampService's STAY_SECONDS.
+					table.insert(staying, 540 + 360 * rand())
 					arrived += 1
 				elseif riders > 0 then
-					campers -= 1
 					riders -= 1
 					left += 1
 				end
@@ -383,13 +409,13 @@ describe("Cars.step", function()
 					closest = math.min(closest, gap(box(car.lane, car.at), box(other.lane, other.at)))
 				end
 			end
-			assert(campers <= beds, "more campers than beds")
 		end
 		expect(back).toBe(0)
 		expect(closest > 0).toBe(true)
-		-- The camp filled, the queue did too, and nobody was left at the kerb.
+		-- The camp filled and the queue did too.
 		expect(full > 0 and left > 100 and arrived > left).toBe(true)
-		expect(riders <= 3).toBe(true)
+		-- A wave went home at once, and there was a spot at the kerb for each of them.
+		expect(goingHome > 6 and goingHome <= #Cars.KERB).toBe(true)
 	end)
 
 	it("rejects a bad step", function()

@@ -38,7 +38,7 @@ describe("Pacing.DEFAULTS", function()
 		for _, activity in Economy.ACTIVITIES do
 			all[activity.id] = true
 		end
-		local kerb = { x = Cars.KERB[1], z = Cars.KERB_Z }
+		local kerb = Cars.KERB[1]
 		local sum, sites = 0, 0
 		for id in Seasons.visitable(all) do
 			local site = assert(Sites.activitySite(id))

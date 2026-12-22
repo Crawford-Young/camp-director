@@ -42,7 +42,7 @@ Looks.KHAKI = table.freeze({ 195, 176, 145 }) :: Rgb
 Looks.HEAD_SHADE = 0.63
 
 -- Kids' scales, cycled by arrival order; counselors stand at COUNSELOR_SCALE (a player is 1).
-local CAMPER_SCALES = { 0.72, 0.77, 0.82 }
+Looks.CAMPER_SCALES = table.freeze({ 0.72, 0.77, 0.82 }) :: { number }
 local COUNSELOR_SCALE = 0.95
 
 -- Camper `order` (1, 2, ...): the shirt steps every camper, so neighbours in arrival order never match; skin and
@@ -53,7 +53,7 @@ function Looks.camper(order: number): Look
 		skin = Looks.SKINS[i % #Looks.SKINS + 1],
 		shirt = Looks.SHIRTS[i % #Looks.SHIRTS + 1],
 		shorts = Looks.SHORTS[(i // #Looks.SHIRTS) % #Looks.SHORTS + 1],
-		scale = CAMPER_SCALES[i % #CAMPER_SCALES + 1],
+		scale = Looks.CAMPER_SCALES[i % #Looks.CAMPER_SCALES + 1],
 	}
 end
 

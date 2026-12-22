@@ -108,6 +108,11 @@ local function template(scale: number): Model?
 	return result
 end
 
+-- Builds the rig for `scale` now. Building one yields, so campers' are ready before any car lets one out.
+function Rigs.prepare(scale: number)
+	template(scale)
+end
+
 -- The fallback body: an anchored block with a welded ball head, sized by the look's scale.
 local function blockBody(look: Look): Model
 	local model = Instance.new("Model")
