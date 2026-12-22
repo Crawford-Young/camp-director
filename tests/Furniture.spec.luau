@@ -283,6 +283,16 @@ describe("Furniture bunk rooms", function()
 		expectBunks("lodge of 10", Furniture.lodge(10), Scale.BUILDINGS.lodge)
 	end)
 
+	it("keeps at least two windows in a lodge at every level, clear of the bunks", function()
+		local spec = Scale.BUILDINGS.lodge
+		for level = Scale.CAPACITY.lodgeStart, Scale.CAPACITY.lodge, 4 do
+			local windows = Greybox.windows(spec.width, spec.depth, Furniture.lodge(level))
+			if #windows < 2 then
+				error(`a lodge of {level} keeps {#windows} windows`)
+			end
+		end
+	end)
+
 	it("keeps every lodge bunk on the lodge's 38 x 28 pad", function()
 		local spec = Scale.BUILDINGS.lodge
 		expect(spec.width + 2 * Scale.WALL).toBe(Scale.LODGE_PAD.width)

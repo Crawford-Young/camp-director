@@ -16,6 +16,7 @@ local POST_SPACING = 14 -- at most this far between pavilion posts along an edge
 local SILL = 4 -- a window's sill over the floor
 local WINDOW = 4 -- a window's width and height
 local WINDOW_EVERY = 10 -- one window per this much side wall, at least one
+local PIER = 1 -- the least wall between two windows, and between a window and the room's corner
 local AGAINST = 1 -- a piece this near a side wall stands against its windows
 local CEILING = 0.25 -- the ceiling lining under the roof
 local LIGHT_SPACING = 20 -- at most this far between ceiling lights each way
@@ -44,19 +45,49 @@ local function blocks(p: Furniture.Piece, x: number, z: number): boolean
 		and math.abs(p.cz - z) < (p.sz + WINDOW) / 2 - 1e-9
 end
 
--- The side-wall windows of a `width` x `depth` room: one per WINDOW_EVERY of each side wall, evenly spaced, less any
--- a piece of `furniture` (in building()'s frame) taller than the sill stands against; the wall runs on behind it.
+-- The side-wall windows of a `width` x `depth` room, each wall's in ascending z: one per WINDOW_EVERY of the wall,
+-- evenly spaced. One that a piece of `furniture` (in building()'s frame) taller than the sill stands against slides
+-- along the wall to the nearest place clear of the furniture and the other windows; with none, the wall is solid there.
 function Greybox.windows(width: number, depth: number, furniture: { Furniture.Piece }?): { Window }
+	local pieces = furniture or {}
 	local out: { Window } = {}
 	for _, x in { -width / 2, width / 2 } do
+		local placed: { number } = {}
+		local function clear(z: number): boolean
+			for _, p in pieces do
+				if blocks(p, x, z) then
+					return false
+				end
+			end
+			for _, other in placed do
+				if math.abs(z - other) < WINDOW + PIER - 1e-9 then
+					return false
+				end
+			end
+			return math.abs(z) <= depth / 2 - WINDOW / 2 - PIER + 1e-9
+		end
+		-- The windows that can stay do, before any other slides.
+		local moved: { number } = {}
 		for _, z in windowCentres(depth) do
-			local open = true
-			for _, p in furniture or {} do
-				open = open and not blocks(p, x, z)
+			table.insert(if clear(z) then placed else moved, z)
+		end
+		for _, z in moved do
+			local best: number? = nil
+			for _, p in pieces do
+				for _, side in { -1, 1 } do
+					local to = p.cz + side * (p.sz + WINDOW) / 2
+					if clear(to) and (best == nil or math.abs(to - z) < math.abs(best - z)) then
+						best = to
+					end
+				end
 			end
-			if open then
-				table.insert(out, { x = x, z = z })
+			if best then
+				table.insert(placed, best)
 			end
+		end
+		table.sort(placed)
+		for _, z in placed do
+			table.insert(out, { x = x, z = z })
 		end
 	end
 	return out
@@ -82,8 +113,8 @@ local function sideWall(list: { Box }, name: string, x: number, depth: number, h
 end
 
 -- Origin: centre of the interior at floor-top level (y = 0). The door wall faces -Z and has no window; each side
--- wall has a WINDOW square opening on a SILL per WINDOW_EVERY of its length, but where a piece of `furniture`
--- stands against it (Greybox.windows). A Ceiling lines the Roof deck inside; the walls run up to the deck.
+-- wall has a WINDOW square opening on a SILL per WINDOW_EVERY of its length, placed clear of the `furniture`
+-- standing against it (Greybox.windows). A Ceiling lines the Roof deck inside; the walls run up to the deck.
 function Greybox.building(
 	width: number,
 	depth: number,
