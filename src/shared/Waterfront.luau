@@ -436,6 +436,7 @@ end
 -- The H-dock's ways, clear of the lifeguard chair's ladder on the crossbar and of the low dive's step on the outer arm.
 local CROSS_Z = -52
 local OUTER_LANE_X = -104.5
+local ON_LANE = 0.5 -- studs off a lane that still count as on it
 local GANGWAY_TURN = table.freeze({ x = -48, z = CROSS_Z })
 
 -- The turns from a site's landing to a point on its deck, walking on the deck all the way; empty when straight on.
@@ -445,12 +446,12 @@ function Waterfront.turns(site: string, x: number, z: number): { { x: number, z:
 		return {}
 	end
 	local out = { GANGWAY_TURN }
-	local column = if x > -97 then x else OUTER_LANE_X
-	if z ~= CROSS_Z or x ~= column then
+	if math.abs(z - CROSS_Z) >= ON_LANE then
+		local column = if x > -97 then x else OUTER_LANE_X
 		table.insert(out, table.freeze({ x = column, z = CROSS_Z }))
-	end
-	if x ~= column and z ~= CROSS_Z then
-		table.insert(out, table.freeze({ x = column, z = z }))
+		if math.abs(x - column) >= ON_LANE then
+			table.insert(out, table.freeze({ x = column, z = z }))
+		end
 	end
 	return out
 end
