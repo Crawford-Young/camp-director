@@ -399,9 +399,6 @@ do
 end
 
 Waterfront.PARTS = table.freeze(parts)
--- The sites PARTS, FLIGHTS and CHUTE are keyed by (each part's and flight's `site`; the chute is the waterslide's): each is a
--- lot, and the server builds a site's pieces only once it is bought.
-Waterfront.SITES = table.freeze({ "waterfront_dock", "high_dive", "water_blob", "waterslide" })
 Waterfront.FLIGHTS = table.freeze(flights)
 Waterfront.ENTRIES = table.freeze(entries)
 Waterfront.CHUTE = table.freeze({ points = table.freeze(chute), width = 8, wall = 2 })

@@ -169,7 +169,6 @@ end
 local spawn = spot("spawn", "Spawn", 20, 150, byId.flagpole_green.y, "spawn")
 -- Buy pads stand in a row just inside the office's north door.
 local office = byId.camp_office
-local padCabin = spot("pad.cabin", "Cabin Pad", office.x - 8, office.z + 6, office.y, "pad")
 local padCounselor = spot("pad.counselor", "Counselor Pad", office.x, office.z + 6, office.y, "pad")
 local padRebirth = spot("pad.rebirth", "Rebirth Pad", office.x + 8, office.z + 6, office.y, "pad")
 
@@ -187,7 +186,6 @@ Sites.SPAWN = point(spawn)
 Sites.FLAGPOLE = table.freeze({ x = byId.flagpole_green.x - 14, z = byId.flagpole_green.z }) :: Point
 
 Sites.PADS = table.freeze({
-	cabin = point(padCabin),
 	counselor = point(padCounselor),
 	rebirth = point(padRebirth),
 }) :: { [string]: Point }
@@ -210,11 +208,8 @@ local ACTIVITY_SITES: { [string]: string } = {
 	highDive = "high_dive",
 	waterslide = "waterslide",
 }
-local SITE_ACTIVITIES: { [string]: string } = {}
 local activityPoints: { [string]: Point } = {}
 for activity, id in ACTIVITY_SITES do
-	assert(SITE_ACTIVITIES[id] == nil, `{id} is sold twice`)
-	SITE_ACTIVITIES[id] = activity
 	activityPoints[activity] = at(id)
 end
 
@@ -224,11 +219,6 @@ Sites.ACTIVITIES = table.freeze(activityPoints) :: { [string]: Point }
 -- The site an activity is built on; nil for an unknown activity.
 function Sites.activitySite(activity: string): string?
 	return ACTIVITY_SITES[activity]
-end
-
--- The activity a site is sold as; nil for a site that is not an activity (a lodge, a cabin, the fixed camp).
-function Sites.siteActivity(id: string): string?
-	return SITE_ACTIVITIES[id]
 end
 
 -- The dataset has no workout site: the open-air workout station stands on the meadow just south of the

@@ -156,12 +156,12 @@ describe("Sites.all transcribes the dataset", function()
 		for _, r in SITES do
 			expect(site(r[1]).stretch).toBe(r[3])
 		end
-		expect(#Sites.all() >= #SITES + 4).toBe(true) -- the dataset plus the spawn and the three buy pads
+		expect(#Sites.all() >= #SITES + 3).toBe(true) -- the dataset plus the spawn and the two buy pads
 	end)
 
 	it("keeps pad, spawn and activity entries beside the dataset ones", function()
 		local ids = byId()
-		for _, id in { "spawn", "pad.cabin", "pad.counselor", "pad.rebirth" } do
+		for _, id in { "spawn", "pad.counselor", "pad.rebirth" } do
 			if ids[norm(id)] == nil then
 				error(`missing site {id}`)
 			end
@@ -309,7 +309,7 @@ describe("Sites named tables", function()
 
 	it("keeps the buy pads inside the camp office footprint", function()
 		local r = row("camp_office")
-		for _, name in { "cabin", "counselor", "rebirth" } do
+		for _, name in { "counselor", "rebirth" } do
 			local p = Sites.PADS[name]
 			if p == nil then
 				error(`missing pad {name}`)
@@ -342,19 +342,19 @@ describe("Sites named tables", function()
 		expect(n).toBe(15)
 	end)
 
-	it("maps activity ids and site ids one to one, both ways", function()
+	it("maps activity ids and site ids one to one", function()
 		local n = 0
+		local sold: { [string]: boolean } = {}
 		for activity, p in Sites.ACTIVITIES do
 			n += 1
 			local id = Sites.activitySite(activity)
 			assert(id, `{activity} has no site`)
 			expectAt(p, id)
-			expect(Sites.siteActivity(id)).toBe(activity)
+			expect(sold[id]).toBe(nil)
+			sold[id] = true
 		end
 		expect(n).toBe(15)
 		expect(Sites.activitySite("nowhere")).toBe(nil)
-		expect(Sites.siteActivity("lodge_1")).toBe(nil)
-		expect(Sites.siteActivity("camp_office")).toBe(nil)
 	end)
 
 	it("maps the fields onto dataset sites", function()

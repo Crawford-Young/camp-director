@@ -275,7 +275,7 @@ local function rebuildShop()
 			end
 		)
 	end
-	if Economy.canHire(config, counselors) then
+	if Economy.canHire(config, counselors, cabins) then
 		add(
 			`Counselor (watches {config.counselorSupervises})  {Format.cash(
 				Economy.counselorCost(config, counselors, rebirths)
@@ -301,7 +301,7 @@ local function rebuildShop()
 			Buy:FireServer("rebirth")
 		else
 			rebirthArmedAt = os.clock()
-			season.Text = "Tap again: resets your camp for +50% income"
+			season.Text = `Tap again: resets your camp for +{math.round(config.rebirthBonus * 100)}% income`
 		end
 	end)
 

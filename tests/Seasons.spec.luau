@@ -67,9 +67,6 @@ describe("Seasons and the activity catalog", function()
 			for _, id in tier.sites do
 				if not (string.match(id, "^lodge_") or string.match(id, "^cabin_")) then
 					tierSites[id] = true
-					local activity = Sites.siteActivity(id)
-					assert(activity, `{id} is sold as no activity`)
-					expect(Sites.activitySite(activity)).toBe(id)
 				end
 			end
 		end
@@ -109,28 +106,21 @@ describe("Seasons.tierOf / season / open", function()
 		expect(Seasons.open("cabin_8", 12)).toBe(true)
 		expect(Seasons.open("camp_office", 12)).toBe(false)
 	end)
-end)
 
-describe("Seasons.unlocked / locked / opensNext", function()
-	it("splits the purchasable sites into open and locked at every season", function()
+	it("opens the tiers up to the season and no later one, every one of them from the last season on", function()
 		for rebirths = 0, 7 do
-			local open, shut = Seasons.unlocked(rebirths), Seasons.locked(rebirths)
-			local both = table.clone(open)
-			for _, id in shut do
-				table.insert(both, id)
-			end
-			expect(sorted(both)).toEqual(sorted(Lots.PURCHASABLE))
-			for _, id in open do
-				expect(Seasons.open(id, rebirths)).toBe(true)
-			end
-			for _, id in shut do
-				expect(Seasons.open(id, rebirths)).toBe(false)
+			for tier, row in TIERS do
+				for _, id in row[2] do
+					expect(`{id} {rebirths}: {Seasons.open(id, rebirths)}`).toBe(
+						`{id} {rebirths}: {tier <= rebirths + 1}`
+					)
+				end
 			end
 		end
-		expect(sorted(Seasons.unlocked(0))).toEqual(sorted(TIERS[1][2]))
-		expect(#Seasons.locked(5)).toBe(0)
 	end)
+end)
 
+describe("Seasons.opensNext", function()
 	it("names what the next season opens, and nothing after the last", function()
 		expect(sorted(Seasons.opensNext(0) :: { string })).toEqual(sorted(TIERS[2][2]))
 		expect(sorted(Seasons.opensNext(4) :: { string })).toEqual(sorted(TIERS[6][2]))

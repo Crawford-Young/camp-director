@@ -11,10 +11,8 @@ export type Config = {
 	cabinBaseCost: number, -- cost of the 2nd cabin
 	cabinGrowth: number, -- each further cabin costs this many times the previous one
 	cabinCapacity: number, -- campers per cabin
-	maxCounselors: number, -- counselor cap
 	counselorBaseCost: number, -- cost of the first counselor
 	counselorGrowth: number, -- each further counselor costs this many times the previous one
-	counselorSeasonGrowth: number, -- counselors are rehired each season at this many times the last season's prices
 	counselorSupervises: number, -- campers one counselor supervises
 	baseFee: number, -- arrival fee at 0 stars
 	feePerStar: number, -- fee = baseFee * (1 + feePerStar * stars) * multiplier
@@ -22,7 +20,7 @@ export type Config = {
 	tuitionPerStar: number, -- tuition scales by (1 + tuitionPerStar * stars)
 	rebirthBaseCost: number, -- cash needed for the first rebirth
 	rebirthGrowth: number, -- each rebirth costs this many times the previous one
-	rebirthBonus: number, -- income bonus per rebirth (0.5 = +50%)
+	rebirthBonus: number, -- income bonus per rebirth (0.8 = +80%)
 	cashPackMinutes: number, -- minutes of income a cash pack pays
 	cashPackMinimum: number, -- a cash pack never pays less than this
 }
@@ -37,20 +35,18 @@ Economy.DEFAULT = table.freeze({
 	startingCash = 100,
 	startingCabins = 1,
 	maxCabins = 12,
-	cabinBaseCost = 140,
+	cabinBaseCost = 125,
 	cabinGrowth = 2,
 	cabinCapacity = 4,
-	maxCounselors = 16,
-	counselorBaseCost = 280,
-	counselorGrowth = 1.03,
-	counselorSeasonGrowth = 1.4,
+	counselorBaseCost = 1_600,
+	counselorGrowth = 1.02,
 	counselorSupervises = 3,
 	baseFee = 5,
 	feePerStar = 1,
 	tuitionPerSecond = 0.5,
 	tuitionPerStar = 0.2,
-	rebirthBaseCost = 2_400,
-	rebirthGrowth = 2.5,
+	rebirthBaseCost = 3_600,
+	rebirthGrowth = 2.35,
 	rebirthBonus = 0.8,
 	cashPackMinutes = 10,
 	cashPackMinimum = 250,
@@ -58,11 +54,11 @@ Economy.DEFAULT = table.freeze({
 
 Economy.ACTIVITIES = table.freeze({
 	table.freeze({ id = "messHall", name = "Mess Hall", need = "food", cost = 25 }),
-	table.freeze({ id = "hammocks", name = "Hammock Grove", need = "rest", cost = 150 }),
-	table.freeze({ id = "campfire", name = "Campfire Ring", need = "fun", cost = 280 }),
-	table.freeze({ id = "craftHut", name = "Arts & Crafts", need = "fun", cost = 950 }),
-	table.freeze({ id = "snackShack", name = "Snack Shack", need = "food", cost = 560 }),
-	table.freeze({ id = "stargazing", name = "Stargazing Deck", need = "rest", cost = 142_000 }),
+	table.freeze({ id = "hammocks", name = "Hammock Grove", need = "rest", cost = 300 }),
+	table.freeze({ id = "campfire", name = "Campfire Ring", need = "fun", cost = 900 }),
+	table.freeze({ id = "craftHut", name = "Arts & Crafts", need = "fun", cost = 1_400 }),
+	table.freeze({ id = "snackShack", name = "Snack Shack", need = "food", cost = 1_000 }),
+	table.freeze({ id = "stargazing", name = "Stargazing Deck", need = "rest", cost = 130_000 }),
 	-- The fields, courts and waterfront.
 	table.freeze({ id = "soccer", name = "Soccer Pitch", need = "fun", cost = 4_000 }),
 	table.freeze({ id = "basketball", name = "Basketball Pavilion", need = "fun", cost = 4_800 }),
@@ -106,27 +102,19 @@ function Economy.cabinCost(config: Config, cabins: number): number
 	return math.floor(config.cabinBaseCost * config.cabinGrowth ^ (cabins - config.startingCabins))
 end
 
--- Cost of the next counselor when `hired` are already hired, after `rebirths` new seasons (none when omitted). Staff are
--- rehired every season at wages in step with the camp: times the cabin slots its open tiers hold, its season income
--- bonus and counselorSeasonGrowth per season gone by, so counselors stay a season's main sink as the camp grows.
-function Economy.counselorCost(config: Config, hired: number, rebirths: number?): number
+-- Cost of the next counselor when `hired` are already hired, after `rebirths` new seasons. Staff are rehired every
+-- season at wages in step with the camp's income: times the cabin slots its open tiers hold and its season income bonus.
+function Economy.counselorCost(config: Config, hired: number, rebirths: number): number
 	assert(isWhole(hired), `hired must be a whole number >= 0, got {hired}`)
-	local seasons = rebirths or 0
-	assert(isWhole(seasons), `rebirths must be a whole number >= 0, got {seasons}`)
-	local camp = Seasons.maxCabins(seasons) * (1 + seasons * config.rebirthBonus)
-	return math.floor(
-		config.counselorBaseCost * config.counselorGrowth ^ hired * config.counselorSeasonGrowth ^ seasons * camp
-	)
+	assert(isWhole(rebirths), `rebirths must be a whole number >= 0, got {rebirths}`)
+	local camp = Seasons.maxCabins(rebirths) * Economy.incomeMultiplier(config, rebirths, false)
+	return math.floor(config.counselorBaseCost * config.counselorGrowth ^ hired * camp)
 end
 
--- Whether one more cabin may be bought: below the cap and, given the camp's rebirths, the next slot's site open this
--- season. Without rebirths only the cap is checked.
-function Economy.canAddCabin(config: Config, cabins: number, rebirths: number?): boolean
+-- Whether one more cabin may be bought: below the cap, and the next slot's site open this season.
+function Economy.canAddCabin(config: Config, cabins: number, rebirths: number): boolean
 	if cabins >= config.maxCabins then
 		return false
-	end
-	if rebirths == nil then
-		return true
 	end
 	local slot = Seasons.CABIN_SLOTS[cabins + 1]
 	return slot ~= nil and Seasons.open(slot, rebirths)
@@ -134,7 +122,7 @@ end
 
 -- Whether `owner` may buy activity `id` now; when not, why: "unknown", "owned", "locked" (its site's season has not
 -- come) or "cash".
-function Economy.canBuyActivity(_config: Config, owner: Owner, id: string): (boolean, string?)
+function Economy.canBuyActivity(owner: Owner, id: string): (boolean, string?)
 	local activity = Economy.activity(id)
 	if not activity then
 		return false, "unknown"
@@ -151,8 +139,13 @@ function Economy.canBuyActivity(_config: Config, owner: Owner, id: string): (boo
 	return true, nil
 end
 
-function Economy.canHire(config: Config, hired: number): boolean
-	return hired < config.maxCounselors
+-- The most counselors a camp of `cabins` cabins can hire: enough to watch every bed. One more would watch nobody.
+function Economy.maxCounselors(config: Config, cabins: number): number
+	return math.ceil(Economy.capacity(config, cabins) / config.counselorSupervises)
+end
+
+function Economy.canHire(config: Config, hired: number, cabins: number): boolean
+	return hired < Economy.maxCounselors(config, cabins)
 end
 
 function Economy.capacity(config: Config, cabins: number): number
@@ -193,10 +186,13 @@ function Economy.cashPackAmount(config: Config, incomePerMinute: number): number
 	return math.max(config.cashPackMinimum, math.floor(incomePerMinute * config.cashPackMinutes))
 end
 
--- Cash needed for the next rebirth after `rebirths` rebirths.
+-- Cash needed for the next rebirth after `rebirths` rebirths: rebirthGrowth times the last one while it opens a tier.
+-- Once every tier is open the camp earns more only through its season bonus, so the price rises in step with that.
 function Economy.rebirthCost(config: Config, rebirths: number): number
 	assert(isWhole(rebirths), `rebirths must be a whole number >= 0, got {rebirths}`)
-	return math.floor(config.rebirthBaseCost * config.rebirthGrowth ^ rebirths)
+	local opening = math.min(rebirths, Seasons.LAST - 2) -- the rebirth that opens the last tier
+	local risen = Economy.incomeMultiplier(config, rebirths, false) / Economy.incomeMultiplier(config, opening, false)
+	return math.floor(config.rebirthBaseCost * config.rebirthGrowth ^ opening * risen)
 end
 
 -- Whether `owner` may start the next season: the season's cash and every site of the current tier owned (what an old

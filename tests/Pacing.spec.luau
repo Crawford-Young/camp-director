@@ -59,6 +59,19 @@ describe("Pacing.simulate", function()
 		expect(base.seasons[6].purchases >= 14 + 9 + 3).toBe(true)
 	end)
 
+	it("rates the camp on the activities its season has opened, as the server does", function()
+		-- Season 1 owns all three it can within minutes: 0.75 * 3 + 2 = 4.25 stars. Rated on the whole catalog (0.75 * 3
+		-- + 3/15 * 2 = 2.65 stars) the same purchases take 39 minutes.
+		within("season 1 minutes", base.seasons[1].minutes, 31, 33)
+	end)
+
+	it("hires only the counselors the season's beds need", function()
+		-- Season 1: three activities, two counselors for four beds, the season price.
+		expect(base.seasons[1].purchases).toBe(3 + 2 + 1)
+		-- Season 6: fifteen activities, eleven cabins, sixteen counselors for forty-eight beds.
+		expect(base.seasons[6].purchases).toBe(15 + 11 + 16)
+	end)
+
 	it("runs in well under a second", function()
 		local started = os.clock()
 		Pacing.simulate(config)
@@ -97,6 +110,14 @@ describe("Economy.DEFAULT paced by Pacing.simulate", function()
 	it("never waits more than 15 min for a purchase, the season price included", function()
 		for _, row in base.seasons do
 			within(`season {row.season} longest wait`, row.longestWaitMinutes, 0, 15)
+		end
+	end)
+
+	it("keeps every wait within 15 min for a camp a little sadder or happier than assumed", function()
+		for _, happiness in { 0.6, 0.9 } do
+			for _, row in Pacing.simulate(config, { happiness = happiness }).seasons do
+				within(`happiness {happiness} season {row.season} longest wait`, row.longestWaitMinutes, 0, 15)
+			end
 		end
 	end)
 
