@@ -1,14 +1,15 @@
 --!strict
 -- Stands Shared.Furniture's pieces in a building: each first as its boxes (Furniture.boxes), solid wood, swapped for
 -- its WorldArt.FURNITURE mesh once that has loaded; and a spot on every seat and mattress, taken by its prompt (never by
--- walking into it, so crossing a full hall seats nobody by accident): sit at a table, lie flat in a bunk. The meshes load through Art (once per server) in their
--- own thread so no world build or purchase waits; a failed load warns once and its pieces stay boxes. A piece
--- whose building was cleared before its mesh arrived is left alone.
+-- walking into it, so crossing a full hall seats nobody by accident): sit at a table, lie flat in a bunk. The meshes
+-- load through Art (once per server) in their own thread so no world build or purchase waits; a failed load warns once
+-- and its pieces stay boxes. A piece whose building was cleared before its mesh arrived is left alone.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Furniture = require(Shared:WaitForChild("Furniture") :: ModuleScript)
+local Spots = require(Shared:WaitForChild("Spots") :: ModuleScript)
 local WorldArt = require(Shared:WaitForChild("WorldArt") :: ModuleScript)
 
 local Art = require(script.Parent:WaitForChild("Art") :: ModuleScript)
@@ -115,9 +116,8 @@ local function seat(parent: Instance, s: Furniture.Spot, origin: CFrame)
 end
 
 -- A bunk mattress: its prompt lays a player flat on it, head to the wall, and the same prompt gets them up again and
--- stands them in the aisle at the bunk's foot. (A Seat would sit them upright through the bunk above.)
+-- stands them where its camper would stand. (A Seat would sit them upright through the bunk above.)
 local LIE_LIFT = 0.6 -- a lying character's middle above the mattress
-local FOOT_OUT = 6 -- from the mattress middle to where a sleeper stands when they get up
 
 -- Where a body lying flat on its back has its middle: `top` is the middle of the mattress's top, `head` the level unit
 -- direction to the bunk's head. The body's up runs along the bunk.
@@ -132,6 +132,18 @@ type Bed = { top: Vector3, take: (taken: boolean) -> () }
 local beds: { Bed } = {}
 local reserved: { Vector3 } = {}
 local SAME_BED = 1 -- studs
+
+-- Stands a player's character upright by the bunk whose mattress top is at `top`, on its standing spot (Spots.bunks):
+-- clear floor at every level of a lodge, so also while the bunk goes in a rebuild.
+local function standByBunk(character: Model, top: Vector3)
+	for _, bunk in Spots.bunks(Spots.siteAt(top.X, top.Z) or "") do
+		if (Vector3.new(bunk.x, bunk.y, bunk.z) - top).Magnitude < SAME_BED then
+			local stand = bunk.stand
+			character:PivotTo(CFrame.new(stand.x, stand.y :: number + STAND_UP, stand.z))
+			return
+		end
+	end
+end
 
 -- Keeps the bunk at `top` for a camper (`on`), getting up any player in it and hiding its prompt, or gives it back.
 function Furnishings.reserve(top: Vector3, on: boolean)
@@ -172,7 +184,7 @@ local function bed(parent: Instance, s: Furniture.Spot, origin: CFrame)
 			root.Anchored = false
 			humanoid.PlatformStand = false
 			if stand then
-				standBeside(character, part, Vector3.new(0, 0, -FOOT_OUT), s.y)
+				standByBunk(character, top)
 			end
 		end
 	end
@@ -227,7 +239,7 @@ local function bed(parent: Instance, s: Furniture.Spot, origin: CFrame)
 			table.remove(beds, i)
 		end
 		if sleeper then
-			release(false)
+			release(true)
 		end
 	end)
 	part.Parent = parent
