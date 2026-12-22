@@ -329,31 +329,54 @@ describe("Greybox.building", function()
 		return { name = "Piece", cx = cx, cz = cz, sx = sx, sz = sz, sy = sy }
 	end
 
-	it("walls up a window a piece taller than the sill stands against, keeping the rest", function()
-		local w, d, c = 20, 16, 12 -- one window a side wall, centred at z = 0
-		local function runsWith(pieces): (number, number, number)
-			local boxes = Greybox.building(w, d, c, "single", pieces)
-			return #windowRuns(boxes, -w / 2 - WALL / 2, d),
-				#windowRuns(boxes, w / 2 + WALL / 2, d),
-				#Greybox.windows(w, d, pieces)
-		end
-		local left, right, listed = runsWith({ piece(-w / 2 + 2, 1.5, 4, 0.5, SILL + 3) })
-		expect(left).toBe(0)
-		expect(right).toBe(1)
-		expect(listed).toBe(1)
-		-- Low enough to sit under the sill, set back from the wall, or beside the window: the window stays.
-		for _, p in
-			{ piece(-w / 2 + 1, 0, 2, 8, SILL), piece(-w / 2 + 3, 0, 2, 8, SILL + 3), piece(-w / 2 + 2, 4, 4, 4, 9) }
-		do
-			left, right, listed = runsWith({ p })
-			expect(left).toBe(1)
-			expect(right).toBe(1)
-			expect(listed).toBe(2)
-		end
-		local boxes = Greybox.building(w, d, c, "single", { piece(-w / 2 + 2, 1.5, 4, 0.5, SILL + 3) })
+	-- The z of every window on the left wall of a 20 wide room `d` deep, from both windows() and the wall's boxes.
+	local function leftWindows(d: number, pieces): { number }
+		local w, c = 20, 12
+		local boxes = Greybox.building(w, d, c, "single", pieces)
 		for _, b in boxes do
 			expect(b.sx > 0 and b.sy > 0 and b.sz > 0).toBe(true)
 		end
+		local out = {}
+		for _, win in Greybox.windows(w, d, pieces) do
+			if win.x < 0 then
+				table.insert(out, win.z)
+			end
+		end
+		local runs = windowRuns(boxes, -w / 2 - WALL / 2, d)
+		expect(#runs).toBe(#out)
+		for i, r in runs do
+			expect(out[i]).toBeCloseTo((r[1] + r[2]) / 2, 0.01)
+		end
+		-- The right wall, with nothing against it, keeps every window.
+		expect(#windowRuns(boxes, w / 2 + WALL / 2, d)).toBe(math.max(1, math.floor(d / 10)))
+		return out
+	end
+
+	it("leaves a window where it is behind a piece under the sill, set back from the wall, or beside it", function()
+		for _, p in { piece(-9, 0, 2, 8, SILL), piece(-7, 0, 2, 8, SILL + 3), piece(-8, 4, 4, 4, 9) } do
+			local windows = leftWindows(16, { p })
+			expect(#windows).toBe(1)
+			expect(windows[1]).toBe(0)
+		end
+	end)
+
+	it("slides a window along the wall to the nearest place clear of a tall piece standing against it", function()
+		-- From z = 0, a piece over -0.5..2.5 leaves the nearest clear place at -2.5 (its far side is 4.5 away).
+		local windows = leftWindows(16, { piece(-8, 1, 4, 3, 7) })
+		expect(#windows).toBe(1)
+		expect(windows[1]).toBeCloseTo(-2.5, EPS)
+		-- The nearest place clear of one piece is behind another: on to the next one.
+		windows = leftWindows(16, { piece(-8, 1, 4, 3, 7), piece(-8, -4, 4, 2, 7) })
+		expect(#windows).toBe(1)
+		expect(windows[1]).toBeCloseTo(4.5, EPS)
+	end)
+
+	it("walls up a window with nowhere clear to go: a stud of wall stays at each corner and between windows", function()
+		expect(#leftWindows(16, { piece(-8, 0, 4, 8, 7) })).toBe(0)
+		-- Two windows, centred at -5 and 5 in a 20 deep room, and one 5 wide space between the pieces: room for one.
+		local windows = leftWindows(20, { piece(-8, -6.25, 4, 7.5, 7), piece(-8, 6.25, 4, 7.5, 7) })
+		expect(#windows).toBe(1)
+		expect(math.abs(windows[1])).toBeCloseTo(0.5, EPS)
 	end)
 end)
 
