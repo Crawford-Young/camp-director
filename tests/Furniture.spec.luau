@@ -1,6 +1,7 @@
 --!strict
 -- Furniture inside the walk-in shells, sized from the people each must hold at full camp (Scale.CAPACITY). Every
 -- piece is in its building's frame: the origin the inside's centre at floor level, the door in the -Z wall.
+local Economy = require("../src/shared/Economy")
 local Furniture = require("../src/shared/Furniture")
 local Greybox = require("../src/shared/Greybox")
 local Harness = require("./harness")
@@ -276,7 +277,7 @@ describe("Furniture bunk rooms", function()
 	end)
 
 	it("shows a lodge's first level as 2 double bunks, and grows with the camper count", function()
-		local pieces = Furniture.lodge(Scale.CAPACITY.lodgeStart)
+		local pieces = Furniture.lodge(4)
 		expect(count(pieces, "BunkDouble")).toBe(2)
 		expect(sleepers(pieces)).toBe(4)
 		expect(sleepers(Furniture.lodge(10))).toBe(10)
@@ -285,10 +286,25 @@ describe("Furniture bunk rooms", function()
 
 	it("keeps at least two windows in a lodge at every level, clear of the bunks", function()
 		local spec = Scale.BUILDINGS.lodge
-		for level = Scale.CAPACITY.lodgeStart, Scale.CAPACITY.lodge, 4 do
-			local windows = Greybox.windows(spec.width, spec.depth, Furniture.lodge(level))
+		for _, beds in Economy.DEFAULT.lodgeBeds do
+			local windows = Greybox.windows(spec.width, spec.depth, Furniture.lodge(beds))
 			if #windows < 2 then
-				error(`a lodge of {level} keeps {#windows} windows`)
+				error(`a lodge of {beds} keeps {#windows} windows`)
+			end
+		end
+	end)
+
+	it("adds each level's bunks after the ones already there, every mattress staying where it was", function()
+		local top = Furniture.lodge(Scale.CAPACITY.lodge)
+		for _, beds in Economy.DEFAULT.lodgeBeds do
+			local pieces = Furniture.lodge(beds)
+			expect(sleepers(pieces)).toBe(beds)
+			for i, p in pieces do
+				local q = top[i]
+				expect(`{p.name} {p.cx} {p.cz} {p.sx} {p.sz}`).toBe(`{q.name} {q.cx} {q.cz} {q.sx} {q.sz}`)
+				for k, s in p.spots or {} do
+					expect(s).toEqual((q.spots :: { Furniture.Spot })[k])
+				end
 			end
 		end
 	end)
@@ -299,11 +315,11 @@ describe("Furniture bunk rooms", function()
 		expect(spec.depth + 2 * Scale.WALL).toBe(Scale.LODGE_PAD.depth)
 	end)
 
-	it("sleeps 4 in a small cabin: two double bunks, a 4 wide path clear from the door", function()
+	it("sleeps 3 in a small cabin: a double bunk and a cot, a 4 wide path clear from the door", function()
 		local spec = Scale.BUILDINGS.cabin
 		local pieces = Furniture.cabin(Scale.CAPACITY.cabin)
-		expect(count(pieces, "BunkDouble")).toBe(2)
-		expect(sleepers(pieces)).toBe(4)
+		expect(count(pieces, "BunkDouble")).toBe(1)
+		expect(sleepers(pieces)).toBe(3)
 		expectPlaced("cabin", pieces, spec, Scale.ROW_AISLE, spec.depth / 2)
 		expectBunks("cabin", pieces, spec)
 	end)
@@ -319,9 +335,10 @@ describe("Furniture bunk rooms", function()
 end)
 
 describe("Furniture.forSite", function()
-	it("furnishes the mess hall, every lodge at its first level and every small cabin", function()
+	it("furnishes the mess hall, every small cabin, and every lodge at its top level or for the beds given", function()
 		expect(#spots(Furniture.forSite("mess_hall"), "Seat")).toBe(#spots(hall(), "Seat"))
-		expect(sleepers(Furniture.forSite("lodge_3"))).toBe(Scale.CAPACITY.lodgeStart)
+		expect(sleepers(Furniture.forSite("lodge_3"))).toBe(Scale.CAPACITY.lodge)
+		expect(sleepers(Furniture.forSite("lodge_3", 8))).toBe(8)
 		expect(sleepers(Furniture.forSite("cabin_8"))).toBe(Scale.CAPACITY.cabin)
 		expect(#Furniture.forSite("flagpole_green")).toBe(0)
 	end)

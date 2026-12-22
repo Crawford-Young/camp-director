@@ -41,9 +41,8 @@ Scale.CAPACITY = table.freeze({
 	messHall = Scale.FULL_CAMP.people,
 	campfire = Scale.FULL_CAMP.people,
 	craftHut = 24,
-	lodge = 16,
-	lodgeStart = 4, -- a lodge's first level, Economy.DEFAULT.cabinCapacity
-	cabin = 4, -- a bed for every camper it brings, Economy.DEFAULT.cabinCapacity
+	lodge = 16, -- at its top level, the last of Economy.DEFAULT.lodgeBeds
+	cabin = 3, -- Economy.DEFAULT.cabinBeds
 })
 
 -- Furniture sizes for a character 5.5 tall and about 4 wide with arms.

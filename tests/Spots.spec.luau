@@ -515,21 +515,24 @@ describe("Spots.siteAt", function()
 end)
 
 describe("Spots.bunks", function()
-	it("has a bed for every camper each cabin brings, in every cabin slot", function()
+	it("has a bed for every camper each slot sleeps at its top level", function()
 		expect(#Seasons.CABIN_SLOTS).toBe(Economy.DEFAULT.maxCabins)
-		for _, id in Seasons.CABIN_SLOTS do
-			expect(#Spots.bunks(id) >= Economy.DEFAULT.cabinCapacity).toBe(true)
+		local most = Economy.slotBeds(Economy.DEFAULT, Economy.fullLevels(Economy.DEFAULT))
+		for slot, id in Seasons.CABIN_SLOTS do
+			expect(#Spots.bunks(id)).toBe(most[slot])
 		end
 	end)
 	it("gives each bed a standing spot of its own, within 9 studs of its mattress", function()
+		-- The top two levels' extra beds: the corners a full lodge's back-wall bunks close off are up to 12 away.
+		local open = Economy.beds(Economy.DEFAULT, 1, 2)
 		for _, id in Seasons.CABIN_SLOTS do
 			local taken: { [Spots.Spot]: boolean } = {}
-			for i = 1, Economy.DEFAULT.cabinCapacity do
-				local bunk = Spots.bunks(id)[i]
+			for i, bunk in Spots.bunks(id) do
+				local reach = if i <= open then 9 else 12
 				expect(taken[bunk.stand] == nil).toBe(true)
 				taken[bunk.stand] = true
 				expect(table.find(Spots.forSite(id), bunk.stand) ~= nil).toBe(true)
-				expect(math.sqrt((bunk.x - bunk.stand.x) ^ 2 + (bunk.z - bunk.stand.z) ^ 2) <= 9).toBe(true)
+				expect(math.sqrt((bunk.x - bunk.stand.x) ^ 2 + (bunk.z - bunk.stand.z) ^ 2) <= reach).toBe(true)
 			end
 		end
 	end)
@@ -609,12 +612,12 @@ describe("Spots.beside", function()
 		end
 	end)
 	it("is the spot closest to gap off when none is from gap to reach", function()
-		-- The lodge's spots stand 3 or so and 17 or more apart: none is 6 to 16 off.
-		local s = Spots.forSite("lodge_1")[1]
-		local by = Spots.beside("lodge_1", s.x, s.z, Fights.GATHER_RING, Fights.COUNSELOR_RANGE)
+		-- The water blob's few spots stand close together: none is 6 to 16 off its first.
+		local s = Spots.forSite("water_blob")[1]
+		local by = Spots.beside("water_blob", s.x, s.z, Fights.GATHER_RING, Fights.COUNSELOR_RANGE)
 		local byD = math.sqrt((by.x - s.x) ^ 2 + (by.z - s.z) ^ 2)
 		expect(byD < Fights.GATHER_RING).toBe(true)
-		for _, other in Spots.forSite("lodge_1") do
+		for _, other in Spots.forSite("water_blob") do
 			local d = math.sqrt((other.x - s.x) ^ 2 + (other.z - s.z) ^ 2)
 			expect(math.abs(d - Fights.GATHER_RING) >= math.abs(byD - Fights.GATHER_RING)).toBe(true)
 		end

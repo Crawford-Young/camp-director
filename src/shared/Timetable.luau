@@ -117,20 +117,24 @@ function Timetable.feeling(needs: Needs.Needs): string?
 	return if value < Timetable.LOW then FEELING[name] else nil
 end
 
--- The lowest bed number from 1 not in `taken`; nil when all `beds` are.
-function Timetable.freeBed(taken: { [number]: boolean }, beds: number): number?
-	for bed = 1, beds do
-		if not taken[bed] then
-			return bed
+-- The lowest free bed number, nil when every one is in `taken`. `beds` is how many each cabin slot has; each slot's
+-- numbers start `stride` after the last one's, the most beds a slot can have, so a lodge that grows renumbers nobody.
+function Timetable.freeBed(taken: { [number]: boolean }, beds: { number }, stride: number): number?
+	for slot, count in beds do
+		for place = 1, count do
+			local bed = (slot - 1) * stride + place
+			if not taken[bed] then
+				return bed
+			end
 		end
 	end
 	return nil
 end
 
--- The cabin slot and the place in it (both from 1) of bed number `bed`, with `perCabin` beds to a cabin.
-function Timetable.bunk(bed: number, perCabin: number): (number, number)
+-- The cabin slot and the place in it (both from 1) of bed number `bed`, numbered as in freeBed.
+function Timetable.bunk(bed: number, stride: number): (number, number)
 	assert(bed >= 1 and bed == math.floor(bed), `bed must be a whole number >= 1, got {bed}`)
-	return (bed - 1) // perCabin + 1, (bed - 1) % perCabin + 1
+	return (bed - 1) // stride + 1, (bed - 1) % stride + 1
 end
 
 -- The HUD's line for `now`, to the last 5 minutes: "6:40 AM  ·  Breakfast".

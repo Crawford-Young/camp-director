@@ -381,7 +381,7 @@ describe("Outfits change looks only", function()
 			return {
 				cash = 1e9,
 				rebirths = rebirths,
-				cabins = 12,
+				cabinLevels = Economy.fullLevels(config),
 				activities = activities,
 				outfit = outfit,
 				outfits = outfits,

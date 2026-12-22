@@ -1,6 +1,7 @@
 --!strict
 -- Player save profile: defaults, migration from older shapes, rebirth reset and the session lock. Pure.
 
+local Economy = require("./Economy")
 local Outfits = require("./Outfits")
 
 export type Lock = { jobId: string, time: number }
@@ -8,7 +9,7 @@ export type Profile = {
 	version: number,
 	cash: number,
 	rebirths: number,
-	cabins: number,
+	cabinLevels: { number }, -- each owned cabin slot's level, in Seasons.CABIN_SLOTS order
 	counselors: number,
 	activities: { string },
 	receipts: { string },
@@ -19,15 +20,20 @@ export type Profile = {
 
 local SaveData = {}
 
-SaveData.VERSION = 2
+SaveData.VERSION = 3
 SaveData.LOCK_TIMEOUT = 180 -- seconds before another server may take over a lock (3 autosaves)
+
+-- Cabin slots at their first level.
+local function firstLevels(cabins: number): { number }
+	return table.create(cabins, 1)
+end
 
 function SaveData.default(startingCash: number, startingCabins: number): Profile
 	return {
 		version = SaveData.VERSION,
 		cash = startingCash,
 		rebirths = 0,
-		cabins = startingCabins,
+		cabinLevels = firstLevels(startingCabins),
 		counselors = 0,
 		activities = {},
 		receipts = {},
@@ -82,8 +88,38 @@ local function cleanLock(value: any): Lock?
 	return nil
 end
 
--- Turns whatever the DataStore returned into a v2 profile (v1 had no outfits: none bought, Classic Green worn), or nil
--- plus "corrupt" / "newer".
+-- Before v3 a save counted its cabins, each sleeping OLD_BEDS. They come back at level 1, then lodges go up, lodge 1
+-- first, until the camp sleeps as many as it did.
+local OLD_BEDS = 4
+local function levelsFromCount(cabins: number): { number }
+	local config = Economy.DEFAULT
+	local top = Economy.fullLevels(config)
+	local count = math.min(cabins, #top)
+	local levels = firstLevels(count)
+	for slot = 1, count do
+		while Economy.capacity(config, levels) < count * OLD_BEDS and levels[slot] < top[slot] do
+			levels[slot] += 1
+		end
+	end
+	return levels
+end
+
+-- Copies a list of cabin levels: one a slot never reaches becomes 1, those past the last slot are dropped, and there
+-- are never fewer than `startingCabins`.
+local function cleanLevels(value: any, startingCabins: number): { number }
+	local list = if type(value) == "table" then value else {}
+	local levels = firstLevels(startingCabins)
+	for slot, top in Economy.fullLevels(Economy.DEFAULT) do
+		local level = list[slot]
+		if level ~= nil then
+			levels[slot] = if isWhole(level) and level >= 1 and level <= top then level else 1
+		end
+	end
+	return levels
+end
+
+-- Turns whatever the DataStore returned into a v3 profile, or nil plus "corrupt" / "newer". v1 had no outfits (none
+-- bought, Classic Green worn); v1 and v2 had a cabin count for levels.
 function SaveData.migrate(raw: any, startingCash: number, startingCabins: number): (Profile?, string?)
 	if raw == nil then
 		return SaveData.default(startingCash, startingCabins), nil
@@ -106,7 +142,9 @@ function SaveData.migrate(raw: any, startingCash: number, startingCabins: number
 	end
 	profile.cash = cleanCash(raw.cash, startingCash)
 	profile.rebirths = cleanWhole(raw.rebirths, 0)
-	profile.cabins = cleanWhole(raw.cabins, startingCabins)
+	profile.cabinLevels = if raw.version < 3
+		then levelsFromCount(cleanWhole(raw.cabins, startingCabins))
+		else cleanLevels(raw.cabinLevels, startingCabins)
 	profile.counselors = cleanWhole(raw.counselors, 0)
 	profile.activities = cleanStrings(raw.activities)
 	profile.receipts = cleanStrings(raw.receipts)
@@ -118,13 +156,13 @@ function SaveData.migrate(raw: any, startingCash: number, startingCabins: number
 	return profile, nil
 end
 
--- Mutates: a new season. Counts a rebirth and rebuilds everything: the starting cash and cabins, no counselors, no
--- activities (the profile holds no other upgrades). Receipts (Robux purchases), counselor outfits and the worn pick
+-- Mutates: a new season. Counts a rebirth and rebuilds everything: the starting cash and cabins at level 1, no
+-- counselors, no activities (the profile holds no other upgrades). Receipts (Robux purchases), counselor outfits and the worn pick
 -- (cosmetic, never progress) and the lock are kept; game passes are owned on Roblox, not in the profile.
 function SaveData.applyRebirth(profile: Profile, startingCabins: number, startingCash: number)
 	profile.rebirths += 1
 	profile.cash = startingCash
-	profile.cabins = startingCabins
+	profile.cabinLevels = firstLevels(startingCabins)
 	profile.counselors = 0
 	profile.activities = {}
 end
