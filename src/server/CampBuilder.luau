@@ -12,6 +12,7 @@ local Workspace = game:GetService("Workspace")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Boundary = require(Shared:WaitForChild("Boundary") :: ModuleScript)
 local Decor = require(Shared:WaitForChild("Decor") :: ModuleScript)
+local Economy = require(Shared:WaitForChild("Economy") :: ModuleScript)
 local Furniture = require(Shared:WaitForChild("Furniture") :: ModuleScript)
 local Greybox = require(Shared:WaitForChild("Greybox") :: ModuleScript)
 local Heightmap = require(Shared:WaitForChild("Heightmap") :: ModuleScript)
@@ -813,14 +814,18 @@ local OPEN_SITES: { [string]: (Site, Instance) -> () } = {
 	stargazing = stargazing,
 }
 
+local CHIMNEY_LEVEL = 3 -- the first lodge level with a chimney
+
 local SITES: { [string]: Site } = {}
 for _, site in Sites.all() do
 	SITES[site.id] = site
 end
 
 -- Builds one site's shell, pavilion or props into a Model named by its id under `parent`, or nothing when the
--- site has none (the stairs, the spawn and the buy pads). The fixed camp at start and every purchase use it.
-function CampBuilder.site(id: string, parent: Instance): Model?
+-- site has none (the stairs, the spawn and the buy pads). The fixed camp at start, every purchase and every lodge
+-- upgrade use it: a lodge is built for the `beds` of its level, which its sign names, with a chimney from
+-- CHIMNEY_LEVEL up.
+function CampBuilder.site(id: string, parent: Instance, beds: number?): Model?
 	local site = SITES[id]
 	local kind = Sites.shellKind(id)
 	local open = OPEN_SITES[id]
@@ -830,8 +835,14 @@ function CampBuilder.site(id: string, parent: Instance): Model?
 	local model = Instance.new("Model")
 	model.Name = id
 	if kind then
-		local extras = { chimney = kind == "lodge" or kind == "messHall" }
-		building(model, site.name, Scale.BUILDINGS[kind], site.x, site.z, site.yaw or 0, Furniture.forSite(id), extras)
+		local name, extras = site.name, { chimney = kind == "messHall" }
+		local level = if kind == "lodge" and beds then table.find(Economy.DEFAULT.lodgeBeds, beds) else nil
+		if level then
+			name = `{site.name}: level {level}, {beds} beds`
+			extras.chimney = level >= CHIMNEY_LEVEL
+		end
+		local furniture = Furniture.forSite(id, beds)
+		building(model, name, Scale.BUILDINGS[kind], site.x, site.z, site.yaw or 0, furniture, extras)
 	end
 	if open then
 		open(site, model)

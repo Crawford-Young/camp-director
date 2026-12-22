@@ -242,6 +242,18 @@ local function ownedActivities(): { [string]: boolean }
 	return owned
 end
 
+-- The level of each owned cabin slot, in slot order.
+local function cabinLevels(): { number }
+	local levels = {}
+	local raw = player:GetAttribute("CabinLevels")
+	if type(raw) == "string" then
+		for level in string.gmatch(raw, "%d+") do
+			table.insert(levels, tonumber(level) :: number)
+		end
+	end
+	return levels
+end
+
 local packButton: TextButton? = nil
 -- New Season wipes the camp, so the shop button needs a second tap within 4 seconds.
 local rebirthArmedAt = -math.huge
@@ -335,7 +347,8 @@ local function rebuildShop()
 			child:Destroy()
 		end
 	end
-	local cabins = attribute("Cabins", config.startingCabins)
+	local levels = cabinLevels()
+	local cabins = #levels
 	local counselors = attribute("Counselors", 0)
 	local rebirths = attribute("Rebirths", 0)
 	local order = 0
@@ -356,15 +369,33 @@ local function rebuildShop()
 
 	-- Only what this season can buy is listed: anything locked to a later season is hidden.
 	if Economy.canAddCabin(config, cabins, rebirths) then
-		add(
-			`Cabin (+{config.cabinCapacity} campers)  {Format.cash(Economy.cabinCost(config, cabins))}`,
-			GREEN,
-			function()
-				Buy:FireServer("cabin")
-			end
-		)
+		local name, more = Seasons.siteName(Seasons.CABIN_SLOTS[cabins + 1]), Economy.beds(config, cabins + 1, 1)
+		add(`{name} (+{more} campers)  {Format.cash(Economy.cabinCost(config, cabins))}`, GREEN, function()
+			Buy:FireServer("cabin")
+		end)
 	end
-	if Economy.canHire(config, counselors, cabins, player:GetAttribute("HeadCounselor") == true) then
+	for slot, level in levels do
+		if Economy.canUpgrade(config, levels, slot, rebirths) then
+			local more = Economy.beds(config, slot, level + 1) - Economy.beds(config, slot, level)
+			add(
+				`{Seasons.siteName(Seasons.CABIN_SLOTS[slot])} level {level + 1} (+{more} campers)  {Format.cash(
+					Economy.upgradeCost(config, level)
+				)}`,
+				GREEN,
+				function()
+					Buy:FireServer("upgrade", slot)
+				end
+			)
+		end
+	end
+	if
+		Economy.canHire(
+			config,
+			counselors,
+			Economy.capacity(config, levels),
+			player:GetAttribute("HeadCounselor") == true
+		)
+	then
 		add(
 			`Counselor (watches {config.counselorSupervises})  {Format.cash(
 				Economy.counselorCost(config, counselors, rebirths)
@@ -517,7 +548,7 @@ end)
 
 for _, name in
 	{
-		"Cabins",
+		"CabinLevels",
 		"Counselors",
 		"Rebirths",
 		"Activities",

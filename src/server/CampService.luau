@@ -69,6 +69,11 @@ local OPEN_CORNER = { 4, 5 }
 -- A water site's buy pad stands this far beside its for-sale sign on the shore, its whole 6 x 6 top on dry ground.
 local SHORE_PAD_OFFSET = 5
 local PAD_HALF = 3
+-- A lodge's upgrade pad stands this far along its front wall from the door's middle, clear of the porch campers walk in
+-- by.
+local UPGRADE_PAD_SIDE = 11
+-- Bed numbers a cabin slot takes up, whatever its level: a lodge that grows leaves every camper its bed.
+local BED_STRIDE = Scale.CAPACITY.lodge
 -- The owned-structure band over a door, between the door's top and the ceiling.
 local BAND_HEIGHT = 1.5
 local BAND_DEPTH = 0.2
@@ -151,7 +156,7 @@ type Camper = {
 	activityId: string?,
 	activityLeft: number,
 	stayLeft: number,
-	-- Its bed for the whole stay, counted over the camp's cabins (Timetable.bunk), and the bunk itself while it is in
+	-- Its bed for the whole stay, counted BED_STRIDE to a cabin slot (Timetable.bunk), and the bunk itself while it is in
 	-- it or on its way there.
 	bed: number,
 	bunk: Spots.Bunk?,
@@ -441,7 +446,7 @@ local function canHire(camp: Camp): boolean
 	return Economy.canHire(
 		config,
 		profile.counselors,
-		profile.cabins,
+		Economy.capacity(config, profile.cabinLevels),
 		camp.player:GetAttribute("HeadCounselor") == true
 	)
 end
@@ -838,7 +843,7 @@ local function freeBed(camp: Camp): number?
 	for _, camper in camp.campers do
 		taken[camper.bed] = true
 	end
-	return Timetable.freeBed(taken, Economy.capacity(config, camp.profile.cabins))
+	return Timetable.freeBed(taken, Economy.slotBeds(config, camp.profile.cabinLevels), BED_STRIDE)
 end
 
 -- Lays the camper, standing by its bunk, down in it: flat on its back, head to the bunk's head. A player lying there
@@ -919,7 +924,7 @@ local function nextStop(camp: Camp, camper: Camper)
 	end
 	camper.activityId, camper.activityLeft, camper.bunk = goal.id, stay, nil
 	if goal.kind == "bed" then
-		local slot, place = Timetable.bunk(camper.bed, config.cabinCapacity)
+		local slot, place = Timetable.bunk(camper.bed, BED_STRIDE)
 		local siteId = CABIN_SITES[slot].id
 		local bunk = Spots.bunks(siteId)[place]
 		camper.state = "walking"
@@ -1477,7 +1482,8 @@ local function buildCabin(folder: Instance, site: Site)
 	doorBand(folder, site, shell, CABIN_COLOR)
 end
 
--- What each purchasable site shows now: BUILT, LOCKED (nothing), or the text of the lot it shows.
+-- What each purchasable site shows now: BUILT (with its beds, a lodge or cabin), LOCKED (nothing), or the text of the
+-- lot it shows.
 local BUILT = "\0built"
 local LOCKED = "\0locked"
 local shownSites: { [string]: string } = {}
@@ -1485,11 +1491,14 @@ local shownSites: { [string]: string } = {}
 -- The one code path for every purchasable site (Lots.PURCHASABLE): owned by `profile` -> its shell, pavilion or
 -- props, built the moment it changes hands; unowned in a tier the season has not opened -> nothing at all (no
 -- outline, no sign); otherwise its lot, priced where it can be bought now. Load, purchase, New Season and a director
--- leaving (profile nil: a first season's camp) all come through here; an unchanged site is left alone.
+-- leaving (profile nil: a first season's camp) all come through here; an unchanged site is left alone. A lodge that
+-- went up a level is rebuilt round its sleepers: its first bunks stand where they did, the campers' still taken
+-- (Furnishings.reserve).
 local function showSites(profile: Profile?)
 	local folder = campModel:FindFirstChild("Sites") :: Folder
 	local rebirths = if profile then profile.rebirths else 0
 	local owned: { [string]: boolean } = {}
+	local beds: { [string]: number } = {}
 	local prices: { [string]: number } = {}
 	local have = if profile then ownedActivities(profile) else {}
 	for _, activity in Economy.ACTIVITIES do
@@ -1501,18 +1510,20 @@ local function showSites(profile: Profile?)
 		end
 	end
 	if profile then
-		for slot = 1, math.min(profile.cabins, #CABIN_SITES) do
-			owned[CABIN_SITES[slot].id] = true
+		local cabins = #profile.cabinLevels
+		for slot, sleeps in Economy.slotBeds(config, profile.cabinLevels) do
+			local id = CABIN_SITES[slot].id
+			owned[id], beds[id] = true, sleeps
 		end
-		local nextSlot = CABIN_SITES[profile.cabins + 1]
-		if nextSlot and Economy.canAddCabin(config, profile.cabins, rebirths) then
-			prices[nextSlot.id] = Economy.cabinCost(config, profile.cabins)
+		local nextSlot = CABIN_SITES[cabins + 1]
+		if nextSlot and Economy.canAddCabin(config, cabins, rebirths) then
+			prices[nextSlot.id] = Economy.cabinCost(config, cabins)
 		end
 	end
 	for _, id in Lots.PURCHASABLE do
 		local locked = not owned[id] and not Seasons.open(id, rebirths)
 		local lot = if owned[id] or locked then nil else Lots.lot(id, prices[id])
-		local want = if lot then lot.text elseif locked then LOCKED else BUILT
+		local want = if lot then lot.text elseif locked then LOCKED else `{BUILT}{beds[id] or ""}`
 		if shownSites[id] ~= want then
 			local old = folder:FindFirstChild(id)
 			if old then
@@ -1521,7 +1532,7 @@ local function showSites(profile: Profile?)
 			if lot then
 				CampBuilder.lot(lot, folder)
 			elseif not locked then
-				CampBuilder.site(id, folder)
+				CampBuilder.site(id, folder, beds[id])
 			end
 			shownSites[id] = want
 		end
@@ -1540,7 +1551,7 @@ local function openSites(profile: Profile): { string }
 			table.insert(open, site.id)
 		end
 	end
-	for slot = 1, math.min(profile.cabins, #CABIN_SITES) do
+	for slot in profile.cabinLevels do
 		table.insert(open, CABIN_SITES[slot].id)
 	end
 	return open
@@ -1661,17 +1672,31 @@ end
 
 local function buyCabin(camp: Camp)
 	local profile = camp.profile
-	if not Economy.canAddCabin(config, profile.cabins, profile.rebirths) then
-		local nextSlot = Seasons.CABIN_SLOTS[profile.cabins + 1]
-		if profile.cabins < config.maxCabins and nextSlot then
+	local cabins = #profile.cabinLevels
+	if not Economy.canAddCabin(config, cabins, profile.rebirths) then
+		local nextSlot = Seasons.CABIN_SLOTS[cabins + 1]
+		if cabins < config.maxCabins and nextSlot then
 			notify(camp, `{Seasons.siteName(nextSlot)} opens in Season {Seasons.tierOf(nextSlot)}`)
 		else
 			notify(camp, "Your camp has every cabin it can fit")
 		end
 		return
 	end
-	if spend(camp, Economy.cabinCost(config, camp.profile.cabins)) then
-		camp.profile.cabins += 1
+	if spend(camp, Economy.cabinCost(config, cabins)) then
+		table.insert(profile.cabinLevels, 1)
+		refreshStructures(camp)
+	end
+end
+
+-- Raises the lodge in cabin slot `slot` a level: any number may arrive from the client.
+local function upgradeLodge(camp: Camp, slot: number)
+	local levels = camp.profile.cabinLevels
+	if not Economy.canUpgrade(config, levels, slot, camp.profile.rebirths) then
+		notify(camp, "That lodge can't be upgraded now")
+		return
+	end
+	if spend(camp, Economy.upgradeCost(config, levels[slot])) then
+		levels[slot] += 1
 		refreshStructures(camp)
 	end
 end
@@ -1757,7 +1782,9 @@ local function rebirth(camp: Camp)
 		notify(
 			camp,
 			`Buy the {Seasons.andList(
-				Seasons.siteNames(Seasons.unbought(camp.profile.rebirths, camp.profile.cabins, camp.profile.activities))
+				Seasons.siteNames(
+					Seasons.unbought(camp.profile.rebirths, #camp.profile.cabinLevels, camp.profile.activities)
+				)
 			)} first`
 		)
 		return
@@ -1798,12 +1825,28 @@ refreshStructures = function(camp: Camp)
 	local dynamic = camp.model:FindFirstChild("Dynamic") :: Folder
 	dynamic:ClearAllChildren()
 
-	for slot = 1, math.min(camp.profile.cabins, #CABIN_SITES) do
-		buildCabin(dynamic, CABIN_SITES[slot])
+	local levels = camp.profile.cabinLevels
+	local rebirths = camp.profile.rebirths
+	for slot, level in levels do
+		local site = CABIN_SITES[slot]
+		buildCabin(dynamic, site)
+		if Economy.canUpgrade(config, levels, slot, rebirths) then
+			pad(
+				camp,
+				dynamic,
+				frontOf(site, shellOf(site) :: Scale.Building, PAD_STANDOFF, UPGRADE_PAD_SIDE),
+				`{site.name} level {level + 1} {Format.cash(Economy.upgradeCost(config, level))}`,
+				"Upgrade",
+				function()
+					guarded(camp, function()
+						upgradeLodge(camp, slot)
+					end)
+				end
+			)
+		end
 	end
 
 	local owned = ownedActivities(camp.profile)
-	local rebirths = camp.profile.rebirths
 	for _, activity in Economy.ACTIVITIES do
 		if owned[activity.id] then
 			buildActivity(dynamic, activity)
@@ -1826,13 +1869,13 @@ refreshStructures = function(camp: Camp)
 	syncCounselors(camp)
 
 	-- The cabin pad stands at the next cabin slot's door while that slot is open this season; else no pad.
-	if Economy.canAddCabin(config, camp.profile.cabins, rebirths) then
-		local slot = CABIN_SITES[camp.profile.cabins + 1]
+	if Economy.canAddCabin(config, #levels, rebirths) then
+		local slot = CABIN_SITES[#levels + 1]
 		pad(
 			camp,
 			dynamic,
 			frontOf(slot, shellOf(slot) :: Scale.Building, PAD_STANDOFF, 0),
-			`{slot.name} {Format.cash(Economy.cabinCost(config, camp.profile.cabins))}`,
+			`{slot.name} {Format.cash(Economy.cabinCost(config, #levels))}`,
 			"Buy",
 			function()
 				guarded(camp, function()
@@ -1857,7 +1900,7 @@ refreshStructures = function(camp: Camp)
 	end
 	-- The season pad and the HUD's shop (attribute SeasonPlan) say the same: this season, what of its tier is still
 	-- unbought, and what the next one opens.
-	local plan = Seasons.plan(camp.profile.rebirths, camp.profile.cabins, camp.profile.activities)
+	local plan = Seasons.plan(camp.profile.rebirths, #levels, camp.profile.activities)
 	camp.player:SetAttribute("SeasonPlan", plan)
 	pad(
 		camp,
@@ -1938,7 +1981,7 @@ end
 local function tickCamp(camp: Camp, dt: number)
 	local profile = camp.profile
 	local boost = multiplier(camp)
-	local capacity = Economy.capacity(config, profile.cabins)
+	local capacity = Economy.capacity(config, profile.cabinLevels)
 
 	-- The bell: every camper answers it in its own time.
 	local block = DayClock.now().block.id
@@ -2150,7 +2193,7 @@ local function tickCamp(camp: Camp, dt: number)
 	player:SetAttribute("Waiting", camp.queue.waiting)
 	player:SetAttribute("Missing", missing)
 	player:SetAttribute("Capacity", capacity)
-	player:SetAttribute("Cabins", profile.cabins)
+	player:SetAttribute("CabinLevels", table.concat(profile.cabinLevels, ","))
 	player:SetAttribute("Counselors", profile.counselors)
 	player:SetAttribute("Rebirths", profile.rebirths)
 	player:SetAttribute("Activities", table.concat(profile.activities, ","))
@@ -2188,13 +2231,14 @@ local function updateRoles()
 	end
 end
 
--- DebugFullCamp's camp: a copy of the profile owning every cabin, counselor and activity the game sells, with cash to
--- spare, so every purchasable site is built and campers fill to capacity. The saved profile is never touched.
+-- DebugFullCamp's camp: a copy of the profile owning every cabin, every lodge at its top level, and every counselor and
+-- activity the game sells, with cash to spare, so every purchasable site is built and campers fill to capacity. The
+-- saved profile is never touched.
 local function fullCamp(profile: Profile): Profile
 	local full = table.clone(profile)
 	full.cash = math.max(profile.cash, 1e9)
-	full.cabins = config.maxCabins
-	full.counselors = Economy.maxCounselors(config, full.cabins)
+	full.cabinLevels = Economy.fullLevels(config)
+	full.counselors = Economy.maxCounselors(config, Economy.capacity(config, full.cabinLevels))
 	full.activities = {}
 	for _, activity in Economy.ACTIVITIES do
 		table.insert(full.activities, activity.id)
@@ -2436,6 +2480,8 @@ function CampService.start()
 		guarded(camp, function()
 			if kind == "cabin" then
 				buyCabin(camp)
+			elseif kind == "upgrade" and type(arg) == "number" then
+				upgradeLodge(camp, arg)
 			elseif kind == "counselor" then
 				hireCounselor(camp)
 			elseif kind == "activity" and type(arg) == "string" and Economy.activity(arg) then
