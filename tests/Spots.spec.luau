@@ -1,6 +1,7 @@
 --!strict
 local Harness = require("./harness")
 local Economy = require("../src/shared/Economy")
+local Cars = require("../src/shared/Cars")
 local Fights = require("../src/shared/Fights")
 local Furniture = require("../src/shared/Furniture")
 local Heightmap = require("../src/shared/Heightmap")
@@ -449,13 +450,13 @@ describe("Spots.wayOut", function()
 	end)
 
 	it("stays dry from anywhere on the swim dock, whatever the camper was walking to", function()
-		-- Leaving for the cars, for the soccer pitch, and straying to each hideout.
+		-- Leaving for the drop-off, for the soccer pitch, and straying to each hideout.
 		local id = "waterfront_dock"
-		local car, pitch = Sites.CAR_QUEUE[1], Spots.forSite("soccer_pitch")[1]
+		local kerb, pitch = { x = Cars.KERB[1], z = Cars.KERB_Z }, Spots.forSite("soccer_pitch")[1]
 		-- The first hop from the landing of each.
 		local landing = assert(Waterfront.landing(id))
 		local hops = {
-			Routes.path(landing.x, landing.z, car.x, car.z)[2],
+			Routes.path(landing.x, landing.z, kerb.x, kerb.z)[2],
 			Routes.path(landing.x, landing.z, pitch.x, pitch.z, "soccer_pitch")[2],
 		}
 		for _, hideout in MissingRules.hideouts() do

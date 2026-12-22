@@ -53,17 +53,21 @@ end
 -- The county road from the arch out to the world edge.
 line("road", Scale.ROAD_WIDTH, { { 0, 232 }, { 0, 360 } })
 
--- The drop-off loop, and a spur from its east side into the parking bay.
+-- The drop-off loop, and a spur from its east side into the parking bay. Paths.LOOP: its corners in order, from the
+-- east side round by +Z.
+local corners: { Point } = {}
 for i = 0, LOOP.sides - 1 do
 	local t0, t1 = 2 * math.pi * i / LOOP.sides, 2 * math.pi * (i + 1) / LOOP.sides
-	seg(
+	local s = seg(
 		"drive",
 		point(LOOP.cx + LOOP.rx * math.cos(t0), LOOP.cz + LOOP.rz * math.sin(t0)),
 		point(LOOP.cx + LOOP.rx * math.cos(t1), LOOP.cz + LOOP.rz * math.sin(t1)),
 		LOOP.width
 	)
+	table.insert(corners, s.a)
 end
-line("drive", SPUR_WIDTH, { segments[#segments - LOOP.sides + 1].a, { 42, 212 } })
+Paths.LOOP = table.freeze(corners) :: { Point }
+line("drive", SPUR_WIDTH, { corners[1], { 42, 212 } })
 
 -- The loop's two apexes: arriving cars stop on the -Z one's painted box (the drop-off); the +Z one meets the road.
 local function apex(sign: number): Point

@@ -656,8 +656,10 @@ while true do
 	local stars = attribute("Stars", 0)
 	starsLabel.Text = `{starText(stars)}  {stars}`
 	local missing = attribute("Missing", 0)
+	-- Campers waiting in their cars for a bed; the line has room for one count, and a missing camper comes first.
+	local waiting = attribute("Waiting", 0)
 	campersLabel.Text = `Campers {attribute("Campers", 0)}/{attribute("Capacity", 0)}`
-		.. (if missing > 0 then `  ·  {missing} missing!` else "")
+		.. (if missing > 0 then `  ·  {missing} missing!` elseif waiting > 0 then `  ·  {waiting} waiting` else "")
 	campersLabel.TextColor3 = if missing > 0 then RED else INK
 	local rebirths = attribute("Rebirths", 0)
 	seasonLabel.Text = `Season {rebirths + 1}  ·  income x{Economy.incomeMultiplier(

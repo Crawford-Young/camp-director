@@ -4,6 +4,7 @@
 -- is longer, all six seasons with every site bought take 10-20 h, no purchase waits more than 15 min, and rebuilding
 -- the earlier tiers after a reset takes under 20% of the season.
 local Harness = require("./harness")
+local Cars = require("../src/shared/Cars")
 local Economy = require("../src/shared/Economy")
 local Pacing = require("../src/shared/Pacing")
 local Routes = require("../src/shared/Routes")
@@ -24,8 +25,8 @@ local function within(label: string, value: number, low: number, high: number)
 end
 
 describe("Pacing.DEFAULTS", function()
-	it("holds a bed for the mean walk from a camper's spot at an activity to the waiting cars", function()
-		-- CampService walks a camper home at WALK_SPEED = 8 from its spot, by Spots.wayOut and Routes, to the first car.
+	it("holds a bed from when its camper heads home until the next one gets out of its car", function()
+		-- CampService walks a camper home at WALK_SPEED = 8 from its spot, by Spots.wayOut and Routes, to the kerb.
 		local function length(route: { Sites.Point }): number
 			local total = 0
 			for i = 2, #route do
@@ -37,7 +38,7 @@ describe("Pacing.DEFAULTS", function()
 		for _, activity in Economy.ACTIVITIES do
 			all[activity.id] = true
 		end
-		local car = Sites.CAR_QUEUE[1]
+		local kerb = { x = Cars.KERB[1], z = Cars.KERB_Z }
 		local sum, sites = 0, 0
 		for id in Seasons.visitable(all) do
 			local site = assert(Sites.activitySite(id))
@@ -49,13 +50,30 @@ describe("Pacing.DEFAULTS", function()
 					table.insert(back, p)
 				end
 				local from = back[#back]
-				seconds += (length(back) + length(Routes.path(from.x, from.z, car.x, car.z))) / 8
+				seconds += (length(back) + length(Routes.path(from.x, from.z, kerb.x, kerb.z))) / 8
 			end
 			sum += seconds / #spots
 			sites += 1
 		end
-		within("mean walk out, seconds", sum / sites, 40, 50)
-		within("the model's walk out, seconds", Pacing.DEFAULTS.walkOutSeconds, 40, 50)
+		-- Then its ride comes, it gets in, and the front waiting car drives to the stop.
+		local traffic = Cars.new()
+		local function untilStop(riders: number): number
+			local seconds = 0
+			while #Cars.step(traffic, 0.05, riders) == 0 do
+				seconds += 0.05
+			end
+			return seconds
+		end
+		local ride = untilStop(1)
+		local getIn = (math.sqrt((kerb.x - Cars.GET_OUT.x) ^ 2 + (kerb.z - Cars.GET_OUT.z) ^ 2)) / 8
+		traffic = Cars.new()
+		Cars.follow(traffic, { waiting = 1, sinceArrival = 0, sinceEntry = 0 }, false)
+		for _ = 1, 400 do
+			Cars.step(traffic, 0.05, 0)
+		end
+		Cars.follow(traffic, { waiting = 0, sinceArrival = 0, sinceEntry = 0 }, true)
+		local held = sum / sites + ride + getIn + untilStop(0)
+		within("the model's hold less the measured one, seconds", Pacing.DEFAULTS.bedHeldSeconds - held, -2, 2)
 	end)
 
 	it("restates the server's camp constants and the model's stated assumptions", function()
@@ -110,8 +128,8 @@ describe("Pacing.simulate", function()
 		expect(base.seasons[6].purchases).toBe(15 + 11 + 16)
 	end)
 
-	it("holds a leaving camper's bed until it has walked out", function()
-		local instant = Pacing.simulate(config, { walkOutSeconds = 0 })
+	it("holds a leaving camper's bed until the next one can have it", function()
+		local instant = Pacing.simulate(config, { bedHeldSeconds = 0 })
 		expect(instant.seasons[1].minutes < base.seasons[1].minutes).toBe(true)
 	end)
 
@@ -151,9 +169,9 @@ describe("Economy.DEFAULT paced by Pacing.simulate", function()
 
 	it("earns about as much from a bed at 3 stars with day-long stays as with the 195 s stays before them", function()
 		-- Before: a 20 fee and 195 s at 0.5 * 1.6 a second, the bed held 45 s more: 176 / 240.
-		local stay, walkOut = Pacing.DEFAULTS.staySeconds, Pacing.DEFAULTS.walkOutSeconds
+		local stay, held = Pacing.DEFAULTS.staySeconds, Pacing.DEFAULTS.bedHeldSeconds
 		local earned = Economy.fee(config, 3, 1) + Economy.tuitionPerSecond(config, 1, 3, 1) * stay
-		within("share of the old rate", earned / (stay + walkOut) / (176 / 240), 0.95, 1.05)
+		within("share of the old rate", earned / (stay + held) / (176 / 240), 0.95, 1.05)
 	end)
 
 	it("reaches season 6 with every site bought in 10-20 h", function()
