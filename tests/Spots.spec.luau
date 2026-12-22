@@ -1,6 +1,7 @@
 --!strict
 local Harness = require("./harness")
 local Economy = require("../src/shared/Economy")
+local Fights = require("../src/shared/Fights")
 local Furniture = require("../src/shared/Furniture")
 local Heightmap = require("../src/shared/Heightmap")
 local Props = require("../src/shared/Props")
@@ -508,6 +509,62 @@ describe("Spots.siteAt", function()
 	it("is nil on the terrain", function()
 		expect(Spots.siteAt(byId.soccer_pitch.x, byId.soccer_pitch.z)).toBe(nil)
 		expect(Spots.siteAt(0, 0)).toBe(nil)
+	end)
+end)
+
+describe("Spots.beside", function()
+	it("is within a counselor's reach of a fight at any spot on a raised floor, and out of its way", function()
+		local far = {}
+		local all = {}
+		for _, activity in Economy.ACTIVITIES do
+			all[activity.id] = true
+		end
+		for id in Seasons.visitable(all) do
+			local site = assert(Sites.activitySite(id))
+			for _, s in Spots.forSite(site) do
+				if Spots.siteAt(s.x, s.z) == site then
+					local by = Spots.beside(site, s.x, s.z, Fights.GATHER_RING)
+					local d = math.sqrt((by.x - s.x) ^ 2 + (by.z - s.z) ^ 2)
+					if d < Fights.GATHER_RING or d > Fights.COUNSELOR_RANGE then
+						table.insert(far, `{site} ({s.x}, {s.z}): {d}`)
+					end
+				end
+			end
+		end
+		expect(far).toEqual({})
+	end)
+	it("is the nearest spot that far off, and the nearest of all when none is", function()
+		local s = Spots.forSite("waterfront_dock")[1]
+		local by = Spots.beside("waterfront_dock", s.x, s.z, 6)
+		for _, other in Spots.forSite("waterfront_dock") do
+			local d = math.sqrt((other.x - s.x) ^ 2 + (other.z - s.z) ^ 2)
+			expect(d < 6 or d >= math.sqrt((by.x - s.x) ^ 2 + (by.z - s.z) ^ 2)).toBe(true)
+		end
+		expect(Spots.beside("waterfront_dock", s.x, s.z, 1000)).toBe(s)
+	end)
+end)
+
+describe("Spots.openHop", function()
+	it("is true over the soccer pitch", function()
+		local at = byId.soccer_pitch
+		expect(Spots.openHop(at.x, at.z, at.x + 6, at.z)).toBe(true)
+		expect(Spots.openHop(at.x, at.z, at.x, at.z)).toBe(true)
+	end)
+	it("is false over water, onto a deck and through a walk-in shell", function()
+		local landing = assert(Waterfront.landing("waterfront_dock"))
+		local s = Spots.forSite("waterfront_dock")[1]
+		expect(Heightmap.water(-85, -70) ~= nil).toBe(true)
+		expect(Spots.siteAt(-85, -70)).toBe(nil)
+		expect(Spots.openHop(-85, -70, -85, -70)).toBe(false)
+		expect(Spots.openHop(landing.x + 4, landing.z, s.x, s.z)).toBe(false)
+		-- Dry ground right through the camp office, so only its floor can stop the walk.
+		local office = byId.camp_office
+		for dx = -40, 40 do
+			expect(Heightmap.water(office.x + dx, office.z)).toBe(nil)
+		end
+		expect(Spots.siteAt(office.x - 40, office.z)).toBe(nil)
+		expect(Spots.siteAt(office.x + 40, office.z)).toBe(nil)
+		expect(Spots.openHop(office.x - 40, office.z, office.x + 40, office.z)).toBe(false)
 	end)
 end)
 

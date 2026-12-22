@@ -567,4 +567,34 @@ function Spots.siteAt(x: number, z: number): string?
 	return nil
 end
 
+-- The site's standing spot nearest (x, z) but at least `gap` from it (the nearest of all when none is that far): where
+-- a counselor stands by a fight on a raised floor.
+function Spots.beside(id: string, x: number, z: number, gap: number): Spot
+	local best: Spot?, bestD = nil, math.huge
+	local close: Spot?, closeD = nil, math.huge
+	for _, spot in Spots.forSite(id) do
+		local d = dist(x, z, spot.x, spot.z)
+		if d >= gap and d < bestD then
+			best, bestD = spot, d
+		end
+		if d < closeD then
+			close, closeD = spot, d
+		end
+	end
+	return assert(best or close, `{id} has no standing spots`)
+end
+
+-- Whether the straight walk from (ax, az) to (bx, bz) stays on open ground: dry, and off every raised floor (a deck, a
+-- walk-in shell).
+function Spots.openHop(ax: number, az: number, bx: number, bz: number): boolean
+	local steps = math.max(1, math.ceil(dist(ax, az, bx, bz)))
+	for k = 0, steps do
+		local x, z = ax + (bx - ax) * k / steps, az + (bz - az) * k / steps
+		if Heightmap.water(x, z) or Spots.siteAt(x, z) then
+			return false
+		end
+	end
+	return true
+end
+
 return table.freeze(Spots)

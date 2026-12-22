@@ -1,14 +1,31 @@
 --!strict
 local Harness = require("./harness")
+local Economy = require("../src/shared/Economy")
 local Fights = require("../src/shared/Fights")
+local MissingRules = require("../src/shared/MissingRules")
 local Needs = require("../src/shared/Needs")
 local Spots = require("../src/shared/Spots")
 local Sites = require("../src/shared/Sites")
 
 local describe, it, expect = Harness.describe, Harness.it, Harness.expect
 
+-- Nothing unmet, supervised, not at an activity, every need served by the camp.
 local function calm(): Fights.Conditions
-	return { at = nil, bored = false, hungry = false, supervised = true, watching = false }
+	return {
+		at = nil,
+		needs = Needs.full(),
+		offered = { fun = true, food = true, rest = true },
+		supervised = true,
+		watching = false,
+	}
+end
+
+local function needs(changes: { [string]: number }): Needs.Needs
+	local n: any = Needs.full()
+	for key, value in changes do
+		n[key] = value
+	end
+	return n
 end
 
 local function with(changes: { [string]: any }): Fights.Conditions
@@ -26,15 +43,14 @@ end
 describe("Fights constants", function()
 	it("exposes the tuned values", function()
 		expect(Fights.MAX).toBe(1)
-		expect(Fights.START).toBe(1)
-		expect(Fights.RISE.fun).toBe(0.02)
-		expect(Fights.RISE.food).toBe(0.02)
-		expect(Fights.RISE.rest).toBe(0.02)
-		expect(Fights.BORED_FALL).toBe(0.0025)
-		expect(Fights.HUNGRY_FALL).toBe(0.0015)
-		expect(Fights.UNSUPERVISED_FALL).toBe(0.0015)
-		expect(Fights.WATCH_FALL).toBe(0.005)
-		expect(Fights.HUNGRY_BELOW).toBe(30)
+		expect(Fights.START).toBe(0.8)
+		expect(Fights.UNMET_BELOW).toBe(30)
+		expect(Fights.RISE).toBe(0.03)
+		expect(Fights.UNMET_FALL).toBe(0.011)
+		expect(Fights.UNSERVED_FALL).toBe(0.025)
+		expect(Fights.SUPERVISED_RISE).toBe(0.005)
+		expect(Fights.UNSUPERVISED_FALL).toBe(0.0075)
+		expect(Fights.WATCH_FALL).toBe(0.01)
 		expect(Fights.FIGHT_MOOD).toBe(0.4)
 		expect(Fights.FIGHT_RANGE).toBe(6)
 		expect(Fights.CAMPERS_PER_FIGHT).toBe(16)
@@ -60,34 +76,55 @@ describe("Fights constants", function()
 end)
 
 describe("Fights.step", function()
-	it("holds a supervised, busy, fed camper's mood", function()
-		expect(Fights.step(0.5, 10, calm())).toBeCloseTo(0.5)
-	end)
-	it("rises at an activity, a meal and asleep", function()
-		expect(Fights.step(0.5, 5, with({ at = "fun" }))).toBeCloseTo(0.5 + 0.02 * 5)
-		expect(Fights.step(0.5, 5, with({ at = "food" }))).toBeCloseTo(0.5 + 0.02 * 5)
-		expect(Fights.step(0.5, 5, with({ at = "rest" }))).toBeCloseTo(0.5 + 0.02 * 5)
-	end)
-	it("falls while bored", function()
-		expect(Fights.step(0.5, 10, with({ bored = true }))).toBeCloseTo(0.5 - 0.0025 * 10)
-	end)
-	it("falls while hungry", function()
-		expect(Fights.step(0.5, 10, with({ hungry = true }))).toBeCloseTo(0.5 - 0.0015 * 10)
+	it("rises a little while a counselor watches and nothing is unmet", function()
+		expect(Fights.step(0.5, 10, calm())).toBeCloseTo(0.5 + 0.005 * 10)
 	end)
 	it("falls while unsupervised", function()
-		expect(Fights.step(0.5, 10, with({ supervised = false }))).toBeCloseTo(0.5 - 0.0015 * 10)
+		expect(Fights.step(0.5, 10, with({ supervised = false }))).toBeCloseTo(0.5 - 0.0075 * 10)
+	end)
+	it("rises at an activity, a meal and asleep", function()
+		for _, name in Needs.NAMES do
+			expect(Fights.step(0.5, 5, with({ at = name }))).toBeCloseTo(0.5 + (0.03 + 0.005) * 5)
+		end
+	end)
+	it("falls for each unmet need: bored, hungry and tired", function()
+		for _, name in Needs.NAMES do
+			expect(Fights.step(0.5, 10, with({ needs = needs({ [name] = 29.9 }) }))).toBeCloseTo(
+				0.5 + (0.005 - 0.011) * 10
+			)
+			expect(Fights.step(0.5, 10, with({ needs = needs({ [name] = 30 }) }))).toBeCloseTo(0.5 + 0.005 * 10)
+		end
+		local two = with({ needs = needs({ fun = 0, food = 0 }) })
+		expect(Fights.step(0.5, 10, two)).toBeCloseTo(0.5 + (0.005 - 2 * 0.011) * 10)
+	end)
+	it("falls faster for an unmet need nothing in camp fills", function()
+		local c = with({ needs = needs({ fun = 0 }), offered = { food = true, rest = true } })
+		expect(Fights.step(0.5, 10, c)).toBeCloseTo(0.5 + (0.005 - 0.025) * 10)
+	end)
+	it("does not count the need being filled as unmet", function()
+		local c = with({ at = "food", needs = needs({ food = 5 }) })
+		expect(Fights.step(0.5, 5, c)).toBeCloseTo(0.5 + (0.03 + 0.005) * 5)
+	end)
+	it("does not rise at an activity while another need is unmet", function()
+		local c = with({ at = "food", needs = needs({ fun = 5 }) })
+		expect(Fights.step(0.5, 10, c)).toBeCloseTo(0.5 + (0.005 - 0.011) * 10)
 	end)
 	it("falls while watching a fight", function()
-		expect(Fights.step(0.5, 10, with({ watching = true }))).toBeCloseTo(0.5 - 0.005 * 10)
+		expect(Fights.step(0.5, 10, with({ watching = true }))).toBeCloseTo(0.5 + (0.005 - 0.01) * 10)
 	end)
 	it("adds every rule that holds", function()
-		-- bored + hungry + unsupervised + watching: 0.0025 + 0.0015 + 0.0015 + 0.005 = 0.0105 a second
-		local all = with({ bored = true, hungry = true, supervised = false, watching = true })
-		expect(Fights.step(0.5, 10, all)).toBeCloseTo(0.5 - 0.0105 * 10)
+		-- hungry (served) + bored (unserved) + unsupervised + watching: 0.011 + 0.025 + 0.0075 + 0.01 = 0.0535 a second
+		local all = with({
+			needs = needs({ food = 0, fun = 0 }),
+			offered = { food = true },
+			supervised = false,
+			watching = true,
+		})
+		expect(Fights.step(0.6, 10, all)).toBeCloseTo(0.6 - 0.0535 * 10)
 	end)
 	it("clamps to 0..MAX", function()
 		expect(Fights.step(0.99, 10, with({ at = "fun" }))).toBe(1)
-		expect(Fights.step(0.01, 10, with({ bored = true, supervised = false }))).toBe(0)
+		expect(Fights.step(0.01, 10, with({ supervised = false }))).toBe(0)
 	end)
 	it("rejects a negative or infinite dt", function()
 		expect(function()
@@ -99,81 +136,87 @@ describe("Fights.step", function()
 	end)
 end)
 
-describe("Fights.isHungry", function()
-	it("is true once food drops below HUNGRY_BELOW", function()
-		expect(Fights.isHungry({ fun = 100, food = 30, rest = 100 })).toBe(false)
-		expect(Fights.isHungry({ fun = 100, food = 29.9, rest = 100 })).toBe(true)
+describe("Fights.offered", function()
+	it("is the needs the given activities fill, by the catalog", function()
+		expect(Fights.offered({ messHall = true, campfire = true }, Economy.ACTIVITIES)).toEqual({
+			food = true,
+			fun = true,
+		})
+		expect(Fights.offered({ hammocks = true }, Economy.ACTIVITIES)).toEqual({ rest = true })
+	end)
+	it("is empty in a camp with nothing built", function()
+		expect(Fights.offered({}, Economy.ACTIVITIES)).toEqual({})
 	end)
 end)
 
-describe("Fights tuning (pacing: #17 assumes mean happiness about 0.75)", function()
+describe("Fights tuning", function()
 	local TICK = 0.5
+	local STAY = 240 -- the longest stay (CampService's STAY_SECONDS)
+	local AT = 8 -- seconds at an activity (CampService's ACTIVITY_SECONDS)
 
-	-- A scripted camper over `seconds`: needs drain as CampService drains them, the activity fills its need, and
-	-- `script(t)` says what the camper is doing at time t. Returns the second the mood first went under FIGHT_MOOD
-	-- (nil if never) and the lowest mood seen.
-	local function run(seconds: number, script: (number) -> (Needs.NeedName?, boolean, boolean)): (number?, number)
-		local mood, needs = Fights.START, Needs.full()
-		local low, reached = mood, nil
-		local t = 0
-		while t < seconds do
-			t += TICK
-			local at, bored, supervised = script(t)
-			needs = Needs.drain(needs, TICK, at)
+	-- One camper under the server's rules: it walks `walk` seconds to an activity for its lowest served need, stays AT
+	-- seconds, and goes on. A supervised camper whose need runs out is topped up; an unsupervised one strays. Returns
+	-- the second its mood first went under FIGHT_MOOD (nil if never), and the second it strayed (nil if never).
+	local function run(owned: { [string]: boolean }, walk: number, supervised: boolean): (number?, number?)
+		local mood, n = Fights.START, Needs.full()
+		local offered = Fights.offered(owned, Economy.ACTIVITIES)
+		local going = Needs.chooseActivity(n, owned, Economy.ACTIVITIES)
+		local left, at = walk, nil :: Needs.NeedName?
+		for t = TICK, STAY, TICK do
+			n = Needs.drain(n, TICK, at)
 			if at then
-				needs = Needs.fill(needs, at, Needs.FILL_RATE * TICK)
+				n = Needs.fill(n, at, Needs.FILL_RATE * TICK)
+			end
+			if Needs.isDepleted(n) then
+				if not supervised then
+					return nil, t
+				end
+				n = Needs.restore(n, MissingRules.RETURN_FLOOR)
 			end
 			mood = Fights.step(mood, TICK, {
 				at = at,
-				bored = bored,
-				hungry = Fights.isHungry(needs),
+				needs = n,
+				offered = offered,
 				supervised = supervised,
 				watching = false,
 			})
-			low = math.min(low, mood)
-			if reached == nil and mood < Fights.FIGHT_MOOD then
-				reached = t
+			if mood < Fights.FIGHT_MOOD then
+				return t, nil
+			end
+			left -= TICK
+			if left <= 0 and going then
+				if at then
+					at, left = nil, walk
+					going = Needs.chooseActivity(n, owned, Economy.ACTIVITIES)
+				else
+					local entry = Economy.activity(going)
+					at, left = (entry :: any).need, AT
+				end
 			end
 		end
-		return reached, low
+		return nil, nil
 	end
 
-	it("a supervised camper with activities to go to never reaches FIGHT_MOOD in a 4-minute stay", function()
-		-- 20 s walking, then 8 s at an activity (CampService's ACTIVITY_SECONDS): fun, a meal, a rest, in turn.
-		local reached, low = run(240, function(t)
-			if t % 28 >= 20 then
-				return Needs.NAMES[(t // 28) % 3 + 1], false, true
-			end
-			return nil, false, true
-		end)
-		expect(reached).toBe(nil)
-		expect(low >= Fights.HAPPY_AT).toBe(true)
+	local ALL_NEEDS = { messHall = true, hammocks = true, campfire = true }
+
+	it("a supervised camper with every need served never reaches FIGHT_MOOD in its stay", function()
+		for _, walk in { 5, 10, 20, 30 } do
+			expect((run(ALL_NEEDS, walk, true))).toBe(nil)
+		end
 	end)
-	it("an unsupervised camper with activities to go to stays happy too", function()
-		local reached, low = run(240, function(t)
-			return if t % 28 >= 20 then "fun" else nil, false, false
-		end)
-		expect(reached).toBe(nil)
-		expect(low >= Fights.HAPPY_AT).toBe(true)
+	it("a supervised camper in a camp with nothing for fun gets angry in its stay", function()
+		local angry = run({ messHall = true, hammocks = true }, 20, true)
+		expect(angry ~= nil).toBe(true)
 	end)
-	it("a bored, unsupervised camper reaches FIGHT_MOOD in 2 to 4 minutes", function()
-		-- Full mood, full needs: 0.004 a second until food drops under 30 (about 78 s), then 0.0055: about 130 s.
-		local reached = run(600, function()
-			return nil, true, false
-		end)
-		expect(reached ~= nil).toBe(true)
-		local seconds = reached :: number
-		expect(seconds >= 120 and seconds <= 240).toBe(true)
-		expect(seconds).toBeCloseTo(130, 2)
+	it("a camper in an empty camp, unsupervised, gets angry before it strays", function()
+		local angry, strayed = run({}, 20, false)
+		expect(angry ~= nil).toBe(true)
+		expect(strayed).toBe(nil)
 	end)
-	it("a bored but supervised camper takes longer than an unsupervised one", function()
-		local unsupervised = run(600, function()
-			return nil, true, false
-		end) :: number
-		local supervised = run(600, function()
-			return nil, true, true
-		end) :: number
-		expect(supervised > unsupervised).toBe(true)
+	it("an unsupervised camper gets angry even with every need served, a supervised one does not", function()
+		local angry = run(ALL_NEEDS, 25, false)
+		expect(angry ~= nil).toBe(true)
+		expect((run(ALL_NEEDS, 25, true))).toBe(nil)
 	end)
 end)
 

@@ -2,23 +2,22 @@
 -- Camper mood and the fights it starts (camp-director#14). Pure and deterministic: no random number decides anything,
 -- so the same camp state always gives the same fight. Callers pass values in.
 --
--- Mood is its own slow value, not Needs.happiness: needs swing fast (they drain about 1 point a second and refill 15
--- a second for an 8-second activity) and know nothing of counselors or fights. Mood moves by one named rate per rule
--- below, and is fed by the needs through `hungry` (isHungry). Rating still reads Needs.happiness, so the pacing
--- model's mean happiness (#17) is untouched; fights reach the stars only through `penalty`.
+-- Mood is its own slow value, not Needs.happiness: a need refills in seconds, a mood takes a minute to mend. It moves
+-- by the named rates below. Rating still reads Needs.happiness, so the pacing model's mean happiness (#17) is
+-- untouched; fights reach the stars only through `penalty`.
 
 local Needs = require("./Needs")
 local Sites = require("./Sites")
 
 type Point = Sites.Point
 
--- What a camper is doing this tick. `at`: the need of the activity it is at (food is a meal, rest is asleep), nil when
--- not at one. `bored`: nothing to do (no activity available, or waiting). `supervised`: a counselor watches it.
+-- What a camper feels this tick. `at`: the need of the activity it is at (food is a meal, rest a sleep), nil when not
+-- at one. `offered`: the needs some activity in camp fills (Fights.offered). `supervised`: a counselor watches it.
 -- `watching`: within WATCH_RADIUS of a fight.
 export type Conditions = {
 	at: Needs.NeedName?,
-	bored: boolean,
-	hungry: boolean,
+	needs: Needs.Needs,
+	offered: { [Needs.NeedName]: boolean },
 	supervised: boolean,
 	watching: boolean,
 }
@@ -35,40 +34,47 @@ local Fights = {}
 -- Mood ----------------------------------------------------------------------------------------------------------------
 
 Fights.MAX = 1
-Fights.START = 1 -- an arriving camper's mood
--- Per second at an activity, by the need it fills: fun, a meal, a rest.
-Fights.RISE = table.freeze({ fun = 0.02, food = 0.02, rest = 0.02 }) :: Needs.Needs
--- Per second, each while it holds; they add up.
-Fights.BORED_FALL = 0.0025
-Fights.HUNGRY_FALL = 0.0015
-Fights.UNSUPERVISED_FALL = 0.0015
-Fights.WATCH_FALL = 0.005
-Fights.HUNGRY_BELOW = 30 -- the food need under which a camper is hungry
+Fights.START = 0.8 -- an arriving camper's mood
+Fights.UNMET_BELOW = 30 -- a need under this is unmet: fun is bored, food is hungry, rest is tired
+-- Per second; every rule that holds adds up.
+Fights.RISE = 0.03 -- at an activity, a meal or asleep, with no other need unmet
+Fights.UNMET_FALL = 0.011 -- each unmet need the camp has an activity for (on the way, or waiting)
+Fights.UNSERVED_FALL = 0.025 -- each unmet need nothing in camp fills
+Fights.SUPERVISED_RISE = 0.005
+Fights.UNSUPERVISED_FALL = 0.0075
+Fights.WATCH_FALL = 0.01
 
--- The camper's mood after `dt` seconds of `conditions`, clamped to 0..MAX.
+-- The camper's mood after `dt` seconds of `conditions`, clamped to 0..MAX. The need being filled never counts as unmet.
 function Fights.step(mood: number, dt: number, conditions: Conditions): number
 	assert(dt >= 0 and dt < math.huge, `dt must be >= 0 and finite, got {dt}`)
 	local rate = 0
-	if conditions.at then
-		rate += Fights.RISE[conditions.at]
+	for _, name in Needs.NAMES do
+		if name ~= conditions.at and conditions.needs[name] < Fights.UNMET_BELOW then
+			rate -= if conditions.offered[name] then Fights.UNMET_FALL else Fights.UNSERVED_FALL
+		end
 	end
-	if conditions.bored then
-		rate -= Fights.BORED_FALL
+	if conditions.at and rate == 0 then
+		rate += Fights.RISE
 	end
-	if conditions.hungry then
-		rate -= Fights.HUNGRY_FALL
-	end
-	if not conditions.supervised then
-		rate -= Fights.UNSUPERVISED_FALL
-	end
+	rate += if conditions.supervised then Fights.SUPERVISED_RISE else -Fights.UNSUPERVISED_FALL
 	if conditions.watching then
 		rate -= Fights.WATCH_FALL
 	end
 	return math.clamp(mood + rate * dt, 0, Fights.MAX)
 end
 
-function Fights.isHungry(needs: Needs.Needs): boolean
-	return needs.food < Fights.HUNGRY_BELOW
+-- The needs that `activities` (id -> true, those campers can go to) fill, by `catalog` (Economy.ACTIVITIES).
+function Fights.offered(
+	activities: { [string]: boolean },
+	catalog: { { id: string, need: Needs.NeedName } }
+): { [Needs.NeedName]: boolean }
+	local out: { [Needs.NeedName]: boolean } = {}
+	for _, entry in catalog do
+		if activities[entry.id] then
+			out[entry.need] = true
+		end
+	end
+	return out
 end
 
 -- Who fights ----------------------------------------------------------------------------------------------------------
@@ -183,7 +189,7 @@ end
 
 -- Breaking up ---------------------------------------------------------------------------------------------------------
 
-Fights.COOL_OFF = 45 -- seconds both campers cool off
+Fights.COOL_OFF = 45 -- seconds both campers cool off, once there
 Fights.COOL_MOOD = 0.6 -- the mood a broken-up camper is raised to: above FIGHT_MOOD, so no refight at once
 Fights.COOL_OFF_SITE = "camp_office" -- where they cool off: a free standing spot of Spots.forSite
 Fights.COUNSELOR_RANGE = 16 -- studs from the fight's centre
