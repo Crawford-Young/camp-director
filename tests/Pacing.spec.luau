@@ -59,9 +59,9 @@ describe("Pacing.DEFAULTS", function()
 	end)
 
 	it("restates the server's camp constants and the model's stated assumptions", function()
-		-- CampService: TICK = 0.5, STAY_SECONDS = { 150, 240 } (the model stays the mean); happiness is assumed.
+		-- CampService: TICK = 0.5, STAY_SECONDS = { 540, 900 } (the model stays the mean); happiness is assumed.
 		expect(Pacing.DEFAULTS.tick).toBe(0.5)
-		expect(Pacing.DEFAULTS.staySeconds).toBe(195)
+		expect(Pacing.DEFAULTS.staySeconds).toBe(720)
 		expect(Pacing.DEFAULTS.happiness).toBe(0.75)
 		expect(Pacing.DEFAULTS.lastSeason).toBe(Seasons.LAST)
 		expect(Pacing.DEFAULTS.cash2x).toBe(false)
@@ -147,6 +147,13 @@ describe("Economy.DEFAULT paced by Pacing.simulate", function()
 				`season {i} longer than season {i - 1}: true`
 			)
 		end
+	end)
+
+	it("earns about as much from a bed at 3 stars with day-long stays as with the 195 s stays before them", function()
+		-- Before: a 20 fee and 195 s at 0.5 * 1.6 a second, the bed held 45 s more: 176 / 240.
+		local stay, walkOut = Pacing.DEFAULTS.staySeconds, Pacing.DEFAULTS.walkOutSeconds
+		local earned = Economy.fee(config, 3, 1) + Economy.tuitionPerSecond(config, 1, 3, 1) * stay
+		within("share of the old rate", earned / (stay + walkOut) / (176 / 240), 0.95, 1.05)
 	end)
 
 	it("reaches season 6 with every site bought in 10-20 h", function()

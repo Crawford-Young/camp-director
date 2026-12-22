@@ -1885,9 +1885,6 @@ local function tickCamp(camp: Camp, dt: number)
 		end
 	end
 
-	-- The Head Counselor pass can arrive mid-game; a hire syncs straight away (refreshStructures).
-	syncCounselors(camp)
-
 	-- Arrivals pay their fee on the way in.
 	camp.arrivalTimer += dt
 	local interval = Rating.arrivalInterval(camp.stars)

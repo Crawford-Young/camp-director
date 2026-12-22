@@ -71,6 +71,7 @@ describe("Timetable.goal", function()
 		local places = { MESS, SOCCER, place("hammocks", "rest", 5) }
 		expect(Timetable.goal("morning", { fun = 45, food = 40, rest = 30 }, places, 0).id).toBe("hammocks")
 		expect(Timetable.goal("morning", { fun = 45, food = 40, rest = 60 }, places, 0).id).toBe("messHall")
+		expect(Timetable.goal("morning", { fun = 30, food = 40, rest = 45 }, places, 0).id).toBe("soccer")
 		expect(Timetable.goal("morning", { fun = 80, food = 50, rest = 80 }, places, 0).id).toBe("soccer")
 	end)
 	it("goes on to the next-lowest need when no place fills the lowest", function()
