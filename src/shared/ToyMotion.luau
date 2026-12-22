@@ -12,7 +12,7 @@ export type Config = {
 	blobRise: number, -- studs the blob throws its rider up
 	slideSpeed: number, -- studs per second along the chute
 	dip: number, -- studs under the surface the feet end
-	minDepth: number, -- least water column at every entry
+	floorLift: number, -- studs from CHUTE's line up to the floor the rider is on
 }
 
 type Point3 = Waterfront.Point3
@@ -32,14 +32,15 @@ ToyMotion.DEFAULT = table.freeze({
 	blobRise = 14,
 	slideSpeed = 30,
 	dip = 2,
-	minDepth = 8,
+	-- CampBuilder's waterfront() centres a 0.5-thick floor slab on CHUTE's line; its sloping top is this far above it.
+	floorLift = 0.27,
 }) :: Config
 
 local function motion(name: string, site: string, kind: "dive" | "blob" | "slide", from: Point3): Motion
 	return table.freeze({ name = name, site = site, kind = kind, from = table.freeze(from) })
 end
 
-local low: Motion, blob: Motion
+local low: Motion?, blob: Motion?
 local high: { Motion } = {}
 -- Launch points come off the parts: boards reach out in +x, and the blob's south end is its -z one.
 for _, q in Waterfront.PARTS do
@@ -54,6 +55,8 @@ for _, q in Waterfront.PARTS do
 		blob = motion("blob launch", q.site, "blob", { x = q.cx, y = top, z = q.cz - q.sz / 2 })
 	end
 end
+assert(low, "ToyMotion: Waterfront.PARTS has no LowDive")
+assert(blob, "ToyMotion: Waterfront.PARTS has no Blob")
 
 local chute = Waterfront.CHUTE.points
 local slide = motion("slide exit", "waterslide", "slide", table.clone(chute[1]))
@@ -90,23 +93,29 @@ local function chuteTime(config: Config): number
 	return total / config.slideSpeed
 end
 
--- The jump from `a` to `b` going `rise` over `a` first: the seconds up and the seconds down.
-local function airtime(config: Config, a: Point3, b: Point3, rise: number): (number, number)
-	return math.sqrt(2 * rise / config.gravity), math.sqrt(2 * (a.y + rise - b.y) / config.gravity)
+-- A point of the chute's line, lifted to the floor the rider is on.
+local function onFloor(config: Config, p: Point3): Point3
+	return { x = p.x, y = p.y + config.floorLift, z = p.z }
 end
 
--- The jump's start and rise: off the toy, or for the slide a plain drop off the chute's end.
-local function jump(config: Config, m: Motion): (Point3, number)
+-- Where a motion's jump starts and its upward speed there: off the toy, or off the chute's lip still heading down.
+local function takeoff(config: Config, m: Motion): (Point3, number)
 	if m.kind == "slide" then
-		return chute[#chute], 0
+		local a, b = chute[#chute - 1], chute[#chute]
+		return onFloor(config, b), config.slideSpeed * (b.y - a.y) / length(a, b)
 	end
-	return m.from, if m.kind == "blob" then config.blobRise else config.diveRise
+	local rise = if m.kind == "blob" then config.blobRise else config.diveRise
+	return m.from, math.sqrt(2 * config.gravity * rise)
+end
+
+-- Seconds from leaving `a` at upward speed `v` until falling to `b`'s height.
+local function airtime(config: Config, a: Point3, b: Point3, v: number): number
+	return (v + math.sqrt(v * v + 2 * config.gravity * (a.y - b.y))) / config.gravity
 end
 
 function ToyMotion.duration(config: Config, m: Motion): number
-	local from, rise = jump(config, m)
-	local up, down = airtime(config, from, target(config, m), rise)
-	return up + down + (if m.kind == "slide" then chuteTime(config) else 0)
+	local from, v = takeoff(config, m)
+	return airtime(config, from, target(config, m), v) + (if m.kind == "slide" then chuteTime(config) else 0)
 end
 
 -- Where the rider's feet are `t` seconds in; `t` is held to the motion's duration.
@@ -117,17 +126,16 @@ function ToyMotion.position(config: Config, m: Motion, t: number): Point3
 		for i = 2, #chute do
 			local len = length(chute[i - 1], chute[i])
 			if run < len then
-				return lerp(chute[i - 1], chute[i], run / len)
+				return onFloor(config, lerp(chute[i - 1], chute[i], run / len))
 			end
 			run -= len
 		end
 		t = run / config.slideSpeed
 	end
-	local from, rise = jump(config, m)
+	local from, v = takeoff(config, m)
 	local to = target(config, m)
-	local up, down = airtime(config, from, to, rise)
-	local p = lerp(from, to, t / (up + down))
-	return { x = p.x, y = from.y + rise - config.gravity / 2 * (t - up) ^ 2, z = p.z }
+	local p = lerp(from, to, t / airtime(config, from, to, v))
+	return { x = p.x, y = from.y + v * t - config.gravity / 2 * t * t, z = p.z }
 end
 
 return table.freeze(ToyMotion)
