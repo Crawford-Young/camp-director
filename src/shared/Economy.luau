@@ -45,8 +45,8 @@ Economy.DEFAULT = table.freeze({
 	feePerStar = 1,
 	tuitionPerSecond = 0.5,
 	tuitionPerStar = 0.2,
-	rebirthBaseCost = 3_600,
-	rebirthGrowth = 2.35,
+	rebirthBaseCost = 2_800,
+	rebirthGrowth = 2.5,
 	rebirthBonus = 0.8,
 	cashPackMinutes = 10,
 	cashPackMinimum = 250,
@@ -139,13 +139,14 @@ function Economy.canBuyActivity(owner: Owner, id: string): (boolean, string?)
 	return true, nil
 end
 
--- The most counselors a camp of `cabins` cabins can hire: enough to watch every bed. One more would watch nobody.
+-- The most counselors a camp of `cabins` cabins can use: enough to watch every bed. One more would watch nobody.
 function Economy.maxCounselors(config: Config, cabins: number): number
 	return math.ceil(Economy.capacity(config, cabins) / config.counselorSupervises)
 end
 
-function Economy.canHire(config: Config, hired: number, cabins: number): boolean
-	return hired < Economy.maxCounselors(config, cabins)
+-- Whether a camp can hire another; `headCounselor` is the game pass's extra counselor, who watches campers too.
+function Economy.canHire(config: Config, hired: number, cabins: number, headCounselor: boolean): boolean
+	return hired + (if headCounselor then 1 else 0) < Economy.maxCounselors(config, cabins)
 end
 
 function Economy.capacity(config: Config, cabins: number): number

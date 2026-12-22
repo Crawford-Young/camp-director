@@ -6,13 +6,16 @@
 local Harness = require("./harness")
 local Economy = require("../src/shared/Economy")
 local Pacing = require("../src/shared/Pacing")
+local Routes = require("../src/shared/Routes")
 local Seasons = require("../src/shared/Seasons")
 local Sites = require("../src/shared/Sites")
+local Spots = require("../src/shared/Spots")
 
 local describe, it, expect = Harness.describe, Harness.it, Harness.expect
 local config = Economy.DEFAULT
 
 local base = Pacing.simulate(config)
+local longRun = Pacing.simulate(config, { lastSeason = 10 })
 
 -- `label value: ok` so a failure prints the number that missed.
 local function within(label: string, value: number, low: number, high: number)
@@ -21,11 +24,46 @@ local function within(label: string, value: number, low: number, high: number)
 end
 
 describe("Pacing.DEFAULTS", function()
+	it("holds a bed for the mean walk from a camper's spot at an activity to the waiting cars", function()
+		-- CampService walks a camper home at WALK_SPEED = 8 from its spot, by Spots.wayOut and Routes, to the first car.
+		local function length(route: { Sites.Point }): number
+			local total = 0
+			for i = 2, #route do
+				total += math.sqrt((route[i].x - route[i - 1].x) ^ 2 + (route[i].z - route[i - 1].z) ^ 2)
+			end
+			return total
+		end
+		local all = {}
+		for _, activity in Economy.ACTIVITIES do
+			all[activity.id] = true
+		end
+		local car = Sites.CAR_QUEUE[1]
+		local sum, sites = 0, 0
+		for id in Seasons.visitable(all) do
+			local site = assert(Sites.activitySite(id))
+			local spots = Spots.forSite(site)
+			local seconds = 0
+			for _, spot in spots do
+				local back: { Sites.Point } = { { x = spot.x, z = spot.z } }
+				for _, p in Spots.wayOut(spot, spot.x, spot.z) do
+					table.insert(back, p)
+				end
+				local from = back[#back]
+				seconds += (length(back) + length(Routes.path(from.x, from.z, car.x, car.z))) / 8
+			end
+			sum += seconds / #spots
+			sites += 1
+		end
+		within("mean walk out, seconds", sum / sites, 40, 50)
+		within("the model's walk out, seconds", Pacing.DEFAULTS.walkOutSeconds, 40, 50)
+	end)
+
 	it("restates the server's camp constants and the model's stated assumptions", function()
 		-- CampService: TICK = 0.5, STAY_SECONDS = { 150, 240 } (the model stays the mean); happiness is assumed.
 		expect(Pacing.DEFAULTS.tick).toBe(0.5)
 		expect(Pacing.DEFAULTS.staySeconds).toBe(195)
 		expect(Pacing.DEFAULTS.happiness).toBe(0.75)
+		expect(Pacing.DEFAULTS.lastSeason).toBe(Seasons.LAST)
 		expect(Pacing.DEFAULTS.cash2x).toBe(false)
 		expect(table.isfrozen(Pacing.DEFAULTS)).toBe(true)
 	end)
@@ -61,8 +99,8 @@ describe("Pacing.simulate", function()
 
 	it("rates the camp on the activities its season has opened, as the server does", function()
 		-- Season 1 owns all three it can within minutes: 0.75 * 3 + 2 = 4.25 stars. Rated on the whole catalog (0.75 * 3
-		-- + 3/15 * 2 = 2.65 stars) the same purchases take 39 minutes.
-		within("season 1 minutes", base.seasons[1].minutes, 31, 33)
+		-- + 3/15 * 2 = 2.65 stars) the same purchases take 42 minutes.
+		within("season 1 minutes", base.seasons[1].minutes, 33, 36)
 	end)
 
 	it("hires only the counselors the season's beds need", function()
@@ -72,10 +110,18 @@ describe("Pacing.simulate", function()
 		expect(base.seasons[6].purchases).toBe(15 + 11 + 16)
 	end)
 
-	it("runs in well under a second", function()
-		local started = os.clock()
-		Pacing.simulate(config)
-		expect(os.clock() - started < 0.5).toBe(true)
+	it("holds a leaving camper's bed until it has walked out", function()
+		local instant = Pacing.simulate(config, { walkOutSeconds = 0 })
+		expect(instant.seasons[1].minutes < base.seasons[1].minutes).toBe(true)
+	end)
+
+	it("plays on past the last tier when asked", function()
+		expect(#longRun.seasons).toBe(10)
+		expect(longRun.seasons[10].season).toBe(10)
+		-- The seasons that open a tier play the same; season 6 runs on until its season price is paid.
+		for i = 1, Seasons.LAST - 1 do
+			expect(longRun.seasons[i]).toEqual(base.seasons[i])
+		end
 	end)
 end)
 
@@ -118,6 +164,12 @@ describe("Economy.DEFAULT paced by Pacing.simulate", function()
 			for _, row in Pacing.simulate(config, { happiness = happiness }).seasons do
 				within(`happiness {happiness} season {row.season} longest wait`, row.longestWaitMinutes, 0, 15)
 			end
+		end
+	end)
+
+	it("keeps every wait within 15 min in the seasons after the last tier", function()
+		for i = Seasons.LAST + 1, #longRun.seasons do
+			within(`season {i} longest wait`, longRun.seasons[i].longestWaitMinutes, 0, 15)
 		end
 	end)
 

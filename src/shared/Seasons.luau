@@ -189,7 +189,7 @@ end
 -- Owned activities campers are never sent to: their standing spots are across open water from their Routes stop
 -- (the dock trail's end, the shore at (-48, -100)), and campers walk, they do not swim. They stay buyable and built
 -- (and count for the rating), unvisited until swim legs or shore trails reach them. The swim dock is walked on by its
--- gangway, so it stays visitable.
+-- gangway and along its crossbar and arms (Waterfront.turns), so it stays visitable.
 local ACROSS_WATER: { [string]: boolean } = { highDive = true, waterBlob = true, waterslide = true }
 
 -- A copy of a set of owned activity ids without those across open water.

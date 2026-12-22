@@ -216,20 +216,38 @@ describe("SaveData.migrate: v1", function()
 end)
 
 describe("SaveData and seasons", function()
-	it("loads a save from before seasons with everything it owns, even above its season's tier", function()
-		local raw = {
-			version = 1,
-			cash = 50,
-			rebirths = 0,
-			cabins = 12,
-			counselors = 3,
-			activities = { "messHall", "stargazing", "snackShack" },
-			receipts = {},
-		}
-		local p = assert((SaveData.migrate(raw, 200, 1)))
-		expect(p.rebirths).toBe(0)
-		expect(p.cabins).toBe(12)
-		expect(p.activities).toEqual({ "messHall", "stargazing", "snackShack" })
+	it("loads a save from before seasons with everything it owns, above its season's tier and hire limit", function()
+		-- One in its first season, one after a rebirth; both own later tiers' sites, the second more counselors (10) than
+		-- its one cabin's four beds need (2).
+		for _, raw in
+			{
+				{
+					version = 1,
+					cash = 50,
+					rebirths = 0,
+					cabins = 12,
+					counselors = 3,
+					activities = { "messHall", "stargazing", "snackShack" },
+					receipts = {},
+				},
+				{
+					version = 1,
+					cash = 900,
+					rebirths = 1,
+					cabins = 1,
+					counselors = 10,
+					activities = { "messHall", "waterslide", "stargazing" },
+					receipts = {},
+				},
+			}
+		do
+			local p = assert((SaveData.migrate(raw, 200, 1)))
+			expect(p.cash).toBe(raw.cash)
+			expect(p.rebirths).toBe(raw.rebirths)
+			expect(p.cabins).toBe(raw.cabins)
+			expect(p.counselors).toBe(raw.counselors)
+			expect(p.activities).toEqual(raw.activities)
+		end
 	end)
 end)
 
@@ -296,23 +314,5 @@ describe("SaveData locks", function()
 		expect(p.lock.time).toBe(42)
 		SaveData.clearLock(p)
 		expect(p.lock).toBe(nil)
-	end)
-end)
-
-describe("SaveData and seasons: a save from before seasons after a rebirth", function()
-	it("keeps its season count and everything it owns above tier 2", function()
-		local raw = {
-			version = 1,
-			cash = 900,
-			rebirths = 1,
-			cabins = 10,
-			counselors = 2,
-			activities = { "messHall", "waterslide", "stargazing" },
-			receipts = {},
-		}
-		local p = assert((SaveData.migrate(raw, 200, 1)))
-		expect(p.rebirths).toBe(1)
-		expect(p.cabins).toBe(10)
-		expect(p.activities).toEqual({ "messHall", "waterslide", "stargazing" })
 	end)
 end)

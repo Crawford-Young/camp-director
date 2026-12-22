@@ -359,6 +359,16 @@ local function counselorCount(camp: Camp): number
 	return camp.profile.counselors + (if camp.player:GetAttribute("HeadCounselor") == true then 1 else 0)
 end
 
+local function canHire(camp: Camp): boolean
+	local profile = camp.profile
+	return Economy.canHire(
+		config,
+		profile.counselors,
+		profile.cabins,
+		camp.player:GetAttribute("HeadCounselor") == true
+	)
+end
+
 local function multiplier(camp: Camp): number
 	return Economy.incomeMultiplier(config, camp.profile.rebirths, camp.player:GetAttribute("Cash2x") == true)
 end
@@ -578,9 +588,8 @@ local function setOff(camper: Camper, plan: Plan, face: Point?)
 	camper.spot, camper.spotSite = nil, nil
 	-- Only from on the site's floor: a camper still on its way there just lets the spot go.
 	if held and site and Spots.floor(site, here.X, here.Z) then
-		local via = held.via or {}
-		for k = #via, 1, -1 do
-			table.insert(route, via[k])
+		for _, point in Spots.wayOut(held, here.X, here.Z) do
+			table.insert(route, point)
 		end
 		local siteId: string = site
 		local floor = function(x: number, z: number): number?
@@ -791,10 +800,6 @@ local function stray(camp: Camp, camper: Camper, reason: MissingRules.Reason)
 end
 
 -- Camp structures ----------------------------------------------------------------------------
-
-local function priceText(cost: number): string
-	return `${cost}`
-end
 
 local refreshStructures: (camp: Camp) -> ()
 
@@ -1083,7 +1088,7 @@ local function buyCabin(camp: Camp)
 end
 
 local function hireCounselor(camp: Camp)
-	if not Economy.canHire(config, camp.profile.counselors, camp.profile.cabins) then
+	if not canHire(camp) then
 		notify(camp, "Your counselors already watch every bed")
 		return
 	end
@@ -1178,7 +1183,7 @@ refreshStructures = function(camp: Camp)
 				camp,
 				dynamic,
 				activityPad(activity.id),
-				`{activity.name} {priceText(activity.cost)}`,
+				`{activity.name} {Format.cash(activity.cost)}`,
 				"Build",
 				function()
 					guarded(camp, function()
@@ -1198,7 +1203,7 @@ refreshStructures = function(camp: Camp)
 			camp,
 			dynamic,
 			frontOf(slot, shellOf(slot) :: Scale.Building, PAD_STANDOFF, 0),
-			`{slot.name} {priceText(Economy.cabinCost(config, camp.profile.cabins))}`,
+			`{slot.name} {Format.cash(Economy.cabinCost(config, camp.profile.cabins))}`,
 			"Buy",
 			function()
 				guarded(camp, function()
@@ -1207,12 +1212,12 @@ refreshStructures = function(camp: Camp)
 			end
 		)
 	end
-	if Economy.canHire(config, camp.profile.counselors, camp.profile.cabins) then
+	if canHire(camp) then
 		pad(
 			camp,
 			dynamic,
 			Sites.PADS.counselor,
-			`Counselor {priceText(Economy.counselorCost(config, camp.profile.counselors, camp.profile.rebirths))}`,
+			`Counselor {Format.cash(Economy.counselorCost(config, camp.profile.counselors, camp.profile.rebirths))}`,
 			"Hire",
 			function()
 				guarded(camp, function()
@@ -1229,7 +1234,7 @@ refreshStructures = function(camp: Camp)
 		camp,
 		dynamic,
 		Sites.PADS.rebirth,
-		`New Season {priceText(Economy.rebirthCost(config, camp.profile.rebirths))}`,
+		`New Season {Format.cash(Economy.rebirthCost(config, camp.profile.rebirths))}`,
 		"Start (resets camp)",
 		function()
 			guarded(camp, function()

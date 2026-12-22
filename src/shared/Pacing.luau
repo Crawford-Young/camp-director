@@ -3,9 +3,9 @@
 -- Seasons and SaveData rules, to price the camp. The player always buys the cheapest open thing it can afford (an
 -- activity, the next cabin, a counselor), starts the next season the moment it may, and in the last season stops once
 -- every site is owned. Campers arrive through ArrivalQueue on the server's tick (CampService has no waiting cars yet;
--- the two give the same season times to within a minute) and stay the mean of its stay range; happiness is a stated
--- constant and no camper goes missing (the counselors the player buys are what keeps that true in play). Pure and
--- deterministic.
+-- the two give the same season times to within a minute), stay the mean of its stay range, then walk out, paying
+-- nothing but holding their bed until they are gone; happiness is a stated constant and no camper goes missing (the
+-- counselors the player buys are what keeps that true in play). Pure and deterministic.
 
 local ArrivalQueue = require("./ArrivalQueue")
 local Economy = require("./Economy")
@@ -16,9 +16,11 @@ local Seasons = require("./Seasons")
 export type Options = {
 	tick: number?, -- seconds per step: CampService's TICK
 	staySeconds: number?, -- how long a camper stays: the mean of CampService's STAY_SECONDS (150 to 240)
+	walkOutSeconds: number?, -- how long a leaving camper still holds its bed: the mean walk from an activity to the cars
 	happiness: number?, -- the campers' mean happiness, 0 to 1: assumed
 	cash2x: boolean?, -- the 2x Cash game pass
 	limitHours: number?, -- stop here if the seasons are not done
+	lastSeason: number?, -- the season the run ends with: the last that opens a tier, or a later one
 }
 
 export type Season = {
@@ -36,9 +38,11 @@ local Pacing = {}
 Pacing.DEFAULTS = table.freeze({
 	tick = 0.5,
 	staySeconds = 195,
+	walkOutSeconds = 45,
 	happiness = 0.75,
 	cash2x = false,
 	limitHours = 100,
+	lastSeason = Seasons.LAST,
 })
 
 -- Whether every site of the tiers before the current season's is owned.
@@ -67,14 +71,16 @@ function Pacing.simulate(config: Economy.Config, opts: Options?): Result
 	local o = opts or {}
 	local tick = o.tick or Pacing.DEFAULTS.tick
 	local stay = o.staySeconds or Pacing.DEFAULTS.staySeconds
+	local walkOut = o.walkOutSeconds or Pacing.DEFAULTS.walkOutSeconds
 	local happiness = o.happiness or Pacing.DEFAULTS.happiness
 	local cash2x = if o.cash2x == nil then Pacing.DEFAULTS.cash2x else o.cash2x
+	local final = o.lastSeason or Pacing.DEFAULTS.lastSeason
 	local limit = (o.limitHours or Pacing.DEFAULTS.limitHours) * 3600
 
 	local profile = SaveData.default(config.startingCash, config.startingCabins)
 	local boost = Economy.incomeMultiplier(config, 0, cash2x)
-	local leaves: { number } = {} -- each present camper's leaving time, in arrival order
-	local first = 1
+	local leaves: { number } = {} -- each camper's leaving time, in arrival order
+	local first, inBeds = 1, 1 -- the first camper still present, and the first still holding a bed
 	local queue = ArrivalQueue.new(ArrivalQueue.DEFAULT)
 	local have: { [string]: boolean } = {} -- the activities owned, by id
 	local stars = 0
@@ -108,8 +114,8 @@ function Pacing.simulate(config: Economy.Config, opts: Options?): Result
 			if rebuiltAt == nil and ownsAll(owned, previous) then
 				rebuiltAt = now
 			end
-			local last = Seasons.season(profile.rebirths) >= Seasons.LAST
-			if last and earlierOwned(owned, Seasons.LAST) and Seasons.tierComplete(owned, profile.rebirths) then
+			local last = Seasons.season(profile.rebirths) >= final
+			if last and earlierOwned(owned, final) and Seasons.tierComplete(owned, profile.rebirths) then
 				close()
 				return true, 0
 			end
@@ -120,7 +126,7 @@ function Pacing.simulate(config: Economy.Config, opts: Options?): Result
 				previous = owned
 				SaveData.applyRebirth(profile, config.startingCabins, config.startingCash)
 				boost = Economy.incomeMultiplier(config, profile.rebirths, cash2x)
-				leaves, first, have = {}, 1, {}
+				leaves, first, inBeds, have = {}, 1, 1, {}
 				queue = ArrivalQueue.new(ArrivalQueue.DEFAULT)
 				started, lastBuy, longest, purchases, rebuiltAt = now, now, 0, 0, nil
 				continue
@@ -153,7 +159,7 @@ function Pacing.simulate(config: Economy.Config, opts: Options?): Result
 					end
 				end
 			end
-			if Economy.canHire(config, profile.counselors, profile.cabins) then
+			if Economy.canHire(config, profile.counselors, profile.cabins, false) then
 				local cost = Economy.counselorCost(config, profile.counselors, profile.rebirths)
 				if cost < price then
 					price = cost
@@ -183,7 +189,10 @@ function Pacing.simulate(config: Economy.Config, opts: Options?): Result
 		while now < limit do
 			now += tick
 			-- Campers pay their fee as they drive in, at the last step's stars.
-			local freeBeds = Economy.capacity(config, profile.cabins) - (#leaves - first + 1)
+			while leaves[inBeds] ~= nil and leaves[inBeds] + walkOut <= now do
+				inBeds += 1
+			end
+			local freeBeds = Economy.capacity(config, profile.cabins) - (#leaves - inBeds + 1)
 			local enters
 			queue, enters =
 				ArrivalQueue.step(ArrivalQueue.DEFAULT, queue, tick, Rating.arrivalInterval(stars), freeBeds)
