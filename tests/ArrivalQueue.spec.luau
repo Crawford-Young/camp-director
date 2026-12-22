@@ -70,6 +70,19 @@ describe("ArrivalQueue.step", function()
 		end
 		expect(lengths).toEqual({ 4, 3, 2, 1 })
 	end)
+	it("restarts the gap at every car, even after a long wait", function()
+		local _, entered = run({ waiting = 5, sinceArrival = 0, sinceEntry = 60 }, 10, 1000, 100)
+		expect(entered).toEqual({ 1, 4, 7, 10 })
+	end)
+	it("restarts the arrival interval at each new car, like today's timer", function()
+		-- 4-second steps against 10 seconds: cars turn up at 12 and 24, not at 12 and 20.
+		local queue, lengths = ArrivalQueue.new(config), {}
+		for _ = 1, 6 do
+			queue = ArrivalQueue.step(config, queue, 4, 10, 0)
+			table.insert(lengths, queue.waiting)
+		end
+		expect(lengths).toEqual({ 0, 0, 1, 1, 1, 2 })
+	end)
 	it("holds the next car until the gap is over", function()
 		local queue = { waiting = 2, sinceArrival = 0, sinceEntry = 0 }
 		local _, entered = run(queue, config.gap, 1000, 2)
