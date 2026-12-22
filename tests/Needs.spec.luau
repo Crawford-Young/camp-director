@@ -4,20 +4,13 @@ local Needs = require("../src/shared/Needs")
 
 local describe, it, expect = Harness.describe, Harness.it, Harness.expect
 
-local catalog = {
-	{ id = "a", need = "fun" :: Needs.NeedName },
-	{ id = "b", need = "food" :: Needs.NeedName },
-	{ id = "c", need = "fun" :: Needs.NeedName },
-	{ id = "d", need = "rest" :: Needs.NeedName },
-}
-
 describe("Needs constants", function()
 	it("exposes names, max, drain and fill rate", function()
 		expect(Needs.NAMES).toEqual({ "fun", "food", "rest" })
 		expect(Needs.MAX).toBe(100)
-		expect(Needs.DRAIN.fun).toBe(1.2)
-		expect(Needs.DRAIN.food).toBe(0.9)
-		expect(Needs.DRAIN.rest).toBe(0.7)
+		expect(Needs.DRAIN.fun).toBe(0.27)
+		expect(Needs.DRAIN.food).toBe(0.27)
+		expect(Needs.DRAIN.rest).toBe(0.14)
 		expect(Needs.FILL_RATE).toBe(15)
 	end)
 end)
@@ -34,19 +27,19 @@ end)
 describe("Needs.drain", function()
 	it("drains each need at its own rate", function()
 		local out = Needs.drain(Needs.full(), 10)
-		-- fun 100 - 1.2*10 = 88, food 100 - 0.9*10 = 91, rest 100 - 0.7*10 = 93
-		expect(out.fun).toBeCloseTo(88)
-		expect(out.food).toBeCloseTo(91)
-		expect(out.rest).toBeCloseTo(93)
+		-- fun and food 100 - 0.27 * 10 = 97.3, rest 100 - 0.14 * 10 = 98.6
+		expect(out.fun).toBeCloseTo(97.3)
+		expect(out.food).toBeCloseTo(97.3)
+		expect(out.rest).toBeCloseTo(98.6)
 	end)
 	it("leaves the excepted need unchanged", function()
 		local out = Needs.drain(Needs.full(), 10, "food")
-		expect(out.fun).toBeCloseTo(88)
+		expect(out.fun).toBeCloseTo(97.3)
 		expect(out.food).toBeCloseTo(100)
-		expect(out.rest).toBeCloseTo(93)
+		expect(out.rest).toBeCloseTo(98.6)
 	end)
 	it("clamps at zero", function()
-		expect(Needs.drain(Needs.full(), 200)).toEqual({ fun = 0, food = 0, rest = 0 })
+		expect(Needs.drain(Needs.full(), 1000)).toEqual({ fun = 0, food = 0, rest = 0 })
 	end)
 	it("does nothing for dt 0 and does not mutate its input", function()
 		local input = { fun = 50, food = 60, rest = 70 }
@@ -134,53 +127,5 @@ describe("Needs.restore", function()
 		local input = { fun = 10, food = 70, rest = 60 }
 		Needs.restore(input, 60)
 		expect(input.fun).toBe(10)
-	end)
-end)
-
-describe("Needs.chooseActivity", function()
-	it("picks from the lowest need's owned activities", function()
-		local needs = { fun = 10, food = 50, rest = 90 }
-		expect(Needs.chooseActivity(needs, { a = true, b = true, d = true }, catalog)).toBe("a")
-	end)
-	it("treats a nil roll as 0", function()
-		local needs = { fun = 10, food = 50, rest = 90 }
-		expect(Needs.chooseActivity(needs, { a = true, c = true }, catalog, nil)).toBe("a")
-	end)
-	it("uses the roll to choose among candidates in catalog order", function()
-		local needs = { fun = 10, food = 50, rest = 90 }
-		local owned = { a = true, c = true }
-		-- 2 candidates: floor(0 * 2) + 1 = 1, floor(0.5 * 2) + 1 = 2, floor(0.99 * 2) + 1 = 2
-		expect(Needs.chooseActivity(needs, owned, catalog, 0)).toBe("a")
-		expect(Needs.chooseActivity(needs, owned, catalog, 0.49)).toBe("a")
-		expect(Needs.chooseActivity(needs, owned, catalog, 0.5)).toBe("c")
-		expect(Needs.chooseActivity(needs, owned, catalog, 0.99)).toBe("c")
-	end)
-	it("falls through to the next-lowest need when none of its activities is owned", function()
-		-- fun is lowest but unowned; food (50) next, then rest (90)
-		local needs = { fun = 10, food = 50, rest = 90 }
-		expect(Needs.chooseActivity(needs, { b = true, d = true }, catalog)).toBe("b")
-		expect(Needs.chooseActivity(needs, { d = true }, catalog)).toBe("d")
-	end)
-	it("breaks need ties by NAMES order", function()
-		local needs = { fun = 40, food = 40, rest = 40 }
-		-- fun has no owned entry, food comes before rest
-		expect(Needs.chooseActivity(needs, { b = true, d = true }, catalog)).toBe("b")
-	end)
-	it("ignores catalog entries marked false in owned", function()
-		local needs = { fun = 10, food = 50, rest = 90 }
-		expect(Needs.chooseActivity(needs, { a = false, b = true }, catalog)).toBe("b")
-	end)
-	it("returns nil when nothing is owned", function()
-		expect(Needs.chooseActivity(Needs.full(), {}, catalog)).toBe(nil)
-		expect(Needs.chooseActivity(Needs.full(), { zzz = true }, catalog)).toBe(nil)
-	end)
-	it("rejects a roll outside [0, 1)", function()
-		local owned = { a = true }
-		expect(function()
-			Needs.chooseActivity(Needs.full(), owned, catalog, 1)
-		end).toThrow("roll must be in [0, 1)")
-		expect(function()
-			Needs.chooseActivity(Needs.full(), owned, catalog, -0.1)
-		end).toThrow("roll must be in [0, 1)")
 	end)
 end)

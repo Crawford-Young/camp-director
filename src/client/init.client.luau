@@ -124,7 +124,7 @@ gui.Parent = player:WaitForChild("PlayerGui")
 
 local stats = panel("Stats", gui)
 stats.Position = UDim2.fromOffset(12, 12)
-stats.Size = UDim2.fromOffset(250, 164)
+stats.Size = UDim2.fromOffset(250, 186)
 list(stats, 2)
 local cashLabel = text(stats, 36, 32, 1)
 local incomeLabel = text(stats, 22, 18, 2)
@@ -132,7 +132,8 @@ local starsLabel = text(stats, 26, 22, 3)
 starsLabel.TextColor3 = Color3.fromRGB(196, 140, 0)
 local campersLabel = text(stats, 22, 18, 4)
 local seasonLabel = text(stats, 22, 16, 5)
-local savingLabel = text(stats, 20, 14, 6)
+local timeLabel = text(stats, 20, 16, 6)
+local savingLabel = text(stats, 20, 14, 7)
 savingLabel.TextColor3 = RED
 
 local roster = panel("Campers", gui)
@@ -578,13 +579,14 @@ local function refreshRoster(folder: Instance?)
 		local fightState: Fights.FightState? = if state == "fighting" or state == "coolingOff" then state else nil
 		local fighting = fightState == "fighting"
 		local feeling = Fights.label(if type(mood) == "number" then mood else Fights.START, fightState)
+		-- The need it is lowest on, once that is low (Timetable.feeling): hungry, tired or bored.
+		local lacking = camper:GetAttribute("Feeling")
 		local row = text(rows, 20, 15, if missing then 0 elseif fighting then 1 else 2)
 		row.TextColor3 = if missing or fighting then RED else INK
 		-- The mood comes before the status: the row is cut off at the end, and a status can be longer than it.
-		row.Text = `{if missing or fighting then "! " else ""}{camper.Name} ({feeling}): {if type(status)
-				== "string"
-			then status
-			else ""}`
+		local mark = if missing or fighting then "! " else ""
+		local lack = if type(lacking) == "string" then `, {lacking}` else ""
+		row.Text = `{mark}{camper.Name} ({feeling}{lack}): {if type(status) == "string" then status else ""}`
 		row.TextTruncate = Enum.TextTruncate.AtEnd
 	end
 end
@@ -663,6 +665,9 @@ while true do
 		rebirths,
 		player:GetAttribute("Cash2x") == true
 	)}`
+	-- The camp's time and block of the day, the same for everyone (server DayClock).
+	local campTime = Workspace:GetAttribute("CampTime")
+	timeLabel.Text = if type(campTime) == "string" then campTime else ""
 	savingLabel.Text = if player:GetAttribute("Saving") == false then "Progress is not saving" else ""
 
 	local folder = campersFolder()

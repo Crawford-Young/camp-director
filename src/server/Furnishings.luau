@@ -118,9 +118,42 @@ end
 -- stands them in the aisle at the bunk's foot. (A Seat would sit them upright through the bunk above.)
 local LIE_LIFT = 0.6 -- a lying character's middle above the mattress
 local FOOT_OUT = 6 -- from the mattress middle to where a sleeper stands when they get up
+
+-- Where a body lying flat on its back has its middle: `top` is the middle of the mattress's top, `head` the level unit
+-- direction to the bunk's head. The body's up runs along the bunk.
+function Furnishings.lying(top: Vector3, head: Vector3): CFrame
+	local down = Vector3.new(0, -1, 0)
+	return CFrame.fromMatrix(top + Vector3.new(0, LIE_LIFT, 0), head:Cross(down), head, down)
+end
+
+-- Every bunk standing now, by the middle of its mattress's top, and the tops campers sleep on. Those outlive the bunk,
+-- so a cabin rebuilt around a sleeper comes up with that bunk still taken.
+type Bed = { top: Vector3, take: (taken: boolean) -> () }
+local beds: { Bed } = {}
+local reserved: { Vector3 } = {}
+local SAME_BED = 1 -- studs
+
+-- Keeps the bunk at `top` for a camper (`on`), getting up any player in it and hiding its prompt, or gives it back.
+function Furnishings.reserve(top: Vector3, on: boolean)
+	for i = #reserved, 1, -1 do
+		if (reserved[i] - top).Magnitude < SAME_BED then
+			table.remove(reserved, i)
+		end
+	end
+	if on then
+		table.insert(reserved, top)
+	end
+	for _, b in beds do
+		if (b.top - top).Magnitude < SAME_BED then
+			b.take(on)
+		end
+	end
+end
+
 local function bed(parent: Instance, s: Furniture.Spot, origin: CFrame)
 	local part = spotPart("Part", s, origin)
 	local prompt = spotPrompt(part, "Lie down", `{s.name} bunk`)
+	local top = (part.CFrame * CFrame.new(0, SEAT_SIZE.Y / 2, 0)).Position
 	local sleeper: Player? = nil
 	local died: RBXScriptConnection? = nil
 
@@ -161,17 +194,34 @@ local function bed(parent: Instance, s: Furniture.Spot, origin: CFrame)
 		prompt.ActionText = "Get up"
 		humanoid.Sit = false
 		humanoid.PlatformStand = true
-		-- Flat on the back: the character's up runs along the bunk to the wall (away from the way the spot faces).
-		local top = part.CFrame * CFrame.new(0, SEAT_SIZE.Y / 2 + LIE_LIFT, 0)
-		local head = -part.CFrame.LookVector
-		root.CFrame = CFrame.fromMatrix(top.Position, head:Cross(Vector3.new(0, -1, 0)), head, Vector3.new(0, -1, 0))
+		-- Head to the wall: away from the way the spot faces.
+		root.CFrame = Furnishings.lying(top, -part.CFrame.LookVector)
 		root.AssemblyLinearVelocity = Vector3.zero
 		root.Anchored = true
 		died = humanoid.Died:Connect(function()
 			release(false)
 		end)
 	end)
+	local entry: Bed = {
+		top = top,
+		take = function(taken)
+			prompt.Enabled = not taken
+			if taken and sleeper then
+				release(true)
+			end
+		end,
+	}
+	table.insert(beds, entry)
+	for _, other in reserved do
+		if (other - top).Magnitude < SAME_BED then
+			prompt.Enabled = false
+		end
+	end
 	part.Destroying:Connect(function()
+		local i = table.find(beds, entry)
+		if i then
+			table.remove(beds, i)
+		end
 		if sleeper then
 			release(false)
 		end

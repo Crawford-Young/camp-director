@@ -17,6 +17,9 @@ type Point = Sites.Point
 -- direction to turn to on arrival; inside whether it is in a walk-in shell; via the points it walks through from the
 -- site's stop: a walk-in's doorway (and the corner of an L walk, if any), or the turns along the H-dock.
 export type Spot = { x: number, z: number, y: number?, facing: Point?, inside: boolean, via: { Point }? }
+-- A bed: (x, y, z) the middle of its mattress top, head the level unit direction the sleeper's head points, and stand
+-- the standing spot its sleeper gets in from and out to.
+export type Bunk = { x: number, y: number, z: number, head: Point, stand: Spot }
 
 local Spots = {}
 
@@ -478,6 +481,50 @@ function Spots.forSite(id: string): { Spot }
 		cache[id] = list
 	end
 	return table.clone(list :: { Spot })
+end
+
+local bunkCache: { [string]: { Bunk } } = {}
+
+-- The beds of a lodge or cabin, one per Furniture bunk spot in its order, each with a standing spot of its own: the
+-- nearest no earlier bed took. Empty for any other site.
+function Spots.bunks(id: string): { Bunk }
+	local known = bunkCache[id]
+	if known then
+		return known
+	end
+	local out: { Bunk } = {}
+	local site, shell = byId[id], shellOf(id)
+	if site and shell then
+		local floor = floorTop(site, shell)
+		local stands = Spots.forSite(id)
+		for _, p in Furniture.forSite(id) do
+			for _, s in p.spots or {} do
+				if s.name ~= "Seat" then
+					local x, z = toWorld(site, s.x, s.z)
+					local hx, hz = toWorld(site, -s.faceX, -s.faceZ)
+					local best, bestD = 0, math.huge
+					for i, stand in stands do
+						local d = dist(x, z, stand.x, stand.z)
+						if d < bestD then
+							best, bestD = i, d
+						end
+					end
+					table.insert(
+						out,
+						table.freeze({
+							x = x,
+							y = floor + s.y,
+							z = z,
+							head = table.freeze({ x = hx - site.x, z = hz - site.z }),
+							stand = assert(table.remove(stands, best), `{id} has fewer standing spots than beds`),
+						})
+					)
+				end
+			end
+		end
+	end
+	bunkCache[id] = table.freeze(out)
+	return out
 end
 
 -- The point inside a walk-in shell's door that a camper walks in and out by; nil for a site with no shell.

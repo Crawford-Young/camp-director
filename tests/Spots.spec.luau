@@ -512,6 +512,68 @@ describe("Spots.siteAt", function()
 	end)
 end)
 
+describe("Spots.bunks", function()
+	it("has a bed for every camper each cabin brings, in every cabin slot", function()
+		expect(#Seasons.CABIN_SLOTS).toBe(Economy.DEFAULT.maxCabins)
+		for _, id in Seasons.CABIN_SLOTS do
+			expect(#Spots.bunks(id) >= Economy.DEFAULT.cabinCapacity).toBe(true)
+		end
+	end)
+	it("gives each bed a standing spot of its own, within 9 studs of its mattress", function()
+		for _, id in Seasons.CABIN_SLOTS do
+			local taken: { [Spots.Spot]: boolean } = {}
+			for i = 1, Economy.DEFAULT.cabinCapacity do
+				local bunk = Spots.bunks(id)[i]
+				expect(taken[bunk.stand] == nil).toBe(true)
+				taken[bunk.stand] = true
+				expect(table.find(Spots.forSite(id), bunk.stand) ~= nil).toBe(true)
+				expect(math.sqrt((bunk.x - bunk.stand.x) ^ 2 + (bunk.z - bunk.stand.z) ^ 2) <= 9).toBe(true)
+			end
+		end
+	end)
+	it("lays the mattresses over the cabin's floor, no two in one place, heads a level unit direction", function()
+		for _, id in Seasons.CABIN_SLOTS do
+			local bunks = Spots.bunks(id)
+			for i, b in bunks do
+				expect(b.y - (Spots.floor(id, b.stand.x, b.stand.z) :: number) >= 1).toBe(true)
+				expect(b.head.x ^ 2 + b.head.z ^ 2).toBeCloseTo(1)
+				expect(Spots.siteAt(b.x, b.z)).toBe(id)
+				for j = 1, i - 1 do
+					local o = bunks[j]
+					expect((b.x - o.x) ^ 2 + (b.y - o.y) ^ 2 + (b.z - o.z) ^ 2 > 3 ^ 2).toBe(true)
+				end
+			end
+		end
+	end)
+	it("points a sleeper's head away from the way its bed faces, turned with the cabin", function()
+		local id = Seasons.CABIN_SLOTS[1]
+		local yaw = 0
+		for _, site in Sites.all() do
+			if site.id == id then
+				yaw = site.yaw or 0
+			end
+		end
+		local n = 0
+		for _, p in Furniture.forSite(id) do
+			for _, s in p.spots or {} do
+				if s.name ~= "Seat" then
+					n += 1
+					local head = Spots.bunks(id)[n].head
+					expect(head.x).toBeCloseTo(-s.faceX * math.cos(yaw) - s.faceZ * math.sin(yaw))
+					expect(head.z).toBeCloseTo(s.faceX * math.sin(yaw) - s.faceZ * math.cos(yaw))
+				end
+			end
+		end
+		expect(#Spots.bunks(id)).toBe(n)
+	end)
+	it("is empty where nobody sleeps, and the same table each call", function()
+		expect(#Spots.bunks("soccer_pitch")).toBe(0)
+		expect(#Spots.bunks("mess_hall")).toBe(0)
+		expect(#Spots.bunks("nowhere")).toBe(0)
+		expect(Spots.bunks("lodge_1") == Spots.bunks("lodge_1")).toBe(true)
+	end)
+end)
+
 describe("Spots.beside", function()
 	it("is within a counselor's reach of a fight between any two spots on any raised floor", function()
 		local far, floors = {}, 0

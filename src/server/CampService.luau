@@ -32,8 +32,11 @@ local Seasons = require(Shared:WaitForChild("Seasons") :: ModuleScript)
 local Sites = require(Shared:WaitForChild("Sites") :: ModuleScript)
 local Spots = require(Shared:WaitForChild("Spots") :: ModuleScript)
 local Looks = require(Shared:WaitForChild("Looks") :: ModuleScript)
+local Timetable = require(Shared:WaitForChild("Timetable") :: ModuleScript)
 
 local CampBuilder = require(script.Parent:WaitForChild("CampBuilder") :: ModuleScript)
+local DayClock = require(script.Parent:WaitForChild("DayClock") :: ModuleScript)
+local Furnishings = require(script.Parent:WaitForChild("Furnishings") :: ModuleScript)
 local Rigs = require(script.Parent:WaitForChild("Rigs") :: ModuleScript)
 
 local config = Economy.DEFAULT
@@ -43,8 +46,10 @@ local TICK = 0.5
 local WALK_SPEED = 8
 -- Studs between the ground heights a walk follows, so a camper climbs slopes and stairs instead of gliding level.
 local WALK_STEP = 2
-local ACTIVITY_SECONDS = 8
-local STAY_SECONDS = { 150, 240 }
+-- A stay is most of a camp day (CampDay, 720 s) to a day and a quarter.
+local STAY_SECONDS = { 540, 900 }
+-- Each camper answers the bell up to this many seconds after it rings, so a camp never turns as one.
+local BELL_DELAY = 4
 local ACTION_COOLDOWN = 0.2
 -- Idle campers wander the open valley floor of these stretches: main street and the athletics meadow.
 local WANDER_STRETCHES: { [string]: boolean } = { ["Main St"] = true, Athletic = true }
@@ -111,6 +116,7 @@ type Site = Sites.Site
 -- it turns "missing" once outside (MissingRules.stage).
 -- "arriving": walking in from the drop-off. "fighting": in a fight (Shared.Fights), held where it stands.
 -- "coolingOff": broken up, standing at the cool-off site until coolLeft runs out. "watching": gathered round a fight.
+-- "asleep": lying in its bunk.
 type CamperState =
 	"arriving"
 	| "walking"
@@ -123,6 +129,7 @@ type CamperState =
 	| "fighting"
 	| "coolingOff"
 	| "watching"
+	| "asleep"
 
 type Camper = {
 	id: string,
@@ -135,9 +142,16 @@ type Camper = {
 	needs: Needs,
 	state: CamperState,
 	moving: boolean,
+	-- The activity it is at or walking to, and how long it stays (math.huge: until the bell).
 	activityId: string?,
 	activityLeft: number,
 	stayLeft: number,
+	-- Its bed for the whole stay, counted over the camp's cabins (Timetable.bunk), and the bunk itself while it is in
+	-- it or on its way there.
+	bed: number,
+	bunk: Spots.Bunk?,
+	-- Seconds until it answers a bell that has rung (Timetable.answersBell can hold it longer); nil once it has.
+	bell: number?,
 	-- Why a straying camper left; it is told once the camper turns missing.
 	reason: MissingRules.Reason?,
 	-- "Call back" while straying, "Bring back" while missing.
@@ -210,6 +224,8 @@ type Camp = {
 	counselors: { Counselor },
 	lastAction: number,
 	fights: { Fight },
+	-- The block of the day (CampDay) at the last tick.
+	block: string,
 }
 
 -- Every opened player, kept so a visitor can be promoted to director from their own profile.
@@ -762,7 +778,8 @@ local function goMissing(camp: Camp, camper: Camper)
 	)
 end
 
-local function spawnCamper(camp: Camp)
+-- A new camper at the drop-off, with bed number `bed` for its stay.
+local function spawnCamper(camp: Camp, bed: number)
 	camp.nextOrder += 1
 	local used: { [string]: boolean } = {}
 	for _, other in camp.campers do
@@ -783,6 +800,9 @@ local function spawnCamper(camp: Camp)
 		activityId = nil,
 		activityLeft = 0,
 		stayLeft = camp.rng:NextNumber(STAY_SECONDS[1], STAY_SECONDS[2]),
+		bed = bed,
+		bunk = nil,
+		bell = nil,
 		reason = nil,
 		prompt = nil,
 		marker = nil,
@@ -804,8 +824,42 @@ end
 -- Takes the camper out of any fight it is in or watches (defined with the fights, below).
 local leaveFight: (camp: Camp, camper: Camper) -> ()
 
+-- The lowest bed number no camper has; nil while every bed is taken.
+local function freeBed(camp: Camp): number?
+	local taken: { [number]: boolean } = {}
+	for _, camper in camp.campers do
+		taken[camper.bed] = true
+	end
+	return Timetable.freeBed(taken, Economy.capacity(config, camp.profile.cabins))
+end
+
+-- Lays the camper, standing by its bunk, down in it: flat on its back, head to the bunk's head. A player lying there
+-- is got up, and the bunk offers no one else its prompt until the camper is up (Furnishings.reserve).
+local function lieDown(camper: Camper, bunk: Spots.Bunk)
+	local top = Vector3.new(bunk.x, bunk.y, bunk.z)
+	Furnishings.reserve(top, true)
+	camper.state = "asleep"
+	camper.root.CFrame = Furnishings.lying(top, Vector3.new(bunk.head.x, 0, bunk.head.z))
+end
+
+-- Stands a sleeping camper back up beside its bunk; every way out of "asleep" starts here. Nothing to do for any
+-- other camper.
+local function getUp(camper: Camper)
+	local bunk = camper.bunk
+	if camper.state ~= "asleep" or not bunk then
+		return
+	end
+	Furnishings.reserve(Vector3.new(bunk.x, bunk.y, bunk.z), false)
+	local stand = bunk.stand
+	local y = stand.y or Heightmap.height(stand.x, stand.z)
+	camper.root.CFrame = CFrame.new(stand.x, y + camper.lift, stand.z)
+	camper.state = "idle"
+	camper.bunk = nil
+end
+
 local function removeCamper(camp: Camp, camper: Camper)
 	leaveFight(camp, camper)
+	getUp(camper)
 	stopWalking(camper)
 	camper.spot, camper.spotSite = nil, nil
 	camper.model:Destroy()
@@ -815,26 +869,67 @@ local function removeCamper(camp: Camp, camper: Camper)
 	end
 end
 
--- Picks the camper's next stop once it is free.
+-- What the owned activities offer a camper now, itself not counted among their heads.
+local function places(camp: Camp, camper: Camper): { Timetable.Place }
+	local visitable = Seasons.visitable(ownedActivities(camp.profile))
+	local out: { Timetable.Place } = {}
+	for _, activity in Economy.ACTIVITIES do
+		if visitable[activity.id] then
+			local heads = 0
+			for _, other in camp.campers do
+				if other ~= camper and other.activityId == activity.id then
+					heads += 1
+				end
+			end
+			table.insert(out, {
+				id = activity.id,
+				need = activity.need,
+				heads = heads,
+				room = #Spots.forSite(ACTIVITY_SITES[activity.id].id),
+			})
+		end
+	end
+	return out
+end
+
+-- Sends the camper where the block of the day has it go (Timetable.goal): from its bunk once it is up, from an
+-- activity when its time there is over, from anywhere at the bell. One already at or on its way to the place for the
+-- whole block (breakfast, from wake-up on) carries on.
 local function nextStop(camp: Camp, camper: Camper)
-	local activityId = Needs.chooseActivity(
-		camper.needs,
-		Seasons.visitable(ownedActivities(camp.profile)),
-		Economy.ACTIVITIES,
-		camp.rng:NextNumber()
-	)
-	camper.activityId = activityId
-	if activityId then
-		local activity = Economy.activity(activityId)
+	getUp(camper)
+	camper.bell = nil
+	local goal = Timetable.goal(camp.block, camper.needs, places(camp, camper), camp.rng:NextNumber())
+	local stay = goal.seconds or math.huge
+	if
+		goal.id
+		and goal.id == camper.activityId
+		and stay == math.huge
+		and (camper.state == "walking" or camper.state == "activity")
+	then
+		camper.activityLeft = stay
+		return
+	end
+	camper.activityId, camper.activityLeft, camper.bunk = goal.id, stay, nil
+	if goal.kind == "bed" then
+		local slot, place = Timetable.bunk(camper.bed, config.cabinCapacity)
+		local siteId = CABIN_SITES[slot].id
+		local bunk = Spots.bunks(siteId)[place]
 		camper.state = "walking"
-		setStatus(camper, `Going to {if activity then activity.name else activityId}`)
-		local siteId = ACTIVITY_SITES[activityId].id
+		camper.bunk = bunk
+		setStatus(camper, "Going to bed")
+		setOff(camper, toSpot(siteId, bunk.stand), nil)
+		camper.spot, camper.spotSite = bunk.stand, siteId
+	elseif goal.id then
+		local activity = Economy.activity(goal.id)
+		local siteId = ACTIVITY_SITES[goal.id].id
 		local spot = activitySpot(camp, camper, siteId)
+		camper.state = "walking"
+		setStatus(camper, `Going to {if activity then activity.name else goal.id}`)
 		setOff(camper, toSpot(siteId, spot), spot.facing)
 		camper.spot, camper.spotSite = spot, siteId
 	else
 		camper.state = "idle"
-		setStatus(camper, "Bored: nothing to do")
+		setStatus(camper, goal.why or "")
 		setOff(camper, network(randomIdle(camp)))
 	end
 end
@@ -853,6 +948,7 @@ end
 -- Sets the camper walking out to a random hideout (MissingRules.walkOut), its status left as it was: nothing shows
 -- until it is outside (tickCamp). The director can "Call back" a camper they catch on the way.
 local function stray(camp: Camp, camper: Camper, reason: MissingRules.Reason)
+	getUp(camper)
 	camper.state = "straying"
 	camper.activityId = nil
 	camper.reason = reason
@@ -1780,15 +1876,25 @@ local function tickCamp(camp: Camp, dt: number)
 	local boost = multiplier(camp)
 	local capacity = Economy.capacity(config, profile.cabins)
 
+	-- The bell: every camper answers it in its own time.
+	local block = DayClock.now().block.id
+	if block ~= camp.block then
+		camp.block = block
+		for _, camper in camp.campers do
+			camper.bell = camp.rng:NextNumber(0, BELL_DELAY)
+		end
+	end
+
 	-- The Head Counselor pass can arrive mid-game; a hire syncs straight away (refreshStructures).
 	syncCounselors(camp)
 
 	-- Arrivals pay their fee on the way in.
 	camp.arrivalTimer += dt
 	local interval = Rating.arrivalInterval(camp.stars)
-	if #camp.campers < capacity and camp.arrivalTimer >= interval then
+	local bed = freeBed(camp)
+	if bed and camp.arrivalTimer >= interval then
 		camp.arrivalTimer = 0
-		spawnCamper(camp)
+		spawnCamper(camp, bed)
 		profile.cash += Economy.fee(config, camp.stars, boost)
 	elseif camp.arrivalTimer > interval then
 		camp.arrivalTimer = interval
@@ -1851,19 +1957,24 @@ local function tickCamp(camp: Camp, dt: number)
 			end
 		else
 			local supervised = watched[camper.id] == true
+			-- The need where it is fills: a sleeper's is rest.
 			local activity = if camper.state == "activity" and camper.activityId
 				then Economy.activity(camper.activityId)
 				else nil
-			camper.needs = Needs.drain(camper.needs, dt, if activity then activity.need else nil)
-			if activity then
-				camper.needs = Needs.fill(camper.needs, activity.need, Needs.FILL_RATE * dt)
+			local need: Needs.NeedName? = if camper.state == "asleep"
+				then "rest"
+				elseif activity then activity.need
+				else nil
+			camper.needs = Needs.drain(camper.needs, dt, need)
+			if need then
+				camper.needs = Needs.fill(camper.needs, need, Needs.FILL_RATE * dt)
 			end
 			if supervised and Needs.isDepleted(camper.needs) then
 				camper.needs = Needs.restore(camper.needs, MissingRules.RETURN_FLOOR)
 			end
 			local at = camper.root.Position
 			stepMood(camper, dt, {
-				at = if activity then activity.need else nil,
+				at = need,
 				needs = camper.needs,
 				offered = offered,
 				supervised = supervised,
@@ -1885,7 +1996,13 @@ local function tickCamp(camp: Camp, dt: number)
 			if
 				not reason
 				and not returning
-				and MissingRules.wanders(supervised, dt, camp.rng:NextNumber(), nil, camper.graceLeft)
+				and MissingRules.wanders(
+					supervised,
+					dt,
+					camp.rng:NextNumber(),
+					if camper.state == "asleep" then Timetable.SNEAK_CHANCE_PER_SECOND else nil,
+					camper.graceLeft
+				)
 			then
 				reason = "wandered"
 			end
@@ -1904,28 +2021,45 @@ local function tickCamp(camp: Camp, dt: number)
 				stray(camp, camper, reason)
 				present += 1
 				happiness += Needs.happiness(camper.needs)
-			elseif camper.stayLeft <= 0 then
+			elseif Timetable.goesHome(camper.stayLeft, camp.block) then
+				getUp(camper)
 				camper.state = "leaving"
+				camper.activityId = nil
 				setStatus(camper, "Going home")
 				setOff(camper, network(LEAVE_TO))
 			else
 				present += 1
 				happiness += Needs.happiness(camper.needs)
-				if camper.state == "walking" and not camper.moving then
-					camper.state = "activity"
-					camper.activityLeft = ACTIVITY_SECONDS
-					local here = if camper.activityId then Economy.activity(camper.activityId) else nil
-					setStatus(camper, `At {if here then here.name else "camp"}`)
-				elseif camper.state == "activity" then
+				local state = camper.state
+				if camper.bell then
+					camper.bell -= dt
+				end
+				-- An arriving, returning or watching camper hears the bell once it is done; its next stop is the block's.
+				local rung = camper.bell ~= nil
+					and camper.bell <= 0
+					and (state == "walking" or state == "activity" or state == "idle" or state == "asleep")
+				local bound = if camper.activityId then Economy.activity(camper.activityId) else nil
+				local answers = rung and Timetable.answersBell(if bound then bound.need else nil, camper.needs)
+				local waiting = (state == "idle" or state == "arriving") and not camper.moving
+				if answers or waiting then
+					nextStop(camp, camper)
+				elseif state == "walking" and not camper.moving then
+					if camper.bunk then
+						lieDown(camper, camper.bunk)
+						setStatus(camper, "Asleep")
+					else
+						camper.state = "activity"
+						setStatus(camper, `At {if bound then bound.name else "camp"}`)
+					end
+				elseif state == "activity" then
 					camper.activityLeft -= dt
 					if camper.activityLeft <= 0 then
 						nextStop(camp, camper)
 					end
-				elseif (camper.state == "idle" or camper.state == "arriving") and not camper.moving then
-					nextStop(camp, camper)
 				end
 			end
 		end
+		camper.model:SetAttribute("Feeling", Timetable.feeling(camper.needs))
 	end
 
 	local penalty = tickFights(camp, dt)
@@ -2042,6 +2176,7 @@ local function startCamp(player: Player, member: Member)
 		counselors = {},
 		lastAction = 0,
 		fights = {},
+		block = DayClock.now().block.id,
 	}
 	running = camp
 	refreshStructures(camp)

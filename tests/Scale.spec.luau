@@ -168,7 +168,7 @@ describe("Scale.CAPACITY", function()
 	it("counts the full camp: 4 lodges x 16 and 8 cabins x 3 campers, 10 counselors, 8 staff", function()
 		local c = Scale.CAPACITY
 		expect(c.lodge).toBe(16)
-		expect(c.cabin).toBe(3)
+		expect(c.cabin).toBe(4)
 		expect(Scale.FULL_CAMP.campers).toBe(4 * 16 + 8 * 3)
 		expect(Scale.FULL_CAMP.people).toBe(88 + 10 + 8)
 		expect(c.messHall).toBe(Scale.FULL_CAMP.people)
