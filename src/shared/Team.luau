@@ -30,7 +30,7 @@ local function assertSeconds(seconds: number)
 end
 
 local function assertMultiplier(multiplier: number)
-	assert(multiplier >= 0 and multiplier < math.huge, `multiplier must be >= 0 and finite, got {multiplier}`)
+	assert(multiplier > 0 and multiplier < math.huge, `multiplier must be > 0 and finite, got {multiplier}`)
 end
 
 function Team.new(): State
@@ -62,15 +62,22 @@ function Team.join(state: State, userId: number): Role
 	return if state.order[1] == userId then "director" else "staff"
 end
 
--- Starts the season clock of the camp now open. `seconds` is how long its season ran before (from the director's save).
-function Team.startSeason(state: State, seconds: number)
+-- Starts the season clock of the camp now open. For a season already under way, `seconds` and `staffSeconds` are its
+-- `seasonSeconds` and `staffSeconds` from the director's save.
+function Team.startSeason(state: State, seconds: number, staffSeconds: { [number]: number }?)
 	assertSeconds(seconds)
+	local restored: { [number]: number } = {}
+	for userId, spent in staffSeconds or {} do
+		assertSeconds(spent)
+		restored[userId] = spent
+	end
 	state.seasonSeconds = seconds
-	state.staffSeconds = {}
+	state.staffSeconds = restored
 end
 
--- Removes the player. A leaving director's camp closes with them: spending is off again, the season clock is cleared,
--- and the staff member here longest is returned as the new director (nil if nobody is left, or if staff left).
+-- Removes the player. A leaving director's camp closes with them: spending is off again, the season's times are cleared
+-- (read them for the director's save first), and the staff member here longest is returned as the new director (nil if
+-- nobody is left, or if staff left).
 function Team.leave(state: State, userId: number): number?
 	local index = table.find(state.order, userId)
 	if index == nil then
@@ -126,7 +133,8 @@ function Team.tick(state: State, seconds: number)
 	end
 end
 
--- The director starts a New Season: returns the staff still here who earned the one that ended, and starts the next.
+-- Ends the season for a New Season: returns the staff still here who earned it, and starts the next. The caller checks
+-- that the director asked, by `roleOf` and not `canSpend`.
 function Team.endSeason(state: State, config: Config): { number }
 	local needed = state.seasonSeconds * config.seasonShare
 	local earned: { number } = {}
