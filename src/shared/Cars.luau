@@ -45,9 +45,15 @@ local OUT_Z = 238 -- where the way out is back on the road
 local DRIVE_Z = 230
 local LOOP_Z = 227
 
--- Where campers wait for their ride and new ones head off from: beside the stop, off the drive.
-Cars.KERB = table.freeze({ -5, -3, -1, 1, 3, 5 }) :: { number }
-Cars.KERB_Z = Paths.DROP_OFF.z - 10
+-- Where campers wait for their ride: rows of six across the path beside the stop, off the drive, front row first.
+-- Enough for everyone who goes home at wake-up from the biggest camp.
+local kerb: { Point } = {}
+for row = 0, 5 do
+	for x = -5, 5, 2 do
+		table.insert(kerb, table.freeze({ x = x, z = Paths.DROP_OFF.z - 10 - 2 * row }))
+	end
+end
+Cars.KERB = table.freeze(kerb) :: { Point }
 -- Where a camper gets out: right beside the stopped car.
 Cars.GET_OUT = table.freeze({ x = Paths.DROP_OFF.x, z = Paths.DROP_OFF.z - 5 }) :: Point
 

@@ -452,7 +452,7 @@ describe("Spots.wayOut", function()
 	it("stays dry from anywhere on the swim dock, whatever the camper was walking to", function()
 		-- Leaving for the drop-off, for the soccer pitch, and straying to each hideout.
 		local id = "waterfront_dock"
-		local kerb, pitch = { x = Cars.KERB[1], z = Cars.KERB_Z }, Spots.forSite("soccer_pitch")[1]
+		local kerb, pitch = Cars.KERB[1], Spots.forSite("soccer_pitch")[1]
 		-- The first hop from the landing of each.
 		local landing = assert(Waterfront.landing(id))
 		local hops = {

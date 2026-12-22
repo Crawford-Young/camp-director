@@ -173,8 +173,9 @@ type Camper = {
 	-- The fight it is in while "fighting", or gathered round while "watching".
 	fight: Fight?,
 	watches: Fight?,
-	-- Its spot at the kerb (Cars.KERB) once it is going home.
+	-- Its spot at the kerb (Cars.KERB) once it is going home, and how long it has stood there.
 	kerb: number?,
+	waited: number,
 }
 
 -- A running fight between campers a and b, centred at (x, z): how long it has run, how long a counselor has stood
@@ -817,6 +818,7 @@ local function spawnCamper(camp: Camp, bed: number)
 		fight = nil,
 		watches = nil,
 		kerb = nil,
+		waited = 0,
 	}
 	model:SetAttribute("Missing", false)
 	model:SetAttribute("Mood", camper.mood)
@@ -1893,11 +1895,11 @@ local function kerbSpot(camp: Camp, camper: Camper): Point
 		spot += 1
 	end
 	camper.kerb = spot
-	return { x = Cars.KERB[spot], z = Cars.KERB_Z }
+	return Cars.KERB[spot]
 end
 
 -- Moves the cars. One that reaches the stop lets its camper out, who pays the fee and takes a bed, or picks up
--- one waiting at the kerb.
+-- the one that has waited longest at the kerb.
 local function stepCars(dt: number)
 	local camp = running
 	if not camp then
@@ -1907,9 +1909,13 @@ local function stepCars(dt: number)
 	local riders: { Camper } = {}
 	for _, camper in camp.campers do
 		if camper.state == "leaving" and not camper.moving then
+			camper.waited += dt
 			table.insert(riders, camper)
 		end
 	end
+	table.sort(riders, function(a: Camper, b: Camper): boolean
+		return if a.waited == b.waited then a.order < b.order else a.waited > b.waited
+	end)
 	for _, car in Cars.step(camp.traffic, dt, #riders) do
 		if car.lane == "arrivals" then
 			local bed = freeBed(camp)
@@ -2414,6 +2420,9 @@ function CampService.start()
 	fightsFolder.Name = "Fights"
 	fightsFolder.Parent = campModel
 	showSites(nil)
+	for _, scale in Looks.CAMPER_SCALES do
+		Rigs.prepare(scale)
+	end
 	buildOutfitPreviews()
 
 	-- The client only asks; every argument is checked here, and spending is rate limited. Only the
