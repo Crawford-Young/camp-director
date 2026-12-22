@@ -54,7 +54,6 @@ local FIXED = {
 	"stair_b",
 	"stair_c",
 	"spawn",
-	"pad.cabin",
 	"pad.counselor",
 	"pad.rebirth",
 }

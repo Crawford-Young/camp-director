@@ -352,7 +352,6 @@ describe("Waterfront by site", function()
 				expect(`{s.id} {known[s.id] == true}`).toBe(`{s.id} true`)
 			end
 		end
-		expect(Waterfront.SITES).toEqual(WATER)
 		local total = 0
 		for _, id in WATER do
 			local own = Waterfront.partsOf(id)

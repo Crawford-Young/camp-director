@@ -1083,8 +1083,8 @@ local function buyCabin(camp: Camp)
 end
 
 local function hireCounselor(camp: Camp)
-	if not Economy.canHire(config, camp.profile.counselors) then
-		notify(camp, "You have every counselor you can hire")
+	if not Economy.canHire(config, camp.profile.counselors, camp.profile.cabins) then
+		notify(camp, "Your counselors already watch every bed")
 		return
 	end
 	if spend(camp, Economy.counselorCost(config, camp.profile.counselors, camp.profile.rebirths)) then
@@ -1098,7 +1098,7 @@ local function buyActivity(camp: Camp, id: string)
 	if not activity then
 		return
 	end
-	local ok, why = Economy.canBuyActivity(config, camp.profile, id)
+	local ok, why = Economy.canBuyActivity(camp.profile, id)
 	if not ok then
 		if why == "locked" then
 			notify(camp, `{activity.name} opens in Season {Seasons.tierOf(Sites.activitySite(id) :: string)}`)
@@ -1207,7 +1207,7 @@ refreshStructures = function(camp: Camp)
 			end
 		)
 	end
-	if Economy.canHire(config, camp.profile.counselors) then
+	if Economy.canHire(config, camp.profile.counselors, camp.profile.cabins) then
 		pad(
 			camp,
 			dynamic,
@@ -1422,7 +1422,7 @@ local function fullCamp(profile: Profile): Profile
 	local full = table.clone(profile)
 	full.cash = math.max(profile.cash, 1e9)
 	full.cabins = config.maxCabins
-	full.counselors = config.maxCounselors
+	full.counselors = Economy.maxCounselors(config, full.cabins)
 	full.activities = {}
 	for _, activity in Economy.ACTIVITIES do
 		table.insert(full.activities, activity.id)

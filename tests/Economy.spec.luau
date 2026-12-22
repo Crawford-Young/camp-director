@@ -15,20 +15,18 @@ describe("Economy.DEFAULT", function()
 		expect(config.startingCash).toBe(100)
 		expect(config.startingCabins).toBe(1)
 		expect(config.maxCabins).toBe(12)
-		expect(config.cabinBaseCost).toBe(140)
+		expect(config.cabinBaseCost).toBe(125)
 		expect(config.cabinGrowth).toBe(2)
 		expect(config.cabinCapacity).toBe(4)
-		expect(config.maxCounselors).toBe(16)
-		expect(config.counselorBaseCost).toBe(280)
-		expect(config.counselorGrowth).toBe(1.03)
-		expect(config.counselorSeasonGrowth).toBe(1.4)
+		expect(config.counselorBaseCost).toBe(1_600)
+		expect(config.counselorGrowth).toBe(1.02)
 		expect(config.counselorSupervises).toBe(3)
 		expect(config.baseFee).toBe(5)
 		expect(config.feePerStar).toBe(1)
 		expect(config.tuitionPerSecond).toBe(0.5)
 		expect(config.tuitionPerStar).toBe(0.2)
-		expect(config.rebirthBaseCost).toBe(2_400)
-		expect(config.rebirthGrowth).toBe(2.5)
+		expect(config.rebirthBaseCost).toBe(3_600)
+		expect(config.rebirthGrowth).toBe(2.35)
 		expect(config.rebirthBonus).toBe(0.8)
 		expect(config.cashPackMinutes).toBe(10)
 		expect(config.cashPackMinimum).toBe(250)
@@ -45,11 +43,11 @@ describe("Economy.ACTIVITIES", function()
 	it("lists the six first activities in order", function()
 		local expected = {
 			{ "messHall", "Mess Hall", "food", 25 },
-			{ "hammocks", "Hammock Grove", "rest", 150 },
-			{ "campfire", "Campfire Ring", "fun", 280 },
-			{ "craftHut", "Arts & Crafts", "fun", 950 },
-			{ "snackShack", "Snack Shack", "food", 560 },
-			{ "stargazing", "Stargazing Deck", "rest", 142_000 },
+			{ "hammocks", "Hammock Grove", "rest", 300 },
+			{ "campfire", "Campfire Ring", "fun", 900 },
+			{ "craftHut", "Arts & Crafts", "fun", 1_400 },
+			{ "snackShack", "Snack Shack", "food", 1_000 },
+			{ "stargazing", "Stargazing Deck", "rest", 130_000 },
 		}
 		expect(#Economy.ACTIVITIES).toBe(15)
 		for i, row in expected do
@@ -116,7 +114,7 @@ describe("Economy.activity", function()
 		local found = Economy.activity("craftHut")
 		assert(found ~= nil, "craftHut missing")
 		expect(found.name).toBe("Arts & Crafts")
-		expect(found.cost).toBe(950)
+		expect(found.cost).toBe(1_400)
 	end)
 	it("returns nil for an unknown id", function()
 		expect(Economy.activity("waterPark")).toBe(nil)
@@ -125,15 +123,15 @@ end)
 
 describe("Economy.cabinCost", function()
 	it("costs the base price for the 2nd cabin", function()
-		expect(Economy.cabinCost(config, 1)).toBe(140)
+		expect(Economy.cabinCost(config, 1)).toBe(125)
 	end)
 	it("grows by cabinGrowth per cabin owned, rounded down", function()
-		-- 140 * 2^1 = 280
-		expect(Economy.cabinCost(config, 2)).toBe(280)
-		-- 140 * 2^2 = 560
-		expect(Economy.cabinCost(config, 3)).toBe(560)
-		-- the 12th cabin: 140 * 2^10 = 143360
-		expect(Economy.cabinCost(config, 11)).toBe(143_360)
+		-- 125 * 2^1 = 250
+		expect(Economy.cabinCost(config, 2)).toBe(250)
+		-- 125 * 2^2 = 500
+		expect(Economy.cabinCost(config, 3)).toBe(500)
+		-- the 12th cabin: 125 * 2^10 = 128000
+		expect(Economy.cabinCost(config, 11)).toBe(128_000)
 	end)
 	it("rejects fewer than startingCabins and fractional cabins", function()
 		expect(function()
@@ -147,50 +145,48 @@ end)
 
 describe("Economy.counselorCost", function()
 	it("costs the base price for the first hire", function()
-		expect(Economy.counselorCost(config, 0)).toBe(280)
+		expect(Economy.counselorCost(config, 0, 0)).toBe(1_600)
 	end)
 	it("grows by counselorGrowth per hire, rounded down", function()
-		-- 280 * 1.03 = 288.4
-		expect(Economy.counselorCost(config, 1)).toBe(288)
-		-- 280 * 1.03^2 = 297.052
-		expect(Economy.counselorCost(config, 2)).toBe(297)
-		-- the 16th: 280 * 1.03^15 = 436.22...
-		expect(Economy.counselorCost(config, 15)).toBe(436)
+		-- 1600 * 1.02 = 1632
+		expect(Economy.counselorCost(config, 1, 0)).toBe(1_632)
+		-- 1600 * 1.02^2 = 1664.64
+		expect(Economy.counselorCost(config, 2, 0)).toBe(1_664)
 	end)
-	it("pays staff, rehired every season, in step with the camp: its open cabins, season bonus and season", function()
+	it("pays staff, rehired every season, in step with the camp: its open cabins and season bonus", function()
 		local cfg = table.clone(config) :: any
 		cfg.counselorBaseCost = 100
 		cfg.counselorGrowth = 1.5
-		cfg.counselorSeasonGrowth = 2
 		cfg.rebirthBonus = 0.5
 		-- Season 1: 100 * 1.5^2 = 225 (one open cabin slot, no bonus).
-		expect(Economy.counselorCost(cfg, 2)).toBe(225)
 		expect(Economy.counselorCost(cfg, 2, 0)).toBe(225)
-		-- Season 2: 225 * 2^1 * 2 open cabin slots * (1 + 0.5) = 1350.
-		expect(Economy.counselorCost(cfg, 2, 1)).toBe(1350)
-		-- Season 4: 225 * 2^3 * 7 open cabin slots * (1 + 1.5) = 31500.
-		expect(Economy.counselorCost(cfg, 2, 3)).toBe(31_500)
-		-- After the last season the slots stop at 12; the bonus and the growth go on.
-		-- Season 8: 225 * 2^7 * 12 * (1 + 3.5) = 1555200.
-		expect(Economy.counselorCost(cfg, 2, 7)).toBe(1_555_200)
+		-- Season 2: 225 * 2 open cabin slots * (1 + 0.5) = 675.
+		expect(Economy.counselorCost(cfg, 2, 1)).toBe(675)
+		-- Season 4: 225 * 7 open cabin slots * (1 + 1.5) = 3937.5.
+		expect(Economy.counselorCost(cfg, 2, 3)).toBe(3_937)
+		-- After the last season the slots stop at 12 and the bonus goes on.
+		-- Season 8: 225 * 12 * (1 + 3.5) = 12150.
+		expect(Economy.counselorCost(cfg, 2, 7)).toBe(12_150)
 		expect(function()
 			Economy.counselorCost(cfg, 0, 0.5)
 		end).toThrow("rebirths must be a whole number")
 	end)
 	it("rejects negative and fractional hires", function()
 		expect(function()
-			Economy.counselorCost(config, -1)
+			Economy.counselorCost(config, -1, 0)
 		end).toThrow("hired must be a whole number")
 		expect(function()
-			Economy.counselorCost(config, 0.5)
+			Economy.counselorCost(config, 0.5, 0)
 		end).toThrow("hired must be a whole number")
 	end)
 end)
 
-describe("Economy.canAddCabin / canHire", function()
-	it("allows a cabin below maxCabins only", function()
-		expect(Economy.canAddCabin(config, 11)).toBe(true)
-		expect(Economy.canAddCabin(config, 12)).toBe(false)
+describe("Economy.canAddCabin / maxCounselors / canHire", function()
+	it("never allows a cabin past maxCabins, even with slots open", function()
+		local cfg = table.clone(config) :: any
+		cfg.maxCabins = 11
+		expect(Economy.canAddCabin(cfg, 10, 5)).toBe(true)
+		expect(Economy.canAddCabin(cfg, 11, 5)).toBe(false)
 	end)
 	it("allows the next cabin only when its slot's site is open this season", function()
 		-- Season 1 opens lodge 1 only; season 3 lodges 1-4; season 6 every slot.
@@ -203,9 +199,15 @@ describe("Economy.canAddCabin / canHire", function()
 		-- An old save owning cabins above its tier keeps them but adds no more until their season.
 		expect(Economy.canAddCabin(config, 6, 0)).toBe(false)
 	end)
-	it("allows a hire below maxCounselors only", function()
-		expect(Economy.canHire(config, 15)).toBe(true)
-		expect(Economy.canHire(config, 16)).toBe(false)
+	it("needs as many counselors as watch every bed, and no more", function()
+		-- 1 cabin: 4 beds at 3 each; 2: 8; 4: 16; 7: 28; 10: 40; 12: 48.
+		for cabins, most in { [1] = 2, [2] = 3, [4] = 6, [7] = 10, [10] = 14, [12] = 16 } do
+			expect(Economy.maxCounselors(config, cabins)).toBe(most)
+			expect(Economy.canHire(config, most - 1, cabins)).toBe(true)
+			expect(Economy.canHire(config, most, cabins)).toBe(false)
+		end
+		-- An old save with more keeps them and hires no more.
+		expect(Economy.canHire(config, 10, 1)).toBe(false)
 	end)
 end)
 
@@ -345,11 +347,17 @@ end)
 
 describe("Economy.rebirthCost", function()
 	it("grows by rebirthGrowth with each rebirth, rounded down", function()
-		expect(Economy.rebirthCost(config, 0)).toBe(2_400)
-		expect(Economy.rebirthCost(config, 1)).toBe(6_000)
-		expect(Economy.rebirthCost(config, 2)).toBe(15_000)
-		-- the season 6 price: 2400 * 2.5^4 = 93750
-		expect(Economy.rebirthCost(config, 4)).toBe(93_750)
+		expect(Economy.rebirthCost(config, 0)).toBe(3_600)
+		expect(Economy.rebirthCost(config, 1)).toBe(8_460)
+		expect(Economy.rebirthCost(config, 2)).toBe(19_881)
+		-- the season 6 price: 3600 * 2.35^4 = 109792.8...
+		expect(Economy.rebirthCost(config, 4)).toBe(109_792)
+	end)
+	it("rises only with the season bonus once every tier is open", function()
+		-- 3600 * 2.35^4 = 109792.82, at bonus 1 + 4 * 0.8 = 4.2; season 7's at 1 + 5 * 0.8 = 5: 130705.74.
+		expect(Economy.rebirthCost(config, 5)).toBe(130_705)
+		-- After ten seasons, 1 + 10 * 0.8 = 9: 235270.33.
+		expect(Economy.rebirthCost(config, 10)).toBe(235_270)
 	end)
 	it("rejects negative and fractional rebirths", function()
 		expect(function()
@@ -368,17 +376,17 @@ end
 
 describe("Economy.canBuyActivity", function()
 	it("sells an open, unowned activity the profile can afford", function()
-		expect(Economy.canBuyActivity(config, profile(1_000, 0, 1, {}), "hammocks")).toBe(true)
+		expect(Economy.canBuyActivity(profile(1_000, 0, 1, {}), "hammocks")).toBe(true)
 	end)
 	it("refuses an unknown or owned activity, one short of cash, and one whose site's season has not come", function()
-		local _, unknown = Economy.canBuyActivity(config, profile(1e9, 0, 1, {}), "waterPark")
-		local _, owned = Economy.canBuyActivity(config, profile(1e9, 0, 1, { "hammocks" }), "hammocks")
-		local _, poor = Economy.canBuyActivity(config, profile(74, 0, 1, {}), "hammocks")
-		local _, locked = Economy.canBuyActivity(config, profile(1e9, 0, 1, {}), "soccer")
+		local _, unknown = Economy.canBuyActivity(profile(1e9, 0, 1, {}), "waterPark")
+		local _, owned = Economy.canBuyActivity(profile(1e9, 0, 1, { "hammocks" }), "hammocks")
+		local _, poor = Economy.canBuyActivity(profile(299, 0, 1, {}), "hammocks")
+		local _, locked = Economy.canBuyActivity(profile(1e9, 0, 1, {}), "soccer")
 		expect(`{unknown} {owned} {poor} {locked}`).toBe("unknown owned cash locked")
-		expect((Economy.canBuyActivity(config, profile(1e9, 1, 1, {}), "soccer"))).toBe(true)
-		expect((Economy.canBuyActivity(config, profile(1e9, 4, 1, {}), "stargazing"))).toBe(false)
-		expect((Economy.canBuyActivity(config, profile(1e9, 5, 1, {}), "stargazing"))).toBe(true)
+		expect((Economy.canBuyActivity(profile(1e9, 1, 1, {}), "soccer"))).toBe(true)
+		expect((Economy.canBuyActivity(profile(1e9, 4, 1, {}), "stargazing"))).toBe(false)
+		expect((Economy.canBuyActivity(profile(1e9, 5, 1, {}), "stargazing"))).toBe(true)
 	end)
 end)
 

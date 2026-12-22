@@ -63,28 +63,6 @@ function Seasons.open(id: string, rebirths: number): boolean
 	return t ~= nil and t <= Seasons.season(rebirths)
 end
 
-local function sitesWhere(rebirths: number, want: boolean): { string }
-	local out: { string } = {}
-	for _, t in Seasons.TIERS do
-		for _, id in t.sites do
-			if Seasons.open(id, rebirths) == want then
-				table.insert(out, id)
-			end
-		end
-	end
-	return out
-end
-
--- The purchasable sites open this season, in tier order.
-function Seasons.unlocked(rebirths: number): { string }
-	return sitesWhere(rebirths, true)
-end
-
--- The purchasable sites still locked to a later season, in tier order.
-function Seasons.locked(rebirths: number): { string }
-	return sitesWhere(rebirths, false)
-end
-
 -- Whether every site of the current season's tier is owned; always after the last season. Sites owned above the
 -- tier (a save from before seasons) count like any other.
 function Seasons.tierComplete(owned: { [string]: boolean }, rebirths: number): boolean
