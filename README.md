@@ -61,7 +61,7 @@ In Studio: **File → Publish to Roblox**. For DataStores to work in Studio play
 
 ## Monetization
 
-Game passes and developer products are created on the [Creator Dashboard](https://create.roblox.com/dashboard/creations); their IDs go in `src/shared/Products.luau`. An ID of `0` means "not created yet" and its button is hidden.
+Game passes and developer products are created on the [Creator Dashboard](https://create.roblox.com/dashboard/creations); their IDs go in `src/shared/Products.luau`. An ID of `0` means "not created yet" and its button is hidden. Pass ownership is checked when a player joins; a check that fails is tried again, a minute apart at most, until Roblox answers or the player leaves.
 
 | Key | Kind | What it does |
 |---|---|---|

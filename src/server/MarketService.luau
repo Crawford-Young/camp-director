@@ -9,6 +9,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Economy = require(Shared:WaitForChild("Economy") :: ModuleScript)
 local Format = require(Shared:WaitForChild("Format") :: ModuleScript)
+local PassCheck = require(Shared:WaitForChild("PassCheck") :: ModuleScript)
 local Products = require(Shared:WaitForChild("Products") :: ModuleScript)
 local ReceiptLedger = require(Shared:WaitForChild("ReceiptLedger") :: ModuleScript)
 
@@ -19,7 +20,7 @@ local PASS_ATTRIBUTES: { [string]: string } = {
 	cash2x = "Cash2x",
 	headCounselor = "HeadCounselor",
 }
-local RETRIES = 3
+local WARN_AT = 3 -- failed checks of one pass before a warning
 
 local MarketService = {}
 
@@ -27,27 +28,33 @@ local MarketService = {}
 -- (Roblox may retry while the first is still saving) waits instead of granting twice.
 local inFlight: { [string]: boolean } = {}
 
-local function ownsPass(player: Player, passId: number): boolean?
-	for attempt = 1, RETRIES do
-		local ok, owns = pcall(function()
+-- Sets the pass's attribute if the player owns it, retrying a failed check until Roblox answers, the player leaves
+-- or the pass is bought this session. Yields.
+local function checkPass(player: Player, attribute: string, passId: number)
+	local owns = PassCheck.run({
+		ask = function(): boolean
 			return MarketplaceService:UserOwnsGamePassAsync(player.UserId, passId)
-		end)
-		if ok then
-			return owns
-		end
-		if attempt < RETRIES then
-			task.wait(attempt)
-		else
-			warn(`[MarketService] pass {passId} check failed for {player.UserId}: {owns}`)
-		end
+		end,
+		wanted = function(): boolean
+			return player.Parent ~= nil and not player:GetAttribute(attribute)
+		end,
+		wait = task.wait,
+		failed = function(failures: number, message: string)
+			if failures == WARN_AT then
+				warn(`[MarketService] pass {passId} check failing for {player.UserId}, still retrying: {message}`)
+			end
+		end,
+	})
+	if owns then
+		player:SetAttribute(attribute, true)
 	end
-	return nil
 end
 
+-- Checks every pass at once, so one that keeps failing doesn't hold up the others.
 function MarketService.checkPasses(player: Player)
 	for key, passId in Products.gamePasses do
-		if Products.isEnabled(passId) and ownsPass(player, passId) then
-			player:SetAttribute(PASS_ATTRIBUTES[key], true)
+		if Products.isEnabled(passId) then
+			task.spawn(checkPass, player, PASS_ATTRIBUTES[key], passId)
 		end
 	end
 end
