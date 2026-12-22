@@ -10,6 +10,8 @@ Campers arrive by car, get out at the drop-off (paying a fee), pay tuition while
 
 The Shop's **Counselor outfits** section dresses every counselor (hired later too) in one outfit the director picks, shown on a preview rig before buying: Classic Green is free, two are bought with cash, one is earned by reaching its season and two are Robux game passes (hidden until created, and not for sale until Roblox has said the player doesn't own them). Each shows its price; an owned outfit is worn with **Wear**, and outfits survive a new season and a rejoin. They change looks only.
 
+**Trail Shoes** ($1,000 in the Shop) make the player who buys them walk 25% faster. They are saved with the player, not the camp: a new season keeps them, and they work while visiting another camp. The Trail Runner game pass gives 60%; the two add up to no more than the pass.
+
 ## The world
 
 Nothing is hand-placed: the server builds the world at start (`src/server/CampBuilder.luau`) and prints `[World] built in … s`.
@@ -38,6 +40,7 @@ The layout is the transcribed valley dataset (`valley_sites.json`, embedded as l
 - `Skies`: the light by the hour, blended between a few looks, and when lamps are lit.
 - `Lots`: which sites are purchasable (the waterfront's four included), and each empty lot's outline (none for a water lot) and for-sale sign (a water lot's on the shore by its gangway or stair foot, else the dry shore nearest it).
 - `Seasons`: the six tiers of purchasable sites a season opens (season = rebirths + 1), what is open and next, the cabin slots a season allows, whether the current tier is all owned (a new season needs it), and the season plan text, site names and activity counts the server shows.
+- `Speed`: walking speed with the Trail Runner pass and the Trail Shoes, and who can buy the shoes.
 - `Pacing`: the pacing model `Economy.DEFAULT` is tuned with: a steady player (always buys the cheapest open thing it can afford, lodge levels included, starts each season the moment it may) run through the six seasons on the real economy rules, campers arriving through `ArrivalQueue`, staying as `CampService` lets them and holding their bed 53 s more in a small camp (the walk to the drop-off, the ride's drive in and the next camper's) up to 65 s in one of 88 beds, where the cars wait their turn at the one stop, happiness 0.75 and nobody missing; it reports each season's minutes, rebuild time, longest wait between purchases and purchase count. On the current prices it plays the seasons in 35, 50, 52, 94, 190 and 231 min (10.9 h; 5.5 h with 2x Cash), no purchase more than 15 min away and each rebuild under 16% of its season. Counselors, rehired every season at wages scaled by the open cabin slots and the season bonus, are the main time sink; a camp hires only as many as watch every bed, the Head Counselor pass's counselor included.
 - `ArrivalQueue`: the campers waiting for a bed: they keep turning up at the rating's pace while the camp is full, up to five cars, and drive in one every 3 s or more as beds open.
 - `Cars`: the cars themselves: right-hand lanes along the county road, round the drop-off loop and back out. Waiting cars stand in `Sites.CAR_QUEUE`'s slots; an empty ride drives in past them for every four campers waiting at the kerb. No car drives into another.
@@ -87,5 +90,6 @@ Game passes and developer products are created on the [Creator Dashboard](https:
 | `cashPack` | Developer product | Cash equal to 10 minutes of current income (at least $250) |
 | `outfitCampChef` | Game pass | The Camp Chef counselor outfit (`Shared.Outfits`), worn at once and kept for good; not created yet |
 | `outfitHeadGold` | Game pass | The Head Counselor Gold counselor outfit, the same way; not created yet |
+| `trailRunner` | Game pass | Walk 60% faster (`Shared.Speed`), at once and in any camp; not created yet |
 
 Set the place's **Max Players** to 60 (one camp: a director plus visitors) in Game Settings.

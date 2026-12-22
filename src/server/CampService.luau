@@ -32,6 +32,7 @@ local SaveData = require(Shared:WaitForChild("SaveData") :: ModuleScript)
 local Scale = require(Shared:WaitForChild("Scale") :: ModuleScript)
 local Seasons = require(Shared:WaitForChild("Seasons") :: ModuleScript)
 local Sites = require(Shared:WaitForChild("Sites") :: ModuleScript)
+local Speed = require(Shared:WaitForChild("Speed") :: ModuleScript)
 local Spots = require(Shared:WaitForChild("Spots") :: ModuleScript)
 local Looks = require(Shared:WaitForChild("Looks") :: ModuleScript)
 local Timetable = require(Shared:WaitForChild("Timetable") :: ModuleScript)
@@ -1772,6 +1773,28 @@ local function wearOutfit(camp: Camp, id: string)
 	notify(camp, `Your counselors now wear {entry.name}`)
 end
 
+-- Whether the player owns the Trail Runner pass and the Trail Shoes (Shared.Speed), from the server's attributes.
+local function footwear(player: Player): (boolean, boolean)
+	return player:GetAttribute(passAttributes.trailRunner) == true, player:GetAttribute("TrailShoes") == true
+end
+
+-- The Trail Shoes: the player's own, kept through New Season. The attribute puts them on (applySpeed).
+local function buyShoes(camp: Camp)
+	local profile = camp.profile
+	local ok, why = Speed.canBuyShoes(Speed.DEFAULT, profile.cash, footwear(camp.player))
+	if ok or why == "cash" then
+		if spend(camp, Speed.DEFAULT.shoesCost) then
+			profile.trailShoes = true
+			camp.player:SetAttribute("TrailShoes", true)
+			notify(camp, "Trail Shoes on: you walk faster")
+		end
+	elseif why == "pass" then
+		notify(camp, "Trail Runner is already faster than Trail Shoes")
+	else
+		notify(camp, "You already have Trail Shoes")
+	end
+end
+
 local function rebirth(camp: Camp)
 	local cost = Economy.rebirthCost(config, camp.profile.rebirths)
 	if camp.profile.cash < cost then
@@ -2333,6 +2356,15 @@ local function sendHome(character: Model)
 	end)
 end
 
+-- Sets the walking speed of the player's character for the pass and shoes they own.
+local function applySpeed(player: Player)
+	local character = player.Character
+	local humanoid = character and character:WaitForChild("Humanoid", 5)
+	if humanoid and humanoid:IsA("Humanoid") then
+		humanoid.WalkSpeed = Speed.walkSpeed(Speed.DEFAULT, footwear(player))
+	end
+end
+
 -- Public API ---------------------------------------------------------------------------------
 
 function CampService.isReady(player: Player): boolean
@@ -2416,6 +2448,16 @@ function CampService.open(player: Player, profile: Profile, persistent: boolean)
 	if player.Character then
 		sendHome(player.Character)
 	end
+	-- Visitors too: the pass and the shoes are the player's own. A pass bought or answered mid-game applies at once.
+	player:SetAttribute("TrailShoes", profile.trailShoes)
+	local function hurry()
+		applySpeed(player)
+	end
+	player.CharacterAdded:Connect(hurry)
+	for _, name in { passAttributes.trailRunner, "TrailShoes" } do
+		player:GetAttributeChangedSignal(name):Connect(hurry)
+	end
+	task.spawn(hurry)
 	if role == "visitor" then
 		tell(player, `Visiting {directorName()}'s camp`)
 	end
@@ -2486,6 +2528,8 @@ function CampService.start()
 				hireCounselor(camp)
 			elseif kind == "activity" and type(arg) == "string" and Economy.activity(arg) then
 				buyActivity(camp, arg)
+			elseif kind == "shoes" then
+				buyShoes(camp)
 			elseif kind == "rebirth" then
 				rebirth(camp)
 			elseif kind == "outfit" and type(arg) == "string" and Outfits.get(arg) then

@@ -12,8 +12,9 @@ describe("Products tables", function()
 		expect(type(Products.gamePasses.headCounselor)).toBe("number")
 		expect(type(Products.developerProducts.cashPack)).toBe("number")
 	end)
-	it("declares the Robux outfit passes, 0 until the user creates them", function()
-		for _, id in { Products.gamePasses.outfitCampChef, Products.gamePasses.outfitHeadGold } do
+	it("declares the passes the user has still to create, 0 until then", function()
+		local passes = Products.gamePasses
+		for _, id in { passes.outfitCampChef, passes.outfitHeadGold, passes.trailRunner } do
 			expect(id == 0 or Products.isEnabled(id)).toBe(true)
 		end
 	end)
