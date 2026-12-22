@@ -33,6 +33,14 @@ end
 
 -- The ground a player really stands on: TerrainBuilder fills one column per GRID studs to Heightmap.height at the
 -- column's middle, and the terrain runs straight between columns.
+local columns: { [string]: number } = {}
+local function column(x: number, z: number): number
+	local key = `{x},{z}`
+	local y = columns[key] or Heightmap.height(x, z)
+	columns[key] = y
+	return y
+end
+
 local function builtGround(x: number, z: number): number
 	local size = Heightmap.GRID
 	local function middle(value: number, from: number): number
@@ -40,10 +48,10 @@ local function builtGround(x: number, z: number): number
 	end
 	local x0, z0 = middle(x, -Heightmap.X_HALF), middle(z, Heightmap.Z_MIN)
 	local fx, fz = (x - x0) / size, (z - z0) / size
-	return (1 - fx) * (1 - fz) * Heightmap.height(x0, z0)
-		+ fx * (1 - fz) * Heightmap.height(x0 + size, z0)
-		+ (1 - fx) * fz * Heightmap.height(x0, z0 + size)
-		+ fx * fz * Heightmap.height(x0 + size, z0 + size)
+	return (1 - fx) * (1 - fz) * column(x0, z0)
+		+ fx * (1 - fz) * column(x0 + size, z0)
+		+ (1 - fx) * fz * column(x0, z0 + size)
+		+ fx * fz * column(x0 + size, z0 + size)
 end
 
 -- Every place that qualifies, not only the few picked, so a rule can't pass by luck; and again with a wider
@@ -128,6 +136,38 @@ describe("HidingSpots.spots", function()
 		end
 	end)
 
+	it("picks the place farthest from those already picked, until none is the config's spacing away", function()
+		local spots = HidingSpots.spots()
+		local nearest = table.create(#all, math.huge)
+		for i, spot in spots do
+			local own, farthest = math.huge, 0
+			for j = 1, i - 1 do
+				own = math.min(own, distance(spot, spots[j]))
+			end
+			for k, p in all do
+				farthest = math.max(farthest, nearest[k])
+				nearest[k] = math.min(nearest[k], distance(p, spot))
+			end
+			if own < farthest then
+				error(`spot {i} is {own} from the others, another place {farthest}`)
+			end
+		end
+		if #spots < config.count then
+			expect(math.max(table.unpack(nearest)) < config.spacing).toBe(true)
+		end
+	end)
+
+	it("never picks a place twice, even with no spacing", function()
+		local spots = HidingSpots.spots(with({ spacing = 0, count = 10_000 }))
+		expect(#spots).toBe(#all)
+		local seen = {}
+		for _, p in spots do
+			local key = `{p.x},{p.z}`
+			expect(seen[key]).toBe(nil)
+			seen[key] = true
+		end
+	end)
+
 	it("stops at the config's count", function()
 		expect(#HidingSpots.spots(with({ count = 2 }))).toBe(2)
 	end)
@@ -139,6 +179,19 @@ describe("HidingSpots.spots", function()
 end)
 
 describe("HidingSpots.routes", function()
+	it("gives frozen spots, routes and route points", function()
+		for _, spot in HidingSpots.spots() do
+			expect(table.isfrozen(spot)).toBe(true)
+		end
+		expect(table.isfrozen(HidingSpots.routes())).toBe(true)
+		for _, route in HidingSpots.routes() do
+			expect(table.isfrozen(route)).toBe(true)
+			for _, point in route do
+				expect(table.isfrozen(point)).toBe(true)
+			end
+		end
+	end)
+
 	it("walks from the camp centre to each spot over dry ground no steeper than a player walks", function()
 		local spots, routes = HidingSpots.spots(), HidingSpots.routes()
 		expect(#routes).toBe(#spots)
@@ -170,20 +223,20 @@ end)
 -- Whether the straight line from the player's eyes to (x, y, z) runs into the ground or into a tree: a cone of the
 -- config's size standing on the ground.
 local function lineBlocked(x: number, y: number, z: number): boolean
-	local eye = Heightmap.height(centre.x, centre.z) + config.eyeHeight
+	local eye = builtGround(centre.x, centre.z) + config.eyeHeight
 	local dx, dy, dz = x - centre.x, y - eye, z - centre.z
 	local length = math.sqrt(dx * dx + dz * dz)
 	local n = math.ceil(length)
 	for k = 1, n - 1 do
 		local t = k / n
-		if Heightmap.height(centre.x + dx * t, centre.z + dz * t) > eye + dy * t then
+		if builtGround(centre.x + dx * t, centre.z + dz * t) > eye + dy * t then
 			return true
 		end
 	end
 	for _, tree in scatter do
 		local away = ((tree.x - centre.x) * dx + (tree.z - centre.z) * dz) / length
 		if tree.kind == "tree" and away > 0 and away < length then
-			local base = Heightmap.height(tree.x, tree.z)
+			local base = builtGround(tree.x, tree.z)
 			local height, radius = config.treeHeight * tree.scale, config.treeWidth / 2 * tree.scale
 			for s = -radius, radius, 0.1 do
 				local t = math.clamp((away + s) / length, 0, 1)
@@ -198,20 +251,34 @@ local function lineBlocked(x: number, y: number, z: number): boolean
 	return false
 end
 
-describe("HidingSpots.hidden", function()
-	it("keeps the whole camper at every spot out of sight, measured again from the heightmap", function()
-		for _, p in HidingSpots.spots() do
-			local ground = Heightmap.height(p.x, p.z)
-			local away = distance(p, centre)
-			local sideX, sideZ = -(p.z - centre.z) / away, (p.x - centre.x) / away
-			for up = 0.5, config.camperHeight, 0.5 do
-				for side = -1, 1, 0.5 do
-					local off = side * config.camperWidth / 2
-					if not lineBlocked(p.x + sideX * off, ground + up, p.z + sideZ * off) then
-						error(`{p.x}, {p.z} shows {up} up, {off} to the side`)
-					end
-				end
+-- Fails when the player sees any of these points of a camper standing at `p`: shares of the camper's height, and of
+-- half its width to either side.
+local function expectOutOfSight(p: Point, heights: { number }, sides: { number })
+	local ground = builtGround(p.x, p.z)
+	local away = distance(p, centre)
+	local sideX, sideZ = -(p.z - centre.z) / away, (p.x - centre.x) / away
+	for _, height in heights do
+		for _, side in sides do
+			local up, off = height * config.camperHeight, side * config.camperWidth / 2
+			if not lineBlocked(p.x + sideX * off, ground + up, p.z + sideZ * off) then
+				error(`{p.x}, {p.z} shows {up} up, {off} to the side`)
 			end
+		end
+	end
+end
+
+describe("HidingSpots.hidden", function()
+	it("keeps the whole camper at every spot out of sight, measured again over the built ground", function()
+		for _, p in HidingSpots.spots() do
+			expectOutOfSight(p, { 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1 }, { -1, -0.5, 0, 0.5, 1 })
+		end
+	end)
+
+	-- Among so many places some are hidden only just, so measuring over any other ground shows. The points are the
+	-- ones the module looks at; between them a sliver may show at a place that isn't picked.
+	it("hides head, middle and feet at every place that qualifies", function()
+		for _, p in all do
+			expectOutOfSight(p, { 0.1, 0.5, 1 }, { -1, 0, 1 })
 		end
 	end)
 
@@ -264,9 +331,19 @@ describe("HidingSpots.hidden", function()
 	end)
 
 	it("counts the scattered trees Scenery places when given none", function()
-		for _, p in HidingSpots.spots() do
-			expect(HidingSpots.hidden(config, p)).toBe(true)
-			expect(HidingSpots.hidden(config, p, scatter)).toBe(true)
+		-- Places close behind a scattered tree that the ground alone doesn't hide.
+		local byTree = 0
+		for _, tree in scatter do
+			local away = distance(tree, centre)
+			for behind = 1, 8 do
+				local t = 1 + behind / away
+				local p = { x = centre.x + (tree.x - centre.x) * t, z = centre.z + (tree.z - centre.z) * t }
+				if HidingSpots.hidden(config, p, scatter) and not HidingSpots.hidden(config, p, {}) then
+					byTree += 1
+					expect(HidingSpots.hidden(config, p)).toBe(true)
+				end
+			end
 		end
+		expect(byTree > 0).toBe(true)
 	end)
 end)

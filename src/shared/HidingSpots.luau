@@ -76,7 +76,8 @@ local function groundAt(x: number, z: number): number
 end
 
 local cachedScatter: { Scatter.Point }? = nil
--- The trees and rocks Scenery places.
+-- The only placed trees this module knows are those of Scatter.points. Trees that Scenery places from any other list
+-- have to be added here, with a `clear` as wide as their solid boxes, or a spot can end up inside one.
 local function scattered(): { Scatter.Point }
 	local points = cachedScatter or Scatter.points(Heightmap.SEED, Scatter.COUNT)
 	cachedScatter = points
@@ -201,17 +202,19 @@ local function spread(config: Config, candidates: { number }): { number }
 	local picked: { number } = {}
 	local nearest = table.create(#candidates, math.huge)
 	while #picked < config.count do
-		local best, bestDistance = nil, config.spacing
+		local best: number?, bestDistance = nil, config.spacing
 		for i, d in nearest do
 			if d >= bestDistance and (best == nil or d > bestDistance) then
-				best, bestDistance = candidates[i], d
+				best, bestDistance = i, d
 			end
 		end
 		if best == nil then
 			break
 		end
-		table.insert(picked, best)
-		local x, z = columnPoint(best)
+		table.insert(picked, candidates[best])
+		-- Never picked again, whatever the spacing.
+		nearest[best] = -math.huge
+		local x, z = columnPoint(candidates[best])
 		for i, column in candidates do
 			local cx, cz = columnPoint(column)
 			nearest[i] = math.min(nearest[i], math.sqrt((cx - x) ^ 2 + (cz - z) ^ 2))
