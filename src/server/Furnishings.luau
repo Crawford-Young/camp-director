@@ -178,6 +178,10 @@ local function bed(parent: Instance, s: Furniture.Spot, origin: CFrame)
 	end
 
 	prompt.Triggered:Connect(function(player)
+		-- A press can still arrive just after a camper took the bunk.
+		if not prompt.Enabled then
+			return
+		end
 		if sleeper then
 			if sleeper == player then
 				release(true)

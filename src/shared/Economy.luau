@@ -149,8 +149,9 @@ function Economy.canHire(config: Config, hired: number, cabins: number, headCoun
 	return hired + (if headCounselor then 1 else 0) < Economy.maxCounselors(config, cabins)
 end
 
+-- Beds in `cabins` cabins; a save holding more cabins than there are lots gets only the lots' beds.
 function Economy.capacity(config: Config, cabins: number): number
-	return cabins * config.cabinCapacity
+	return math.min(cabins, config.maxCabins) * config.cabinCapacity
 end
 
 -- Income multiplier from rebirths and the 2x Cash game pass.

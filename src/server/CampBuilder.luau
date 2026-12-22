@@ -5,6 +5,7 @@
 -- the cabin terraces. Every position comes from Shared.Sites and Shared.Paths, every height from
 -- Shared.Heightmap (a site's pad is flat at its dataset y), every size from Shared.Scale and Shared.Greybox.
 
+local CollectionService = game:GetService("CollectionService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
 
@@ -1017,7 +1018,8 @@ local function buildFence(parent: Instance)
 	folder.Parent = parent
 end
 
--- The world's own Decor props (lamp posts, trail maps), each lamp with a warm light at its lantern.
+-- The world's own Decor props (lamp posts, trail maps), each lamp with a warm light at its lantern that
+-- DayClock switches by its tag.
 local function buildProps(parent: Instance)
 	local folder = Instance.new("Folder")
 	folder.Name = "Props"
@@ -1037,6 +1039,8 @@ local function buildProps(parent: Instance)
 			light.Color = LAMP
 			light.Range = LANTERN_RANGE
 			light.Brightness = 1
+			light.Enabled = false
+			CollectionService:AddTag(light, "TrailLamp")
 			light.Parent = lantern
 		end
 	end
