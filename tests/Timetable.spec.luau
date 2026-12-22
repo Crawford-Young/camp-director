@@ -164,6 +164,14 @@ describe("Timetable.bunk", function()
 	end)
 end)
 
+describe("Timetable.SNEAK_CHANCE_PER_SECOND", function()
+	it("tempts about one unsupervised sleeper in four in a night", function()
+		-- 120 s of lights out, about 50 of them spent walking from the campfire to the cabins
+		local out = 1 - (1 - Timetable.SNEAK_CHANCE_PER_SECOND) ^ 70
+		expect(out > 0.2 and out < 0.3).toBe(true)
+	end)
+end)
+
 describe("Timetable.text", function()
 	it("is the time and the block", function()
 		expect(Timetable.text(CampDay.at(CampDay.DEFAULT, 0))).toBe("6:00 AM  ·  Wake-up")
@@ -178,5 +186,7 @@ describe("Timetable.text", function()
 		-- 45 s an hour by day: 3.75 s is 5 minutes
 		expect(Timetable.text(CampDay.at(CampDay.DEFAULT, 3.7))).toBe("6:00 AM  ·  Wake-up")
 		expect(Timetable.text(CampDay.at(CampDay.DEFAULT, 3.8))).toBe("6:05 AM  ·  Wake-up")
+		-- The clock comes out a hair under 0:20 here
+		expect(Timetable.text(CampDay.at(CampDay.DEFAULT, 635))).toBe("12:20 AM  ·  Lights out")
 	end)
 end)

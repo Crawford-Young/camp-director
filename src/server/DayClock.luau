@@ -1,8 +1,9 @@
 --!strict
 -- Runs the server's camp day (Shared.CampDay) from the first sunrise when the server starts, director or not: the sky,
--- the time and block every player's HUD shows (workspace attribute CampTime), and a flashlight on every player after
--- dark, on the server so everyone sees each other's.
+-- the time and block every player's HUD shows (workspace attribute CampTime), and, after dark, the trail lamps and a
+-- flashlight on every player, on the server so everyone sees each other's.
 
+local CollectionService = game:GetService("CollectionService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
@@ -16,6 +17,7 @@ local Sky = require(script.Parent:WaitForChild("Sky") :: ModuleScript)
 
 -- Seconds between sky steps: the sun moves about a third of a degree a second by day.
 local STEP = 0.1
+local LAMP_TAG = "TrailLamp" -- CampBuilder tags each lamp post's light
 
 local DayClock = {}
 
@@ -51,8 +53,15 @@ local function equip(player: Player)
 	end
 end
 
+local function lightLamp(lamp: Instance)
+	(lamp :: Light).Enabled = lit
+end
+
 local function setLit(on: boolean)
 	lit = on
+	for _, lamp in CollectionService:GetTagged(LAMP_TAG) do
+		lightLamp(lamp)
+	end
 	for _, player in Players:GetPlayers() do
 		local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
 		local beam = root and root:FindFirstChild("Flashlight")
@@ -67,6 +76,8 @@ end
 function DayClock.start()
 	local ahead = workspace:GetAttribute("DebugDaySeconds")
 	started = os.clock() - (if RunService:IsStudio() and type(ahead) == "number" and ahead >= 0 then ahead else 0)
+	-- The world may be built after the clock starts.
+	CollectionService:GetInstanceAddedSignal(LAMP_TAG):Connect(lightLamp)
 	Players.PlayerAdded:Connect(equip)
 	for _, player in Players:GetPlayers() do
 		equip(player)
