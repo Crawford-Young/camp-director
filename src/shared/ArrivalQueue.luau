@@ -10,7 +10,7 @@ export type Config = {
 }
 
 export type Queue = {
-	demand: number, -- campers who have turned up and not driven in yet
+	waiting: number, -- cars on the road, 0 to the cap: the queue's length
 	sinceArrival: number, -- seconds since the last one turned up
 	sinceEntry: number, -- seconds since the last one drove in
 }
@@ -19,23 +19,9 @@ local ArrivalQueue = {}
 
 ArrivalQueue.DEFAULT = table.freeze({ cap = #Sites.CAR_QUEUE, gap = 3 }) :: Config
 
-local function assertWhole(name: string, value: number)
-	assert(
-		value >= 0 and value < math.huge and value == math.floor(value),
-		`{name} must be a whole number >= 0, got {value}`
-	)
-end
-
 -- An empty road; the first car can drive in at once.
 function ArrivalQueue.new(config: Config): Queue
-	return { demand = 0, sinceArrival = 0, sinceEntry = config.gap }
-end
-
--- Cars held at the gate: the demand the free beds can't take, at most `cap`.
-function ArrivalQueue.length(demand: number, freeBeds: number, cap: number): number
-	assertWhole("demand", demand)
-	assertWhole("freeBeds", freeBeds)
-	return math.clamp(demand - freeBeds, 0, cap)
+	return { waiting = 0, sinceArrival = 0, sinceEntry = config.gap }
 end
 
 -- `dt` seconds later, with a camper turning up every `interval` seconds (Rating.arrivalInterval): the new queue, and
@@ -49,19 +35,22 @@ function ArrivalQueue.step(
 ): (Queue, boolean)
 	assert(dt >= 0 and dt < math.huge, `dt must be >= 0 and finite, got {dt}`)
 	assert(interval > 0, `interval must be > 0, got {interval}`)
-	assertWhole("freeBeds", freeBeds)
-	local demand, sinceArrival, sinceEntry = queue.demand, queue.sinceArrival + dt, queue.sinceEntry + dt
+	assert(
+		freeBeds >= 0 and freeBeds < math.huge and freeBeds == math.floor(freeBeds),
+		`freeBeds must be a whole number >= 0, got {freeBeds}`
+	)
+	local waiting, sinceArrival, sinceEntry = queue.waiting, queue.sinceArrival + dt, queue.sinceEntry + dt
 	if sinceArrival >= interval then
-		demand += 1
+		waiting += 1
 		sinceArrival = 0
 	end
-	demand = math.min(demand, freeBeds + config.cap)
-	local enters = demand > 0 and freeBeds > 0 and sinceEntry >= config.gap
+	local enters = waiting > 0 and freeBeds > 0 and sinceEntry >= config.gap
 	if enters then
-		demand -= 1
+		waiting -= 1
 		sinceEntry = 0
 	end
-	return { demand = demand, sinceArrival = sinceArrival, sinceEntry = sinceEntry }, enters
+	-- Clamped last, so a car driving in frees its place for one that just turned up.
+	return { waiting = math.min(waiting, config.cap), sinceArrival = sinceArrival, sinceEntry = sinceEntry }, enters
 end
 
 return table.freeze(ArrivalQueue)
