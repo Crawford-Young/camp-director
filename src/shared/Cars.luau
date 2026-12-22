@@ -31,6 +31,7 @@ Cars.WHEELBASE = 7
 Cars.SPEED = 24 -- studs a second
 Cars.GAP = 16 -- studs between one car's middle and the next one's
 Cars.STOP_SECONDS = 2
+Cars.SEATS = 4 -- campers one ride takes home
 -- A car slows over its last SPEED / BRAKE studs before a stop, never below CRAWL.
 local BRAKE = 1.5
 local CRAWL = 3
@@ -221,11 +222,11 @@ local function limit(traffic: Traffic, car: Car, place: number): number
 	return far
 end
 
--- `dt` seconds later, with `riders` campers waiting at the kerb for a ride: calls a car for each, moves every car and
--- drops those that have left. Returns the cars that reached the stop.
+-- `dt` seconds later, with `riders` campers waiting at the kerb for a ride: calls a car for every SEATS of them,
+-- moves every car and drops those that have left. Returns the cars that reached the stop.
 function Cars.step(traffic: Traffic, dt: number, riders: number): { Car }
 	assert(dt >= 0 and dt < math.huge, `dt must be >= 0 and finite, got {dt}`)
-	if count(traffic, "rides", "in") < riders and clear(traffic, "rides") then
+	if count(traffic, "rides", "in") * Cars.SEATS < riders and clear(traffic, "rides") then
 		add(traffic, "rides", "in")
 	end
 

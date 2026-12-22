@@ -1943,7 +1943,7 @@ local function kerbSpot(camp: Camp, camper: Camper): Point
 end
 
 -- Moves the cars. One that reaches the stop lets its camper out, who pays the fee and takes a bed, or picks up
--- the one that has waited longest at the kerb.
+-- those that have waited longest at the kerb, as many as it seats.
 local function stepCars(dt: number)
 	local camp = running
 	if not camp then
@@ -1968,8 +1968,8 @@ local function stepCars(dt: number)
 				camp.profile.cash += Economy.fee(config, camp.stars, multiplier(camp))
 			end
 		else
-			local rider = table.remove(riders, 1)
-			if rider then
+			for _ = 1, math.min(Cars.SEATS, #riders) do
+				local rider = table.remove(riders, 1) :: Camper
 				rider.state = "boarding"
 				walkAlong(rider, { { x = rider.root.Position.X, z = rider.root.Position.Z }, Cars.GET_OUT })
 			end
