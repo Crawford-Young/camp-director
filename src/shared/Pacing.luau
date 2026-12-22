@@ -2,10 +2,10 @@
 -- The pacing model (camp-director#17): a steady player run through the six seasons against the real Economy, Rating,
 -- Seasons and SaveData rules, to price the camp. The player always buys the cheapest open thing it can afford (an
 -- activity, the next cabin, a counselor), starts the next season the moment it may, and in the last season stops once
--- every site is owned. Campers arrive through ArrivalQueue on the server's tick (CampService has no waiting cars yet;
--- the two give the same season times to within a minute), stay the mean of its stay range, then walk out, paying
--- nothing but holding their bed until they are gone; happiness is a stated constant and no camper goes missing (the
--- counselors the player buys are what keeps that true in play). Pure and deterministic.
+-- every site is owned. Campers arrive through ArrivalQueue on the server's tick, pay as their car drives in
+-- (CampService: as it stops), stay the mean of CampService's stay range, then head home, paying nothing but holding
+-- their bed until the next camper has it; happiness is a stated constant and no camper goes missing (the counselors
+-- the player buys are what keeps that true in play). Pure and deterministic.
 
 local ArrivalQueue = require("./ArrivalQueue")
 local Economy = require("./Economy")
@@ -16,7 +16,9 @@ local Seasons = require("./Seasons")
 export type Options = {
 	tick: number?, -- seconds per step: CampService's TICK
 	staySeconds: number?, -- how long a camper stays: the mean of CampService's STAY_SECONDS (540 to 900)
-	walkOutSeconds: number?, -- how long a leaving camper still holds its bed: the mean walk from an activity to the cars
+	-- How long a bed earns nothing between two campers: the mean walk from an activity to the drop-off, the ride's drive
+	-- in, and the next camper's.
+	bedHeldSeconds: number?,
 	happiness: number?, -- the campers' mean happiness, 0 to 1: assumed
 	cash2x: boolean?, -- the 2x Cash game pass
 	limitHours: number?, -- stop here if the seasons are not done
@@ -38,7 +40,7 @@ local Pacing = {}
 Pacing.DEFAULTS = table.freeze({
 	tick = 0.5,
 	staySeconds = 720,
-	walkOutSeconds = 45,
+	bedHeldSeconds = 53,
 	happiness = 0.75,
 	cash2x = false,
 	limitHours = 100,
@@ -71,7 +73,7 @@ function Pacing.simulate(config: Economy.Config, opts: Options?): Result
 	local o = opts or {}
 	local tick = o.tick or Pacing.DEFAULTS.tick
 	local stay = o.staySeconds or Pacing.DEFAULTS.staySeconds
-	local walkOut = o.walkOutSeconds or Pacing.DEFAULTS.walkOutSeconds
+	local held = o.bedHeldSeconds or Pacing.DEFAULTS.bedHeldSeconds
 	local happiness = o.happiness or Pacing.DEFAULTS.happiness
 	local cash2x = if o.cash2x == nil then Pacing.DEFAULTS.cash2x else o.cash2x
 	local final = o.lastSeason or Pacing.DEFAULTS.lastSeason
@@ -189,7 +191,7 @@ function Pacing.simulate(config: Economy.Config, opts: Options?): Result
 		while now < limit do
 			now += tick
 			-- Campers pay their fee as they drive in, at the last step's stars.
-			while leaves[inBeds] ~= nil and leaves[inBeds] + walkOut <= now do
+			while leaves[inBeds] ~= nil and leaves[inBeds] + held <= now do
 				inBeds += 1
 			end
 			local freeBeds = Economy.capacity(config, profile.cabins) - (#leaves - inBeds + 1)

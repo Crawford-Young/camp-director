@@ -10,8 +10,10 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
+local ArrivalQueue = require(Shared:WaitForChild("ArrivalQueue") :: ModuleScript)
 local Boundary = require(Shared:WaitForChild("Boundary") :: ModuleScript)
 local CamperNames = require(Shared:WaitForChild("CamperNames") :: ModuleScript)
+local Cars = require(Shared:WaitForChild("Cars") :: ModuleScript)
 local Economy = require(Shared:WaitForChild("Economy") :: ModuleScript)
 local Fights = require(Shared:WaitForChild("Fights") :: ModuleScript)
 local Format = require(Shared:WaitForChild("Format") :: ModuleScript)
@@ -20,7 +22,6 @@ local Lots = require(Shared:WaitForChild("Lots") :: ModuleScript)
 local MissingRules = require(Shared:WaitForChild("MissingRules") :: ModuleScript)
 local Needs = require(Shared:WaitForChild("Needs") :: ModuleScript)
 local Outfits = require(Shared:WaitForChild("Outfits") :: ModuleScript)
-local Paths = require(Shared:WaitForChild("Paths") :: ModuleScript)
 local Patrol = require(Shared:WaitForChild("Patrol") :: ModuleScript)
 local Plots = require(Shared:WaitForChild("Plots") :: ModuleScript)
 local Products = require(Shared:WaitForChild("Products") :: ModuleScript)
@@ -35,6 +36,7 @@ local Looks = require(Shared:WaitForChild("Looks") :: ModuleScript)
 local Timetable = require(Shared:WaitForChild("Timetable") :: ModuleScript)
 
 local CampBuilder = require(script.Parent:WaitForChild("CampBuilder") :: ModuleScript)
+local CarModels = require(script.Parent:WaitForChild("CarModels") :: ModuleScript)
 local DayClock = require(script.Parent:WaitForChild("DayClock") :: ModuleScript)
 local Furnishings = require(script.Parent:WaitForChild("Furnishings") :: ModuleScript)
 local Rigs = require(script.Parent:WaitForChild("Rigs") :: ModuleScript)
@@ -114,7 +116,8 @@ type Site = Sites.Site
 
 -- "straying": walking out to a hideout, still inside the fence, looking like any walker (no marker, flag or penalty);
 -- it turns "missing" once outside (MissingRules.stage).
--- "arriving": walking in from the drop-off. "fighting": in a fight (Shared.Fights), held where it stands.
+-- "arriving": walking in from the drop-off. "leaving": walking to the kerb there, then waiting for its ride.
+-- "boarding": its car is at the stop, and it gets in. "fighting": in a fight (Shared.Fights), held where it stands.
 -- "coolingOff": broken up, standing at the cool-off site until coolLeft runs out. "watching": gathered round a fight.
 -- "asleep": lying in its bunk.
 type CamperState =
@@ -126,6 +129,7 @@ type CamperState =
 	| "straying"
 	| "missing"
 	| "leaving"
+	| "boarding"
 	| "fighting"
 	| "coolingOff"
 	| "watching"
@@ -169,6 +173,8 @@ type Camper = {
 	-- The fight it is in while "fighting", or gathered round while "watching".
 	fight: Fight?,
 	watches: Fight?,
+	-- Its spot at the kerb (Cars.KERB) once it is going home.
+	kerb: number?,
 }
 
 -- A running fight between campers a and b, centred at (x, z): how long it has run, how long a counselor has stood
@@ -217,7 +223,9 @@ type Camp = {
 	model: Model,
 	campers: { Camper },
 	nextOrder: number,
-	arrivalTimer: number,
+	-- Campers waiting for a bed, and every car on the road (Cars), theirs included.
+	queue: ArrivalQueue.Queue,
+	traffic: Cars.Traffic,
 	stars: number,
 	rng: Random,
 	-- By index, counselor 1 first: kept across structure rebuilds, outside the Dynamic folder.
@@ -355,12 +363,6 @@ local function bannerSpot(site: Site): Point
 	end
 	return cornerOf(site)
 end
-
--- Campers arrive at the drop-off box CampBuilder paints at the drive's -Z apex.
-local DROP_OFF: Point = Paths.DROP_OFF
-
--- Leaving campers walk out under the arch to the first car waiting on the county road.
-local LEAVE_TO: Point = Sites.CAR_QUEUE[1]
 
 local GREEN: Site = (function()
 	for _, site in Sites.all() do
@@ -560,7 +562,8 @@ local function stepWalks(dt: number)
 	end
 end
 
--- Camper `order`'s body (Shared.Looks, Rigs) standing at the drop-off, named for the camper, and its root and lift.
+-- Camper `order`'s body (Shared.Looks, Rigs) standing beside its car at the drop-off, named for the camper, and its
+-- root and lift.
 -- Prompts and the missing marker hang off the root; the client finds a camper by the invisible "Body" part welded to
 -- it, and the name label floats over the head.
 local function makeBody(camp: Camp, name: string, order: number): (Model, BasePart, number)
@@ -568,7 +571,7 @@ local function makeBody(camp: Camp, name: string, order: number): (Model, BasePa
 	model.Name = name
 	local root = model.PrimaryPart :: BasePart
 	local lift = Rigs.lift(model)
-	model:PivotTo(standAt(DROP_OFF.x, DROP_OFF.z, lift))
+	model:PivotTo(standAt(Cars.GET_OUT.x, Cars.GET_OUT.z, lift))
 	local body = CampBuilder.part({
 		size = Vector3.new(1, 1, 1),
 		cframe = root.CFrame,
@@ -813,6 +816,7 @@ local function spawnCamper(camp: Camp, bed: number)
 		coolLeft = 0,
 		fight = nil,
 		watches = nil,
+		kerb = nil,
 	}
 	model:SetAttribute("Missing", false)
 	model:SetAttribute("Mood", camper.mood)
@@ -1761,7 +1765,8 @@ local function rebirth(camp: Camp)
 		removeCamper(camp, camp.campers[i])
 	end
 	dismissCounselors(camp)
-	camp.arrivalTimer = 0
+	-- The cars on the road go with the campers: they were coming to the old camp.
+	camp.queue, camp.traffic = ArrivalQueue.new(ArrivalQueue.DEFAULT), Cars.new()
 	refreshStructures(camp)
 	-- A season outfit may have just been earned.
 	showOutfits(camp)
@@ -1871,6 +1876,58 @@ end
 
 -- Simulation ---------------------------------------------------------------------------------
 
+-- A camper at the kerb faces the drive.
+local TO_CARS: Point = { x = 0, z = 1 }
+
+-- Where the camper waits at the kerb for its ride: the first spot no other camper going home has, or the last once
+-- all are taken.
+local function kerbSpot(camp: Camp, camper: Camper): Point
+	local taken: { [number]: boolean } = {}
+	for _, other in camp.campers do
+		if other ~= camper and other.kerb then
+			taken[other.kerb] = true
+		end
+	end
+	local spot = 1
+	while taken[spot] and spot < #Cars.KERB do
+		spot += 1
+	end
+	camper.kerb = spot
+	return { x = Cars.KERB[spot], z = Cars.KERB_Z }
+end
+
+-- Moves the cars. One that reaches the stop lets its camper out, who pays the fee and takes a bed, or picks up
+-- one waiting at the kerb.
+local function stepCars(dt: number)
+	local camp = running
+	if not camp then
+		CarModels.show({}, campModel)
+		return
+	end
+	local riders: { Camper } = {}
+	for _, camper in camp.campers do
+		if camper.state == "leaving" and not camper.moving then
+			table.insert(riders, camper)
+		end
+	end
+	for _, car in Cars.step(camp.traffic, dt, #riders) do
+		if car.lane == "arrivals" then
+			local bed = freeBed(camp)
+			if bed then
+				spawnCamper(camp, bed)
+				camp.profile.cash += Economy.fee(config, camp.stars, multiplier(camp))
+			end
+		else
+			local rider = table.remove(riders, 1)
+			if rider then
+				rider.state = "boarding"
+				walkAlong(rider, { { x = rider.root.Position.X, z = rider.root.Position.Z }, Cars.GET_OUT })
+			end
+		end
+	end
+	CarModels.show(camp.traffic.cars, campModel)
+end
+
 local function tickCamp(camp: Camp, dt: number)
 	local profile = camp.profile
 	local boost = multiplier(camp)
@@ -1885,22 +1942,24 @@ local function tickCamp(camp: Camp, dt: number)
 		end
 	end
 
-	-- Arrivals pay their fee on the way in.
-	camp.arrivalTimer += dt
-	local interval = Rating.arrivalInterval(camp.stars)
-	local bed = freeBed(camp)
-	if bed and camp.arrivalTimer >= interval then
-		camp.arrivalTimer = 0
-		spawnCamper(camp, bed)
-		profile.cash += Economy.fee(config, camp.stars, boost)
-	elseif camp.arrivalTimer > interval then
-		camp.arrivalTimer = interval
-	end
+	-- Campers turn up all the time and wait on the road while no bed is free; a car on its way in has one. A step
+	-- takes one car at most, so a road too full for another lets none in.
+	local free = math.max(capacity - #camp.campers - Cars.arriving(camp.traffic), 0)
+	local enters
+	camp.queue, enters = ArrivalQueue.step(
+		ArrivalQueue.DEFAULT,
+		camp.queue,
+		dt,
+		Rating.arrivalInterval(camp.stars),
+		if Cars.canEnter(camp.traffic) then free else 0
+	)
+	Cars.follow(camp.traffic, camp.queue, enters)
 
 	-- Counselors watch the earliest arrivals who are still in camp and not slipping away.
 	local order = {}
 	for _, camper in camp.campers do
-		if camper.state ~= "missing" and camper.state ~= "leaving" and camper.state ~= "straying" then
+		local state = camper.state
+		if state ~= "missing" and state ~= "leaving" and state ~= "boarding" and state ~= "straying" then
 			table.insert(order, camper.id)
 		end
 	end
@@ -1919,6 +1978,10 @@ local function tickCamp(camp: Camp, dt: number)
 		if camper.state == "missing" then
 			missing += 1
 		elseif camper.state == "leaving" then
+			if not camper.moving then
+				setStatus(camper, "Waiting for a ride")
+			end
+		elseif camper.state == "boarding" then
 			if not camper.moving then
 				removeCamper(camp, camper)
 			end
@@ -2023,7 +2086,7 @@ local function tickCamp(camp: Camp, dt: number)
 				camper.state = "leaving"
 				camper.activityId = nil
 				setStatus(camper, "Going home")
-				setOff(camper, network(LEAVE_TO))
+				setOff(camper, network(kerbSpot(camp, camper)), TO_CARS)
 			else
 				present += 1
 				happiness += Needs.happiness(camper.needs)
@@ -2077,6 +2140,7 @@ local function tickCamp(camp: Camp, dt: number)
 	player:SetAttribute("IncomePerMinute", Economy.incomePerMinute(config, present, camp.stars, boost))
 	player:SetAttribute("Stars", Rating.halfStars(camp.stars))
 	player:SetAttribute("Campers", #camp.campers)
+	player:SetAttribute("Waiting", camp.queue.waiting)
 	player:SetAttribute("Missing", missing)
 	player:SetAttribute("Capacity", capacity)
 	player:SetAttribute("Cabins", profile.cabins)
@@ -2167,7 +2231,8 @@ local function startCamp(player: Player, member: Member)
 		model = campModel,
 		campers = {},
 		nextOrder = 0,
-		arrivalTimer = 0,
+		queue = ArrivalQueue.new(ArrivalQueue.DEFAULT),
+		traffic = Cars.new(),
 		stars = 3,
 		rng = Random.new(),
 		counselors = {},
@@ -2377,6 +2442,7 @@ function CampService.start()
 
 	Players.PlayerRemoving:Connect(CampService.close)
 	RunService.Heartbeat:Connect(stepWalks)
+	RunService.Heartbeat:Connect(stepCars)
 
 	task.spawn(function()
 		while true do
