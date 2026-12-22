@@ -74,7 +74,7 @@ describe("Outfits catalog", function()
 		end
 	end)
 
-	it("gives every outfit a unique id, a name, and valid shirt, shorts and accent colours", function()
+	it("gives every outfit a unique id, a name, and valid shirt, shorts and head colours", function()
 		local seen: { [string]: boolean } = {}
 		for _, outfit in Outfits.CATALOG do
 			expect(type(outfit.id)).toBe("string")
@@ -83,9 +83,6 @@ describe("Outfits catalog", function()
 			expect(type(outfit.name) == "string" and #outfit.name > 0).toBe(true)
 			expect(validColour(outfit.shirt)).toBe(true)
 			expect(validColour(outfit.shorts)).toBe(true)
-			if outfit.accent ~= nil then
-				expect(validColour(outfit.accent)).toBe(true)
-			end
 			if outfit.head ~= nil then
 				expect(validColour(outfit.head)).toBe(true)
 			end
@@ -202,23 +199,6 @@ describe("Outfits.get", function()
 	end)
 end)
 
-describe("Outfits.clean", function()
-	it("keeps known ids in order, dropping unknown ids, non-strings and duplicates", function()
-		expect(Outfits.clean({ "lifeguard", "nope", 5, "campChef", "lifeguard", true })).toEqual({
-			"lifeguard",
-			"campChef",
-		})
-	end)
-	it("turns a non-table into an empty list", function()
-		expect(#Outfits.clean("lifeguard")).toBe(0)
-		expect(#Outfits.clean(nil)).toBe(0)
-	end)
-	it("returns a new list", function()
-		local saved = { "lifeguard" }
-		expect((Outfits.clean(saved) :: any) == saved).toBe(false)
-	end)
-end)
-
 describe("Outfits.owned", function()
 	it("always owns the free outfit, even with nothing saved", function()
 		local owned = Outfits.owned({}, 0)
@@ -310,6 +290,9 @@ describe("Outfits.grant", function()
 	end)
 	it("ignores an unknown id", function()
 		expect(Outfits.grant({}, "nope")).toEqual({})
+	end)
+	it("keeps saved ids this version does not know", function()
+		expect(Outfits.grant({ "fromNextUpdate" }, "headGold")).toEqual({ "fromNextUpdate", "headGold" })
 	end)
 end)
 

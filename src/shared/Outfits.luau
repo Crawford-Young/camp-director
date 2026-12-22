@@ -13,9 +13,8 @@ export type How =
 	| { kind: "cash", price: number }
 	| { kind: "season", season: number }
 	| { kind: "robux", product: string }
--- `accent` is a third colour (hat or whistle band) a rig may use; `head` overrides the head counselor's shirt, which
--- is otherwise Looks.headShade(shirt).
-export type Outfit = { id: string, name: string, shirt: Rgb, shorts: Rgb, accent: Rgb?, head: Rgb?, how: How }
+-- `head` overrides the head counselor's shirt, which is otherwise Looks.headShade(shirt).
+export type Outfit = { id: string, name: string, shirt: Rgb, shorts: Rgb, head: Rgb?, how: How }
 export type Owned = { [string]: boolean }
 -- What `wearing` reads of a save profile (SaveData.Profile has these and more).
 export type Wearer = { outfit: string?, outfits: { string }, rebirths: number }
@@ -48,7 +47,6 @@ Outfits.CATALOG = table.freeze({
 		name = "Lifeguard",
 		shirt = rgb(192, 24, 32),
 		shorts = rgb(30, 40, 90),
-		accent = rgb(250, 250, 250), -- whistle band
 		how = { kind = "cash", price = 6_000 },
 	}),
 	outfit({
@@ -56,7 +54,6 @@ Outfits.CATALOG = table.freeze({
 		name = "Trail Guide",
 		shirt = rgb(189, 154, 98),
 		shorts = rgb(34, 85, 51),
-		accent = rgb(110, 70, 40), -- hat band
 		how = { kind = "cash", price = 45_000 },
 	}),
 	outfit({
@@ -64,7 +61,6 @@ Outfits.CATALOG = table.freeze({
 		name = "Campfire Storyteller",
 		shirt = rgb(128, 30, 40),
 		shorts = rgb(54, 54, 58),
-		accent = rgb(230, 170, 70), -- ember
 		how = { kind = "season", season = 3 },
 	}),
 	outfit({
@@ -72,7 +68,6 @@ Outfits.CATALOG = table.freeze({
 		name = "Camp Chef",
 		shirt = rgb(232, 236, 244),
 		shorts = rgb(150, 150, 156),
-		accent = rgb(210, 60, 60), -- neckerchief
 		how = { kind = "robux", product = "outfitCampChef" },
 	}),
 	outfit({
@@ -80,7 +75,6 @@ Outfits.CATALOG = table.freeze({
 		name = "Head Counselor Gold",
 		shirt = rgb(204, 160, 40),
 		shorts = rgb(25, 25, 28),
-		accent = rgb(255, 255, 255),
 		how = { kind = "robux", product = "outfitHeadGold" },
 	}),
 }) :: { Outfit }
@@ -105,22 +99,6 @@ function Outfits.forProduct(productKey: string): string?
 	return byProduct[productKey]
 end
 
--- A new list of the known outfit ids in `saved`, in order, without duplicates; anything else is dropped.
-function Outfits.clean(saved: any): { string }
-	local out: { string } = {}
-	if type(saved) ~= "table" then
-		return out
-	end
-	local seen: { [string]: boolean } = {}
-	for _, id in saved do
-		if Outfits.get(id) and not seen[id] then
-			seen[id] = true
-			table.insert(out, id)
-		end
-	end
-	return out
-end
-
 -- The outfits owned: the free one always, a season's once that season has come (season = rebirths + 1), and the
 -- known ids of the saved list (bought with cash or granted by a receipt).
 function Outfits.owned(saved: { string }, rebirths: number): Owned
@@ -131,8 +109,10 @@ function Outfits.owned(saved: { string }, rebirths: number): Owned
 			owned[entry.id] = true
 		end
 	end
-	for _, id in Outfits.clean(saved) do
-		owned[id] = true
+	for _, id in saved do
+		if Outfits.get(id) then
+			owned[id] = true
+		end
 	end
 	return owned
 end
@@ -220,9 +200,10 @@ function Outfits.state(owned: Owned, worn: string, id: string): ("wearing" | "we
 	return "wear"
 end
 
--- A new saved list with a known `id` added once (a cash buy or a receipt grant); an unknown id changes nothing.
+-- A new saved list with a known `id` added once (a cash buy or a receipt grant); an unknown `id` adds nothing. Ids
+-- already saved all stay, known here or not (SaveData.migrate says why).
 function Outfits.grant(saved: { string }, id: string): { string }
-	local out = Outfits.clean(saved)
+	local out = table.clone(saved)
 	if Outfits.get(id) and not table.find(out, id) then
 		table.insert(out, id)
 	end
