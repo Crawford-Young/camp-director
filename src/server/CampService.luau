@@ -150,7 +150,7 @@ type Camper = {
 	spotSite: string?,
 	-- 0..Fights.MAX (Shared.Fights.step); two low-mood campers near each other fight.
 	mood: number,
-	-- Seconds of cooling off left while "coolingOff".
+	-- Seconds of cooling off left while "coolingOff"; they run once it is at the cool-off site.
 	coolLeft: number,
 	-- The fight it is in while "fighting", or gathered round while "watching".
 	fight: Fight?,
@@ -176,6 +176,9 @@ type Fight = {
 -- Anything the walk stepper moves: its body's root part, carried `lift` above the ground along a walk while `moving`.
 type Walker = { model: Model, root: BasePart, lift: number, moving: boolean }
 
+-- A walker that can hold a standing spot (setOff).
+type Stander = Walker & { spot: Spots.Spot?, spotSite: string? }
+
 -- A counselor patrolling its beat (Shared.Patrol): the site it is at or walking to, how many beat stops it has
 -- taken, and how long it still stands once it is there.
 type Counselor = {
@@ -188,6 +191,9 @@ type Counselor = {
 	standLeft: number,
 	-- The fight it was sent to, off its beat until that fight ends.
 	fight: Fight?,
+	-- The standing spot it took by a fight on a raised floor, until it sets off again.
+	spot: Spots.Spot?,
+	spotSite: string?,
 }
 
 -- The running camp, owned by the director.
@@ -627,16 +633,16 @@ local function toSpot(siteId: string, spot: Spots.Spot): Plan
 	end
 end
 
--- Sets the camper walking from where it stands, releasing the spot it holds: when it stands on a site's raised floor,
+-- Sets the walker going from where it stands, releasing the spot it holds: when it stands on a site's raised floor,
 -- whichever site it was heading for, first back out of there by Spots.wayOut (those legs, and the plan's first hop, on
 -- the floor where they reach it), then along `plan` from there.
-local function setOff(camper: Camper, plan: Plan, face: Point?)
-	local here = camper.root.Position
+local function setOff(walker: Stander, plan: Plan, face: Point?)
+	local here = walker.root.Position
 	local route: { Point } = { { x = here.X, z = here.Z } }
 	local raise: { [number]: Floor } = {}
 	local site = Spots.siteAt(here.X, here.Z)
-	local held = if camper.spotSite == site then camper.spot else nil
-	camper.spot, camper.spotSite = nil, nil
+	local held = if walker.spotSite == site then walker.spot else nil
+	walker.spot, walker.spotSite = nil, nil
 	if site then
 		for _, point in Spots.wayOut(site, here.X, here.Z, held) do
 			table.insert(route, point)
@@ -659,7 +665,7 @@ local function setOff(camper: Camper, plan: Plan, face: Point?)
 			raise[offset + i] = floor
 		end
 	end
-	walkAlong(camper, route, raise, face)
+	walkAlong(walker, route, raise, face)
 end
 
 local function clearMissing(camper: Camper)
@@ -1036,7 +1042,8 @@ local function fightAnchor(camp: Camp, fight: Fight)
 	end)
 end
 
--- Idle and walking campers within WATCH_RADIUS gather round to watch, the nearest first, up to WATCHERS_PER_FIGHT.
+-- Idle and walking campers within WATCH_RADIUS gather round to watch, the nearest first, up to WATCHERS_PER_FIGHT. One
+-- that would cross water, a deck or a shell to get there watches from where it stands.
 local function gather(camp: Camp, fight: Fight)
 	local room = WATCHERS_PER_FIGHT
 	for _, watcher in fight.watchers do
@@ -1068,14 +1075,20 @@ local function gather(camp: Camp, fight: Fight)
 		camper.activityId = nil
 		camper.watches = fight
 		setStatus(camper, "Watching a fight")
-		setOff(camper, function(from)
-			return { from, { x = gx, z = gz } }, nil, nil
-		end, { x = fight.x - gx, z = fight.z - gz })
+		if Spots.openHop(p.X, p.Z, gx, gz) then
+			setOff(camper, function(from)
+				return { from, { x = gx, z = gz } }, nil, nil
+			end, { x = fight.x - gx, z = fight.z - gz })
+		else
+			stopWalking(camper)
+			turnTo(camper, Vector3.new(fight.x - p.X, 0, fight.z - p.Z))
+		end
 		table.insert(fight.watchers, camper)
 	end
 end
 
--- Sends the nearest counselor not already at a fight, when none of the camp's is on its way to this one.
+-- Sends the nearest counselor not already at a fight, when none of the camp's is on its way to this one: beside it on
+-- open ground, to the standing spot by it on a raised floor.
 local function sendCounselor(camp: Camp, fight: Fight)
 	local sent = fight.counselor
 	if sent and table.find(camp.counselors, sent) then
@@ -1096,9 +1109,16 @@ local function sendCounselor(camp: Camp, fight: Fight)
 	if best then
 		best.fight = fight
 		fight.counselor = best
-		local p = best.root.Position
-		local gx, gz = Fights.gatherAt(fight.x, fight.z, p.X, p.Z)
-		walkTo(best, { x = gx, z = gz })
+		local site = Spots.siteAt(fight.x, fight.z)
+		if site then
+			local spot = Spots.beside(site, fight.x, fight.z, Fights.GATHER_RING)
+			setOff(best, toSpot(site, spot), { x = fight.x - spot.x, z = fight.z - spot.z })
+			best.spot, best.spotSite = spot, site
+		else
+			local p = best.root.Position
+			local gx, gz = Fights.gatherAt(fight.x, fight.z, p.X, p.Z)
+			setOff(best, network({ x = gx, z = gz }), { x = fight.x - gx, z = fight.z - gz })
+		end
 	end
 end
 
@@ -1107,9 +1127,11 @@ end
 local function startFight(camp: Camp, a: Camper, b: Camper)
 	local pa, pb = a.root.Position, b.root.Position
 	local x, z = (pa.X + pb.X) / 2, (pa.Z + pb.Z) / 2
+	local site = Spots.siteAt(x, z)
+	local floor = if site then Spots.floor(site, x, z) else nil
 	local anchor = CampBuilder.part({
 		size = Vector3.new(1, 1, 1),
-		cframe = CFrame.new(CampBuilder.ground({ x = x, z = z }, 0.5)),
+		cframe = if floor then CFrame.new(x, floor + 0.5, z) else CFrame.new(CampBuilder.ground({ x = x, z = z }, 0.5)),
 		color = Color3.new(1, 1, 1),
 		collide = false,
 		transparency = 1,
@@ -1451,6 +1473,8 @@ local function makeCounselor(index: number, outfit: string): Counselor
 		step = 0,
 		standLeft = 0,
 		fight = nil,
+		spot = nil,
+		spotSite = nil,
 	}
 end
 
@@ -1536,7 +1560,7 @@ local function patrol(camp: Camp, dt: number)
 				counselor.standLeft = camp.rng:NextNumber(COUNSELOR_STAND[1], COUNSELOR_STAND[2])
 				if nextId ~= counselor.at then
 					counselor.at = nextId
-					walkTo(counselor, Routes.stop(nextId), nextId)
+					setOff(counselor, network(Routes.stop(nextId), nextId))
 				end
 			end
 		end
@@ -1795,6 +1819,8 @@ local function tickCamp(camp: Camp, dt: number)
 		table.insert(centres, { x = fight.x, z = fight.z })
 	end
 
+	local offered = Fights.offered(Seasons.visitable(ownedActivities(camp.profile)), Economy.ACTIVITIES)
+
 	local present, missing, happiness = 0, 0, 0
 	for i = #camp.campers, 1, -1 do
 		local camper = camp.campers[i]
@@ -1814,26 +1840,25 @@ local function tickCamp(camp: Camp, dt: number)
 				present += 1
 				happiness += Needs.happiness(camper.needs)
 			end
-		elseif camper.state == "fighting" or camper.state == "coolingOff" then
-			-- Held by its fight or its cool-off: no next stop, no wandering off, no going home until it is over.
-			local at = camper.root.Position
+		elseif camper.state == "fighting" then
+			-- Held by its fight: no next stop, no wandering off, no going home until it is over. Its mood holds too:
+			-- breaking it up sets it.
 			camper.needs = Needs.drain(camper.needs, dt, nil)
-			stepMood(camper, dt, {
-				at = nil,
-				bored = false,
-				hungry = Fights.isHungry(camper.needs),
-				supervised = watched[camper.id] == true,
-				watching = Fights.watching(at.X, at.Z, centres),
-			})
 			present += 1
 			happiness += Needs.happiness(camper.needs)
-			if camper.state == "coolingOff" then
+		elseif camper.state == "coolingOff" then
+			-- Looked after at the camp office: needs and mood hold, the clock runs once it is there, and it rejoins
+			-- topped up, so it neither fights again at once nor strays for a need the fight ran out.
+			present += 1
+			happiness += Needs.happiness(camper.needs)
+			if not camper.moving then
 				camper.coolLeft -= dt
-				if camper.coolLeft <= 0 then
-					camper.coolLeft = 0
-					setFightState(camper, nil)
-					nextStop(camp, camper)
-				end
+			end
+			if camper.coolLeft <= 0 then
+				camper.coolLeft = 0
+				camper.needs = Needs.restore(camper.needs, MissingRules.RETURN_FLOOR)
+				setFightState(camper, nil)
+				nextStop(camp, camper)
 			end
 		else
 			local supervised = watched[camper.id] == true
@@ -1850,9 +1875,8 @@ local function tickCamp(camp: Camp, dt: number)
 			local at = camper.root.Position
 			stepMood(camper, dt, {
 				at = if activity then activity.need else nil,
-				-- "Bored: nothing to do" (nextStop found no activity to go to).
-				bored = camper.state == "idle" and camper.activityId == nil,
-				hungry = Fights.isHungry(camper.needs),
+				needs = camper.needs,
+				offered = offered,
 				supervised = supervised,
 				watching = Fights.watching(at.X, at.Z, centres),
 			})
