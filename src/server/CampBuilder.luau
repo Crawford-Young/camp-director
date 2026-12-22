@@ -588,7 +588,7 @@ local function buildWestWing(parent: Instance)
 	end
 end
 
--- Low stone planter ring, mulch bed, accent rocks, and central timber lantern inside the drop-off loop.
+-- Low stone planter ring, mulch bed, alpine boulders, and low evergreen shrubs inside the drop-off loop.
 local function buildIsland(parent: Instance)
 	local island = Instance.new("Model")
 	island.Name = "DropOffIsland"
@@ -619,6 +619,15 @@ local function buildIsland(parent: Instance)
 		shape = Enum.PartType.Cylinder,
 		name = "IslandMulch",
 	}, island)
+	-- Natural alpine centerpiece boulder + 3 flanking rocks (no duplicate lamp beside the sculpted loop lantern).
+	block(
+		island,
+		"IslandBoulder",
+		Vector3.new(1.8, 1.5, 1.6),
+		CFrame.new(cx, mulchTop + 0.55, cz) * CFrame.Angles(0.08, 0.5, 0.05),
+		STONE,
+		Enum.Material.Rock
+	)
 	for i, off in
 		{
 			{ -0.34 * r, -0.24 * r, 1.3, 0.95, 1.15 },
@@ -637,17 +646,18 @@ local function buildIsland(parent: Instance)
 			Enum.Material.Rock
 		)
 	end
-	local poleBottom = y - 1.0
-	local poleTop = y + 7.5
-	block(
-		island,
-		"IslandLampPost",
-		Vector3.new(0.85, poleTop - poleBottom, 0.85),
-		CFrame.new(cx, (poleTop + poleBottom) / 2, cz),
-		CEDAR,
-		Enum.Material.Wood
-	)
-	pierLantern(island, "IslandLantern", Vector3.new(cx, poleTop - 0.2, cz), Vector3.new(0, 0, 1), 1.1, 24)
+	for i, shrub in { { 0.85, -0.75, 2.1 }, { -0.95, 0.35, 1.5 } } do
+		local d = shrub[3]
+		CampBuilder.part({
+			size = Vector3.new(d, d * 0.85, d),
+			cframe = CFrame.new(cx + shrub[1], mulchTop + d * 0.3, cz + shrub[2]),
+			color = Color3.fromRGB(64, 112, 56),
+			material = Enum.Material.Grass,
+			shape = Enum.PartType.Ball,
+			collide = false,
+			name = `IslandShrub{i}`,
+		}, island)
+	end
 	island.Parent = parent
 end
 
@@ -830,7 +840,7 @@ local function parkingBay(site: Site, parent: Instance)
 		WOOD,
 		Enum.Material.Wood
 	)
-	woodPlaque(
+	local parkingSign = woodPlaque(
 		parent,
 		"ParkingSignBoard",
 		"Parking",
@@ -838,6 +848,7 @@ local function parkingBay(site: Site, parent: Instance)
 		CFrame.new(sx, sy + 4.8, sz) * CFrame.Angles(0, -math.rad(35), 0),
 		Enum.NormalId.Back
 	)
+	surfaceLabel(parkingSign, "ParkingSignBoardBackGui", "Text", "Parking", Enum.NormalId.Front, 45, 160, 0.06, 0.10)
 	CampBuilder.label("Parking", bay, 5, nil, nil, 46)
 end
 
