@@ -4,12 +4,14 @@
 local Products = {}
 
 -- The outfits are passes, not products, because a player keeps one for good: Roblox holds who owns a pass, while a
--- product can be bought again and again. They stay 0 until the user creates them and sets their Robux prices.
+-- product can be bought again and again. They and Trail Runner (Shared.Speed) stay 0 until the user creates
+-- them and sets their Robux prices.
 Products.gamePasses = table.freeze({
 	cash2x = 2117004326,
 	headCounselor = 2117682319,
 	outfitCampChef = 0,
 	outfitHeadGold = 0,
+	trailRunner = 0,
 })
 -- The player attribute that says whether the pass is owned: nil until Roblox answers.
 Products.passAttributes = table.freeze({
@@ -17,6 +19,7 @@ Products.passAttributes = table.freeze({
 	headCounselor = "HeadCounselor",
 	outfitCampChef = "OutfitCampChef",
 	outfitHeadGold = "OutfitHeadGold",
+	trailRunner = "TrailRunner",
 })
 Products.developerProducts = table.freeze({ cashPack = 3742200735 })
 

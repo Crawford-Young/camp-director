@@ -15,12 +15,13 @@ export type Profile = {
 	receipts: { string },
 	outfits: { string }, -- counselor outfits bought with cash (Shared.Outfits)
 	outfit: string, -- the outfit the counselors wear
+	trailShoes: boolean, -- the Trail Shoes are bought (Shared.Speed)
 	lock: Lock?,
 }
 
 local SaveData = {}
 
-SaveData.VERSION = 3
+SaveData.VERSION = 4
 SaveData.LOCK_TIMEOUT = 180 -- seconds before another server may take over a lock (3 autosaves)
 
 -- Cabin slots at their first level.
@@ -39,6 +40,7 @@ function SaveData.default(startingCash: number, startingCabins: number): Profile
 		receipts = {},
 		outfits = {},
 		outfit = Outfits.DEFAULT,
+		trailShoes = false,
 		lock = nil,
 	}
 end
@@ -118,8 +120,8 @@ local function cleanLevels(value: any, startingCabins: number): { number }
 	return levels
 end
 
--- Turns whatever the DataStore returned into a v3 profile, or nil plus "corrupt" / "newer". v1 had no outfits (none
--- bought, Classic Green worn); v1 and v2 had a cabin count for levels.
+-- Turns whatever the DataStore returned into a v4 profile, or nil plus "corrupt" / "newer". v1 had no outfits (none
+-- bought, Classic Green worn); v1 and v2 had a cabin count for levels; v1 to v3 had no Trail Shoes.
 function SaveData.migrate(raw: any, startingCash: number, startingCabins: number): (Profile?, string?)
 	if raw == nil then
 		return SaveData.default(startingCash, startingCabins), nil
@@ -152,13 +154,15 @@ function SaveData.migrate(raw: any, startingCash: number, startingCabins: number
 	-- join one still running the old version, whose save must not lose it. Outfits.owned and wearing skip them.
 	profile.outfits = cleanStrings(raw.outfits)
 	profile.outfit = if type(raw.outfit) == "string" then raw.outfit else Outfits.DEFAULT
+	profile.trailShoes = raw.trailShoes == true
 	profile.lock = cleanLock(raw.lock)
 	return profile, nil
 end
 
 -- Mutates: a new season. Counts a rebirth and rebuilds everything: the starting cash and cabins at level 1, no
--- counselors, no activities (the profile holds no other upgrades). Receipts (Robux purchases), counselor outfits and the worn pick
--- (cosmetic, never progress) and the lock are kept; game passes are owned on Roblox, not in the profile.
+-- counselors, no activities. Receipts (Robux purchases), counselor outfits and the worn pick (cosmetic, never
+-- progress), the Trail Shoes (the player's own, not the camp's) and the lock are kept; game passes are owned on Roblox,
+-- not in the profile.
 function SaveData.applyRebirth(profile: Profile, startingCabins: number, startingCash: number)
 	profile.rebirths += 1
 	profile.cash = startingCash

@@ -17,6 +17,7 @@ local PassCheck = require(Shared:WaitForChild("PassCheck") :: ModuleScript)
 local Products = require(Shared:WaitForChild("Products") :: ModuleScript)
 local Seasons = require(Shared:WaitForChild("Seasons") :: ModuleScript)
 local Sites = require(Shared:WaitForChild("Sites") :: ModuleScript)
+local Speed = require(Shared:WaitForChild("Speed") :: ModuleScript)
 
 local Remotes = ReplicatedStorage:WaitForChild("Remotes")
 local Buy = Remotes:WaitForChild("Buy") :: RemoteEvent
@@ -414,6 +415,22 @@ local function rebuildShop()
 			end)
 		end
 	end
+	local shoes = Speed.DEFAULT
+	local _, refusal = Speed.canBuyShoes(
+		shoes,
+		attribute("Cash", 0),
+		player:GetAttribute("TrailRunner") == true,
+		player:GetAttribute("TrailShoes") == true
+	)
+	if refusal == nil or refusal == "cash" then
+		add(
+			`Trail Shoes: walk {math.round(shoes.shoesBonus * 100)}% faster  {Format.cash(shoes.shoesCost)}`,
+			GREEN,
+			function()
+				Buy:FireServer("shoes")
+			end
+		)
+	end
 	local season: TextButton
 	season = add(`New Season  {Format.cash(Economy.rebirthCost(config, rebirths))}`, GOLD, function()
 		if os.clock() - rebirthArmedAt < 4 then
@@ -434,6 +451,11 @@ local function rebuildShop()
 	if Products.isEnabled(passes.headCounselor) and player:GetAttribute("HeadCounselor") ~= true then
 		add("Head Counselor + tracker (game pass)", ROBUX_BLUE, function()
 			MarketplaceService:PromptGamePassPurchase(player, passes.headCounselor)
+		end)
+	end
+	if Products.canOffer(passes.trailRunner, player:GetAttribute("TrailRunner")) then
+		add(`Trail Runner: walk {math.round(shoes.passBonus * 100)}% faster (game pass)`, ROBUX_BLUE, function()
+			MarketplaceService:PromptGamePassPurchase(player, passes.trailRunner)
 		end)
 	end
 	local pack = Products.developerProducts.cashPack
@@ -556,6 +578,8 @@ for _, name in
 		"HeadCounselor",
 		"OutfitCampChef",
 		"OutfitHeadGold",
+		"TrailRunner",
+		"TrailShoes",
 		"SeasonPlan",
 		"Outfit",
 		"Outfits",
