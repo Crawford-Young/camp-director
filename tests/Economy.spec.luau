@@ -25,8 +25,8 @@ describe("Economy.DEFAULT", function()
 		expect(config.feePerStar).toBe(1)
 		expect(config.tuitionPerSecond).toBe(0.5)
 		expect(config.tuitionPerStar).toBe(0.2)
-		expect(config.rebirthBaseCost).toBe(3_600)
-		expect(config.rebirthGrowth).toBe(2.35)
+		expect(config.rebirthBaseCost).toBe(2_800)
+		expect(config.rebirthGrowth).toBe(2.5)
 		expect(config.rebirthBonus).toBe(0.8)
 		expect(config.cashPackMinutes).toBe(10)
 		expect(config.cashPackMinimum).toBe(250)
@@ -203,11 +203,14 @@ describe("Economy.canAddCabin / maxCounselors / canHire", function()
 		-- 1 cabin: 4 beds at 3 each; 2: 8; 4: 16; 7: 28; 10: 40; 12: 48.
 		for cabins, most in { [1] = 2, [2] = 3, [4] = 6, [7] = 10, [10] = 14, [12] = 16 } do
 			expect(Economy.maxCounselors(config, cabins)).toBe(most)
-			expect(Economy.canHire(config, most - 1, cabins)).toBe(true)
-			expect(Economy.canHire(config, most, cabins)).toBe(false)
+			expect(Economy.canHire(config, most - 1, cabins, false)).toBe(true)
+			expect(Economy.canHire(config, most, cabins, false)).toBe(false)
 		end
+		-- The Head Counselor pass's counselor watches beds too, so a holder needs one fewer.
+		expect(Economy.canHire(config, 0, 1, true)).toBe(true)
+		expect(Economy.canHire(config, 1, 1, true)).toBe(false)
 		-- An old save with more keeps them and hires no more.
-		expect(Economy.canHire(config, 10, 1)).toBe(false)
+		expect(Economy.canHire(config, 10, 1, false)).toBe(false)
 	end)
 end)
 
@@ -347,17 +350,17 @@ end)
 
 describe("Economy.rebirthCost", function()
 	it("grows by rebirthGrowth with each rebirth, rounded down", function()
-		expect(Economy.rebirthCost(config, 0)).toBe(3_600)
-		expect(Economy.rebirthCost(config, 1)).toBe(8_460)
-		expect(Economy.rebirthCost(config, 2)).toBe(19_881)
-		-- the season 6 price: 3600 * 2.35^4 = 109792.8...
-		expect(Economy.rebirthCost(config, 4)).toBe(109_792)
+		expect(Economy.rebirthCost(config, 0)).toBe(2_800)
+		expect(Economy.rebirthCost(config, 1)).toBe(7_000)
+		expect(Economy.rebirthCost(config, 2)).toBe(17_500)
+		-- the season 6 price: 2800 * 2.5^4
+		expect(Economy.rebirthCost(config, 4)).toBe(109_375)
 	end)
 	it("rises only with the season bonus once every tier is open", function()
-		-- 3600 * 2.35^4 = 109792.82, at bonus 1 + 4 * 0.8 = 4.2; season 7's at 1 + 5 * 0.8 = 5: 130705.74.
-		expect(Economy.rebirthCost(config, 5)).toBe(130_705)
-		-- After ten seasons, 1 + 10 * 0.8 = 9: 235270.33.
-		expect(Economy.rebirthCost(config, 10)).toBe(235_270)
+		-- 2800 * 2.5^4 = 109375, at bonus 1 + 4 * 0.8 = 4.2; season 7's at 1 + 5 * 0.8 = 5: 130208.33.
+		expect(Economy.rebirthCost(config, 5)).toBe(130_208)
+		-- After ten seasons, 1 + 10 * 0.8 = 9: 234375.
+		expect(Economy.rebirthCost(config, 10)).toBe(234_375)
 	end)
 	it("rejects negative and fractional rebirths", function()
 		expect(function()

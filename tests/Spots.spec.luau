@@ -1,10 +1,12 @@
 --!strict
 local Harness = require("./harness")
+local Economy = require("../src/shared/Economy")
 local Furniture = require("../src/shared/Furniture")
 local Heightmap = require("../src/shared/Heightmap")
 local Props = require("../src/shared/Props")
 local Routes = require("../src/shared/Routes")
 local Scale = require("../src/shared/Scale")
+local Seasons = require("../src/shared/Seasons")
 local Sites = require("../src/shared/Sites")
 local Spots = require("../src/shared/Spots")
 local Waterfront = require("../src/shared/Waterfront")
@@ -321,6 +323,111 @@ describe("Spots.forSite", function()
 
 	it("returns no spots for a site with nothing to stand at", function()
 		expect(Spots.forSite("parking_bay")).toEqual({})
+	end)
+end)
+
+-- The hops a camper takes from a site's stop to a spot, as CampService's toSpot lays them.
+local function hopsIn(id: string, spot: Spots.Spot): { Sites.Point }
+	local via = spot.via or {}
+	local first = via[1] or spot
+	local route = Routes.path(0, 0, first.x, first.z, id)
+	local out = { route[#route - 1], route[#route] }
+	for k = 2, #via do
+		table.insert(out, via[k])
+	end
+	if via[1] then
+		table.insert(out, { x = spot.x, z = spot.z })
+	end
+	return out
+end
+
+describe("The walk to a spot", function()
+	it("never crosses water: every hop from the stop is on dry ground or the site's floor", function()
+		local all = {}
+		for _, activity in Economy.ACTIVITIES do
+			all[activity.id] = true
+		end
+		local bad, walked = {}, 0
+		for activity in Seasons.visitable(all) do
+			local id = assert(Sites.activitySite(activity))
+			for _, s in Spots.forSite(id) do
+				local hops = hopsIn(id, s)
+				local wet = 0
+				for k = 2, #hops do
+					local a, b = hops[k - 1], hops[k]
+					for t = 0, 1, 0.01 do
+						local x, z = a.x + (b.x - a.x) * t, a.z + (b.z - a.z) * t
+						if not Spots.floor(id, x, z) and Heightmap.water(x, z) then
+							wet += 1
+						end
+					end
+				end
+				walked += 1
+				if wet > 0 then
+					table.insert(bad, `{fmt(id, s)} wet at {wet}`)
+				end
+			end
+		end
+		expect(walked > 200).toBe(true)
+		expect(bad).toEqual({})
+	end)
+
+	it("keeps clear of everything standing on the swim dock", function()
+		local bad = {}
+		for _, s in Spots.forSite("waterfront_dock") do
+			local hops = hopsIn("waterfront_dock", s)
+			for k = 2, #hops do
+				local a, b = hops[k - 1], hops[k]
+				for t = 0, 1, 0.01 do
+					local x, z = a.x + (b.x - a.x) * t, a.z + (b.z - a.z) * t
+					for _, q in Waterfront.PARTS do
+						local top = assert(s.y)
+						local blocks = q.solid
+							and not q.deck
+							and q.cy - q.sy / 2 < top + 5
+							and q.cy + q.sy / 2 > top + EPS
+						if blocks and toBox(x, z, q.cx, q.cz, q.sx / 2, q.sz / 2) < 0.5 then
+							table.insert(bad, `{fmt("waterfront_dock", s)} by {q.name}`)
+						end
+					end
+				end
+			end
+		end
+		expect(bad).toEqual({})
+	end)
+end)
+
+describe("Spots.wayOut", function()
+	it("goes back through every via point, last first, from the spot", function()
+		for _, id in { "mess_hall", "waterfront_dock" } do
+			for _, s in Spots.forSite(id) do
+				local via = s.via or {}
+				local back = Spots.wayOut(s, s.x, s.z)
+				expect(#back).toBe(#via)
+				for k, p in back do
+					expect(p).toBe(via[#via + 1 - k])
+				end
+			end
+		end
+	end)
+
+	it("skips the via points a camper turned round on the way in has not reached", function()
+		local far: Spots.Spot? = nil
+		for _, s in Spots.forSite("waterfront_dock") do
+			if s.x < -97 and s.z < -80 then
+				far = s
+			end
+		end
+		local via = assert(assert(far).via)
+		expect(#via).toBe(3)
+		-- Half way along the crossbar, then half way down the outer arm.
+		expect(Spots.wayOut(assert(far), -80, via[1].z)).toEqual({ via[1] })
+		expect(Spots.wayOut(assert(far), via[2].x, -70)).toEqual({ via[2], via[1] })
+	end)
+
+	it("is empty for a spot walked to straight from the stop", function()
+		local s = Spots.forSite("soccer_pitch")[1]
+		expect(Spots.wayOut(s, s.x, s.z)).toEqual({})
 	end)
 end)
 

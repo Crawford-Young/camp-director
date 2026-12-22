@@ -275,7 +275,7 @@ local function rebuildShop()
 			end
 		)
 	end
-	if Economy.canHire(config, counselors, cabins) then
+	if Economy.canHire(config, counselors, cabins, player:GetAttribute("HeadCounselor") == true) then
 		add(
 			`Counselor (watches {config.counselorSupervises})  {Format.cash(
 				Economy.counselorCost(config, counselors, rebirths)

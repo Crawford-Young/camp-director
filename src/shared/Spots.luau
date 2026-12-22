@@ -14,8 +14,8 @@ local Waterfront = require("./Waterfront")
 
 type Point = Sites.Point
 -- (x, z) on the ground plan; y the floor or deck top it stands on when that is not the terrain; facing the level unit
--- direction to turn to on arrival; inside whether it is in a walk-in shell, and then via the doorway (and the corner
--- of an L walk, if any) it walks in by from the site's stop.
+-- direction to turn to on arrival; inside whether it is in a walk-in shell; via the points it walks through from the
+-- site's stop: a walk-in's doorway (and the corner of an L walk, if any), or the turns along the H-dock.
 export type Spot = { x: number, z: number, y: number?, facing: Point?, inside: boolean, via: { Point }? }
 
 local Spots = {}
@@ -425,7 +425,14 @@ local function deckSpots(id: string): { Spot }
 					end
 				end
 				if clear then
-					keep(out, { x = x, z = z, y = top, inside = false })
+					local via = Waterfront.turns(id, x, z)
+					keep(out, {
+						x = x,
+						z = z,
+						y = top,
+						inside = false,
+						via = if #via > 0 then table.freeze(via) else nil,
+					})
 				end
 			end
 		end
@@ -481,6 +488,28 @@ function Spots.doorway(id: string): Point?
 	end
 	local x, z = toWorld(site, 0, -shell.depth / 2 + DOOR_IN)
 	return table.freeze({ x = x, z = z })
+end
+
+-- The points a camper at (x, z) walks back out through from `spot`, or from anywhere on its way in there: the via points
+-- it has passed, last first. Empty for a spot walked to straight from the stop.
+function Spots.wayOut(spot: Spot, x: number, z: number): { Point }
+	local via = spot.via or {}
+	local passed, nearest = 0, math.huge
+	for k, a in via do
+		local b = via[k + 1] or spot
+		local dx, dz = b.x - a.x, b.z - a.z
+		local long = dx * dx + dz * dz
+		local t = if long > 0 then math.clamp(((x - a.x) * dx + (z - a.z) * dz) / long, 0, 1) else 0
+		local off = dist(x, z, a.x + dx * t, a.z + dz * t)
+		if off < nearest - EPS then
+			passed, nearest = k, off
+		end
+	end
+	local out: { Point } = {}
+	for k = passed, 1, -1 do
+		table.insert(out, via[k])
+	end
+	return out
 end
 
 -- The top of a site's raised floor under (x, z): a shell's floor within its outer walls, the stargazing deck, or a
