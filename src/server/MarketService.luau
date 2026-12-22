@@ -1,7 +1,7 @@
 --!strict
--- Game passes and the developer products (the Cash Pack and the Robux outfits of Shared.Outfits). Ownership is
--- checked here, never trusted from the client; passes show up as player attributes ("Cash2x", "HeadCounselor") that
--- CampService reads.
+-- Game passes and the Cash Pack developer product. Ownership is checked here, never trusted from
+-- the client; passes show up as player attributes (Products.passAttributes) that CampService reads: true or
+-- false once Roblox has answered, nil until then.
 
 local MarketplaceService = game:GetService("MarketplaceService")
 local Players = game:GetService("Players")
@@ -18,10 +18,7 @@ local ReceiptLedger = require(Shared:WaitForChild("ReceiptLedger") :: ModuleScri
 local CampService = require(script.Parent:WaitForChild("CampService") :: ModuleScript)
 local DataService = require(script.Parent:WaitForChild("DataService") :: ModuleScript)
 
-local PASS_ATTRIBUTES: { [string]: string } = {
-	cash2x = "Cash2x",
-	headCounselor = "HeadCounselor",
-}
+local PASS_ATTRIBUTES: { [string]: string } = Products.passAttributes
 local WARN_AT = 3 -- failed checks of one pass before a warning
 
 local MarketService = {}
@@ -30,8 +27,8 @@ local MarketService = {}
 -- (Roblox may retry while the first is still saving) waits instead of granting twice.
 local inFlight: { [string]: boolean } = {}
 
--- Sets the pass's attribute if the player owns it, retrying a failed check until Roblox answers, the player leaves
--- or the pass is bought this session. Yields.
+-- Sets the pass's attribute to whether the player owns it, retrying a failed check until Roblox answers, the player
+-- leaves or the pass is bought this session. Yields.
 local function checkPass(player: Player, attribute: string, passId: number)
 	local owns = PassCheck.run({
 		ask = function(): boolean
@@ -47,8 +44,9 @@ local function checkPass(player: Player, attribute: string, passId: number)
 			end
 		end,
 	})
-	if owns then
-		player:SetAttribute(attribute, true)
+	-- A buy that landed while the check was out wins over its "not owned".
+	if owns ~= nil and player:GetAttribute(attribute) ~= true then
+		player:SetAttribute(attribute, owns)
 	end
 end
 
@@ -81,22 +79,9 @@ local function processReceipt(receipt: { [string]: any }): Enum.ProductPurchaseD
 		return Enum.ProductPurchaseDecision.NotProcessedYet
 	end
 
-	-- An outfit product grants (and puts on) its outfit, never cash.
-	local outfit = Outfits.get(Outfits.forProduct(productKey))
-	if not outfit and productKey ~= "cashPack" then
-		warn(`[MarketService] nothing grants product {productKey}; add it to processReceipt`)
-		return Enum.ProductPurchaseDecision.NotProcessedYet
-	end
 	inFlight[purchaseId] = true
 	local amount = 0
 	local ok, saved = pcall(function()
-		if outfit then
-			return DataService.saveWith(player, function(profile)
-				profile.outfits = Outfits.grant(profile.outfits, outfit.id)
-				profile.outfit = outfit.id
-				profile.receipts = ReceiptLedger.record(profile.receipts, purchaseId)
-			end)
-		end
 		amount = Economy.cashPackAmount(Economy.DEFAULT, CampService.incomePerMinute(player))
 		return DataService.saveWith(player, function(profile)
 			profile.cash += amount
@@ -112,12 +97,7 @@ local function processReceipt(receipt: { [string]: any }): Enum.ProductPurchaseD
 	if not saved then
 		return Enum.ProductPurchaseDecision.NotProcessedYet
 	end
-	if outfit then
-		CampService.outfitsChanged(player)
-		CampService.notify(player, `{outfit.name}: your counselors wear it now`)
-	else
-		CampService.notify(player, `Cash Pack: +{Format.cash(amount)}`)
-	end
+	CampService.notify(player, `Cash Pack: +{Format.cash(amount)}`)
 	return Enum.ProductPurchaseDecision.PurchaseGranted
 end
 
@@ -129,6 +109,10 @@ function MarketService.start()
 			local key = Products.passKey(passId)
 			if purchased and key then
 				player:SetAttribute(PASS_ATTRIBUTES[key], true)
+				local outfit = Outfits.forPass(key)
+				if outfit then
+					CampService.outfitBought(player, outfit)
+				end
 			end
 		end
 	)

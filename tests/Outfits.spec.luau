@@ -41,6 +41,14 @@ local function count(set: { [string]: boolean }): number
 	return n
 end
 
+local function noPass(): boolean
+	return false
+end
+
+local function anyPass(): boolean
+	return true
+end
+
 local function ids(): { string }
 	local out = {}
 	for _, outfit in Outfits.CATALOG do
@@ -135,14 +143,14 @@ describe("Outfits catalog", function()
 		expect(classic.how.kind).toBe("free")
 	end)
 
-	it("is got only for free, cash, a season or a Robux product: a direct purchase, no odds", function()
+	it("is got only for free, cash, a season or a Robux pass: a direct purchase, no odds", function()
 		for _, outfit in Outfits.CATALOG do
 			local kind = outfit.how.kind
 			expect(kind == "free" or kind == "cash" or kind == "season" or kind == "robux").toBe(true)
 		end
 	end)
 
-	it("states the price, season or product of every outfit that is not free", function()
+	it("states the price, season or pass of every outfit that is not free", function()
 		for _, outfit in Outfits.CATALOG do
 			local how = outfit.how :: any
 			if how.kind == "cash" then
@@ -151,8 +159,8 @@ describe("Outfits catalog", function()
 				expect(type(how.season) == "number" and how.season == math.floor(how.season)).toBe(true)
 				expect(how.season >= 2 and how.season <= Seasons.LAST).toBe(true)
 			elseif how.kind == "robux" then
-				expect(type(how.product)).toBe("string")
-				expect(type(Products.developerProducts[how.product])).toBe("number")
+				expect(type(how.pass)).toBe("string")
+				expect(type((Products.gamePasses :: any)[how.pass])).toBe("number")
 			end
 		end
 	end)
@@ -177,16 +185,16 @@ describe("Outfits catalog", function()
 		expect(assert(Outfits.get("headGold")).how.kind).toBe("robux")
 	end)
 
-	it("gives each Robux outfit its own product, and maps the product back to it", function()
-		local products: { [string]: boolean } = {}
+	it("gives each Robux outfit its own pass, and maps the pass back to it", function()
+		local passes: { [string]: boolean } = {}
 		for _, outfit in withKind("robux") do
-			local product = (outfit.how :: any).product
-			expect(products[product]).toBe(nil)
-			products[product] = true
-			expect(Outfits.forProduct(product)).toBe(outfit.id)
+			local pass = (outfit.how :: any).pass
+			expect(passes[pass]).toBe(nil)
+			passes[pass] = true
+			expect(Outfits.forPass(pass)).toBe(outfit.id)
 		end
-		expect(Outfits.forProduct("cashPack")).toBe(nil)
-		expect(Outfits.forProduct("nope")).toBe(nil)
+		expect(Outfits.forPass("cash2x")).toBe(nil)
+		expect(Outfits.forPass("nope")).toBe(nil)
 	end)
 end)
 
@@ -201,17 +209,28 @@ end)
 
 describe("Outfits.owned", function()
 	it("always owns the free outfit, even with nothing saved", function()
-		local owned = Outfits.owned({}, 0)
+		local owned = Outfits.owned({}, 0, noPass)
 		expect(owned.classicGreen).toBe(true)
 		expect(count(owned)).toBe(1)
 	end)
 	it("owns a season outfit once its season has come (season = rebirths + 1), never before", function()
-		expect(Outfits.owned({}, 1).storyteller).toBe(nil)
-		expect(Outfits.owned({}, 2).storyteller).toBe(true)
-		expect(Outfits.owned({}, 5).storyteller).toBe(true)
+		expect(Outfits.owned({}, 1, noPass).storyteller).toBe(nil)
+		expect(Outfits.owned({}, 2, noPass).storyteller).toBe(true)
+		expect(Outfits.owned({}, 5, noPass).storyteller).toBe(true)
+	end)
+	it("owns a Robux outfit while its own pass is owned, whatever is saved", function()
+		local owned = Outfits.owned({}, 0, function(pass)
+			return pass == "outfitCampChef"
+		end)
+		expect(owned.campChef).toBe(true)
+		expect(owned.headGold).toBe(nil)
+		expect(count(owned)).toBe(2)
+	end)
+	it("gives no cash or season outfit for a pass", function()
+		expect(count(Outfits.owned({}, 0, anyPass))).toBe(3)
 	end)
 	it("owns what the saved list holds, ignoring unknown ids", function()
-		local owned = Outfits.owned({ "lifeguard", "headGold", "nope" }, 0)
+		local owned = Outfits.owned({ "lifeguard", "headGold", "nope" }, 0, noPass)
 		expect(owned.lifeguard).toBe(true)
 		expect(owned.headGold).toBe(true)
 		expect(owned.nope).toBe(nil)
@@ -222,7 +241,7 @@ end)
 
 describe("Outfits.canBuy", function()
 	local function canBuy(cash: number, saved: { string }, rebirths: number, id: string)
-		return Outfits.canBuy(cash, Outfits.owned(saved, rebirths), id)
+		return Outfits.canBuy(cash, Outfits.owned(saved, rebirths, noPass), id)
 	end
 
 	it("refuses an unknown id", function()
@@ -259,7 +278,7 @@ end)
 
 describe("Outfits.canWear", function()
 	it("is true only for an owned, known outfit", function()
-		local owned = Outfits.owned({ "lifeguard" }, 0)
+		local owned = Outfits.owned({ "lifeguard" }, 0, noPass)
 		expect(Outfits.canWear(owned, "classicGreen")).toBe(true)
 		expect(Outfits.canWear(owned, "lifeguard")).toBe(true)
 		expect(Outfits.canWear(owned, "trailGuide")).toBe(false)
@@ -269,14 +288,16 @@ end)
 
 describe("Outfits.wearing", function()
 	it("is the saved pick while it is owned", function()
-		expect(Outfits.wearing({ outfit = "lifeguard", outfits = { "lifeguard" }, rebirths = 0 })).toBe("lifeguard")
-		expect(Outfits.wearing({ outfit = "storyteller", outfits = {}, rebirths = 2 })).toBe("storyteller")
+		expect(Outfits.wearing(Outfits.owned({ "lifeguard" }, 0, noPass), "lifeguard")).toBe("lifeguard")
+		expect(Outfits.wearing(Outfits.owned({}, 2, noPass), "storyteller")).toBe("storyteller")
+		expect(Outfits.wearing(Outfits.owned({}, 0, anyPass), "headGold")).toBe("headGold")
 	end)
 	it("falls back to Classic Green for an unknown, missing or no-longer-owned pick", function()
-		expect(Outfits.wearing({ outfit = "nope", outfits = { "nope" }, rebirths = 0 })).toBe("classicGreen")
-		expect(Outfits.wearing({ outfit = nil, outfits = {}, rebirths = 0 })).toBe("classicGreen")
-		expect(Outfits.wearing({ outfit = "lifeguard", outfits = {}, rebirths = 0 })).toBe("classicGreen")
-		expect(Outfits.wearing({ outfit = "storyteller", outfits = {}, rebirths = 0 })).toBe("classicGreen")
+		expect(Outfits.wearing(Outfits.owned({ "nope" }, 0, noPass), "nope")).toBe("classicGreen")
+		expect(Outfits.wearing(Outfits.owned({}, 0, noPass), nil)).toBe("classicGreen")
+		expect(Outfits.wearing(Outfits.owned({}, 0, noPass), "lifeguard")).toBe("classicGreen")
+		expect(Outfits.wearing(Outfits.owned({}, 0, noPass), "storyteller")).toBe("classicGreen")
+		expect(Outfits.wearing(Outfits.owned({}, 0, noPass), "headGold")).toBe("classicGreen")
 	end)
 end)
 
@@ -298,11 +319,11 @@ end)
 
 describe("Outfits.ownedIds", function()
 	it("lists the owned ids in shop (catalog) order, whatever order they were got in", function()
-		local owned = Outfits.owned({ "headGold", "lifeguard" }, 2)
+		local owned = Outfits.owned({ "headGold", "lifeguard" }, 2, noPass)
 		expect(Outfits.ownedIds(owned)).toEqual({ "classicGreen", "lifeguard", "storyteller", "headGold" })
 	end)
 	it("lists only the free outfit for a new camp", function()
-		expect(Outfits.ownedIds(Outfits.owned({}, 0))).toEqual({ "classicGreen" })
+		expect(Outfits.ownedIds(Outfits.owned({}, 0, noPass))).toEqual({ "classicGreen" })
 	end)
 	it("skips ids the catalog does not know", function()
 		expect(Outfits.ownedIds({ classicGreen = true, nope = true })).toEqual({ "classicGreen" })
@@ -328,7 +349,7 @@ describe("Outfits.refusal", function()
 end)
 
 describe("Outfits.state", function()
-	local owned = Outfits.owned({ "lifeguard" }, 0)
+	local owned = Outfits.owned({ "lifeguard" }, 0, noPass)
 	it("is wearing for the worn outfit and wear for another owned one", function()
 		expect(Outfits.state(owned, "lifeguard", "lifeguard")).toBe("wearing")
 		expect(Outfits.state(owned, "lifeguard", "classicGreen")).toBe("wear")
@@ -356,25 +377,37 @@ describe("Outfits change looks only", function()
 
 	it("leaves every Economy rule's answer the same whatever the director wears", function()
 		local config = Economy.DEFAULT
-		local function owner(outfit: string, outfits: { string }): any
+		local function owner(rebirths: number, activities: { string }, outfit: string, outfits: { string }): any
 			return {
-				cash = 50_000,
-				rebirths = 2,
-				cabins = 3,
-				activities = { "messHall", "hammocks" },
+				cash = 1e9,
+				rebirths = rebirths,
+				cabins = 12,
+				activities = activities,
 				outfit = outfit,
 				outfits = outfits,
 			}
 		end
-		local plain = owner("classicGreen", {})
-		local dressed = owner("headGold", { "headGold", "lifeguard", "trailGuide" })
+		local everything = {}
 		for _, activity in Economy.ACTIVITIES do
-			local a, ra = Economy.canBuyActivity(config, plain, activity.id)
-			local b, rb = Economy.canBuyActivity(config, dressed, activity.id)
-			expect(a).toBe(b)
-			expect(ra).toBe(rb)
+			table.insert(everything, activity.id)
 		end
-		expect(Economy.canStartSeason(config, plain)).toBe(Economy.canStartSeason(config, dressed))
+		local buys, seasons = 0, 0
+		for _, activities in { {}, everything } do
+			local plain = owner(0, activities, "classicGreen", {})
+			local dressed = owner(0, activities, "headGold", { "headGold", "lifeguard", "trailGuide" })
+			for _, activity in Economy.ACTIVITIES do
+				local a, ra = Economy.canBuyActivity(plain, activity.id)
+				local b, rb = Economy.canBuyActivity(dressed, activity.id)
+				expect(a).toBe(b)
+				expect(ra).toBe(rb)
+				buys += if a then 1 else 0
+			end
+			expect(Economy.canStartSeason(config, plain)).toBe(Economy.canStartSeason(config, dressed))
+			seasons += if Economy.canStartSeason(config, plain) then 1 else 0
+		end
+		-- Both answers came up, so the comparisons above could have differed.
+		expect(buys > 0).toBe(true)
+		expect(seasons).toBe(1)
 	end)
 
 	it("keeps rating and patrol inputs outfit-free: their signatures take no outfit", function()

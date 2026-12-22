@@ -12,7 +12,7 @@ export type Profile = {
 	counselors: number,
 	activities: { string },
 	receipts: { string },
-	outfits: { string }, -- counselor outfits bought with cash or granted by a receipt (Shared.Outfits)
+	outfits: { string }, -- counselor outfits bought with cash (Shared.Outfits)
 	outfit: string, -- the outfit the counselors wear
 	lock: Lock?,
 }
@@ -110,7 +110,7 @@ function SaveData.migrate(raw: any, startingCash: number, startingCabins: number
 	profile.counselors = cleanWhole(raw.counselors, 0)
 	profile.activities = cleanStrings(raw.activities)
 	profile.receipts = cleanStrings(raw.receipts)
-	-- Outfit ids this server doesn't know are kept: a player may buy a new outfit with Robux on an updated server, then
+	-- Outfit ids this server doesn't know are kept: a player may buy a new outfit on an updated server, then
 	-- join one still running the old version, whose save must not lose it. Outfits.owned and wearing skip them.
 	profile.outfits = cleanStrings(raw.outfits)
 	profile.outfit = if type(raw.outfit) == "string" then raw.outfit else Outfits.DEFAULT
