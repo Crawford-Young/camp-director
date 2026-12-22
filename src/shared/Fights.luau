@@ -22,7 +22,7 @@ export type Conditions = {
 	watching: boolean,
 }
 
--- A camper as pair() sees it. `busy`: already fighting, cooling off, straying or missing, asleep, or leaving.
+-- A camper as pair() sees it. `busy`: it can't be drawn into a fight (Fights.canFight of its state is false).
 export type Camper = { id: string, x: number, z: number, mood: number, busy: boolean }
 
 export type Stage = "brawl" | "costly" | "stormOff"
@@ -82,6 +82,20 @@ end
 Fights.FIGHT_MOOD = 0.4 -- both campers under this to fight
 Fights.FIGHT_RANGE = 6 -- studs apart at most
 Fights.CAMPERS_PER_FIGHT = 16
+
+-- What campers do while they are free to be drawn into a fight. One arriving, being brought back, straying, missing,
+-- leaving, cooling off or already fighting is not.
+local MAY_FIGHT = table.freeze({ walking = true, activity = true, idle = true, watching = true })
+-- And while they stop to watch one: not at an activity, which they finish.
+local MAY_WATCH = table.freeze({ walking = true, idle = true })
+
+function Fights.canFight(state: string): boolean
+	return (MAY_FIGHT :: { [string]: boolean })[state] == true
+end
+
+function Fights.canWatch(state: string): boolean
+	return (MAY_WATCH :: { [string]: boolean })[state] == true
+end
 
 -- Whether id `a` comes before id `b`: as numbers when both are (CampService's ids are arrival orders), else as text.
 local function before(a: string, b: string): boolean
