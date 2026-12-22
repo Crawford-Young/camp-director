@@ -12,10 +12,37 @@ describe("Products tables", function()
 		expect(type(Products.gamePasses.headCounselor)).toBe("number")
 		expect(type(Products.developerProducts.cashPack)).toBe("number")
 	end)
-	it("declares the Robux outfit products, not created yet (0) until the director makes them", function()
-		expect(Products.developerProducts.outfitCampChef).toBe(0)
-		expect(Products.developerProducts.outfitHeadGold).toBe(0)
-		expect(Products.isEnabled(Products.developerProducts.outfitCampChef)).toBe(false)
+	it("declares the Robux outfit passes, 0 until the user creates them", function()
+		for _, id in { Products.gamePasses.outfitCampChef, Products.gamePasses.outfitHeadGold } do
+			expect(id == 0 or Products.isEnabled(id)).toBe(true)
+		end
+	end)
+	it("gives every pass its own attribute", function()
+		local seen: { [string]: boolean } = {}
+		local attributes = Products.passAttributes :: { [string]: string }
+		for key in Products.gamePasses do
+			local attribute = attributes[key]
+			expect(type(attribute)).toBe("string")
+			expect(seen[attribute]).toBe(nil)
+			seen[attribute] = true
+		end
+		expect(table.isfrozen(Products.passAttributes)).toBe(true)
+	end)
+	it("sells only the Cash Pack as a product: MarketService pays cash for every product listed here", function()
+		for key in Products.developerProducts do
+			expect(key).toBe("cashPack")
+		end
+	end)
+end)
+
+describe("Products.canOffer", function()
+	it("offers a created pass once Roblox has said it is not owned", function()
+		expect(Products.canOffer(5, false)).toBe(true)
+	end)
+	it("offers nothing owned, not answered yet or not created", function()
+		expect(Products.canOffer(5, true)).toBe(false)
+		expect(Products.canOffer(5, nil)).toBe(false)
+		expect(Products.canOffer(0, false)).toBe(false)
 	end)
 end)
 

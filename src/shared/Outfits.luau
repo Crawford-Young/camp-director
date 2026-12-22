@@ -1,9 +1,9 @@
 --!strict
 -- Counselor outfits: the shop catalog and who owns what. One outfit, picked by the director, dresses every counselor;
 -- it changes looks only (Looks.counselor), never supervision, patrols or income. Each is got one direct way: free, a
--- cash price, reaching a season, or a Robux developer product (a key in Products.developerProducts). The profile saves
--- the outfits bought or granted (`outfits`) and the worn pick (`outfit`); season outfits are owned from the rebirths
--- count. Pure.
+-- cash price, reaching a season, or a Robux game pass (a key in Products.gamePasses). The profile saves the outfits
+-- bought with cash (`outfits`) and the worn pick (`outfit`); season outfits are owned from the rebirths count, and
+-- Roblox holds who owns a pass. Pure.
 
 local Format = require("./Format")
 
@@ -12,12 +12,10 @@ export type How =
 	{ kind: "free" }
 	| { kind: "cash", price: number }
 	| { kind: "season", season: number }
-	| { kind: "robux", product: string }
+	| { kind: "robux", pass: string }
 -- `head` overrides the head counselor's shirt, which is otherwise Looks.headShade(shirt).
 export type Outfit = { id: string, name: string, shirt: Rgb, shorts: Rgb, head: Rgb?, how: How }
 export type Owned = { [string]: boolean }
--- What `wearing` reads of a save profile (SaveData.Profile has these and more).
-export type Wearer = { outfit: string?, outfits: { string }, rebirths: number }
 
 local Outfits = {}
 
@@ -68,24 +66,24 @@ Outfits.CATALOG = table.freeze({
 		name = "Camp Chef",
 		shirt = rgb(232, 236, 244),
 		shorts = rgb(150, 150, 156),
-		how = { kind = "robux", product = "outfitCampChef" },
+		how = { kind = "robux", pass = "outfitCampChef" },
 	}),
 	outfit({
 		id = "headGold",
 		name = "Head Counselor Gold",
 		shirt = rgb(204, 160, 40),
 		shorts = rgb(25, 25, 28),
-		how = { kind = "robux", product = "outfitHeadGold" },
+		how = { kind = "robux", pass = "outfitHeadGold" },
 	}),
 }) :: { Outfit }
 
 local byId: { [string]: Outfit } = {}
-local byProduct: { [string]: string } = {}
+local byPass: { [string]: string } = {}
 for _, entry in Outfits.CATALOG do
 	byId[entry.id] = entry
 	local how = entry.how
 	if how.kind == "robux" then
-		byProduct[how.product] = entry.id
+		byPass[how.pass] = entry.id
 	end
 end
 
@@ -94,18 +92,22 @@ function Outfits.get(id: any): Outfit?
 	return if type(id) == "string" then byId[id] else nil
 end
 
--- The outfit a Robux developer product (its Products.developerProducts key) grants; nil for other products.
-function Outfits.forProduct(productKey: string): string?
-	return byProduct[productKey]
+-- The outfit a game pass (its Products.gamePasses key) gives; nil for other passes.
+function Outfits.forPass(passKey: string): string?
+	return byPass[passKey]
 end
 
--- The outfits owned: the free one always, a season's once that season has come (season = rebirths + 1), and the
--- known ids of the saved list (bought with cash or granted by a receipt).
-function Outfits.owned(saved: { string }, rebirths: number): Owned
+-- The outfits owned: the free one always, a season's once that season has come (season = rebirths + 1), a Robux one
+-- while `hasPass` says its pass (a Products.gamePasses key) is owned, and the known ids of the saved list.
+function Outfits.owned(saved: { string }, rebirths: number, hasPass: (pass: string) -> boolean): Owned
 	local owned: Owned = {}
 	for _, entry in Outfits.CATALOG do
 		local how = entry.how
-		if how.kind == "free" or (how.kind == "season" and rebirths + 1 >= how.season) then
+		if
+			how.kind == "free"
+			or (how.kind == "season" and rebirths + 1 >= how.season)
+			or (how.kind == "robux" and hasPass(how.pass))
+		then
 			owned[entry.id] = true
 		end
 	end
@@ -144,13 +146,10 @@ function Outfits.canWear(owned: Owned, id: string): boolean
 	return Outfits.get(id) ~= nil and owned[id] == true
 end
 
--- The outfit the counselors wear: the saved pick while it is known and owned, else Classic Green.
-function Outfits.wearing(profile: Wearer): string
-	local pick = profile.outfit
-	if pick and Outfits.canWear(Outfits.owned(profile.outfits, profile.rebirths), pick) then
-		return pick
-	end
-	return Outfits.DEFAULT
+-- The outfit the counselors wear: the saved `pick` while it is known and owned, else Classic Green. The pick
+-- itself is left saved, so a pass outfit comes back on once Roblox has answered.
+function Outfits.wearing(owned: Owned, pick: string?): string
+	return if pick and Outfits.canWear(owned, pick) then pick else Outfits.DEFAULT
 end
 
 -- The ids in `owned`, in shop (catalog) order; unknown ids are skipped. The server joins them into the Outfits
@@ -200,7 +199,7 @@ function Outfits.state(owned: Owned, worn: string, id: string): ("wearing" | "we
 	return "wear"
 end
 
--- A new saved list with a known `id` added once (a cash buy or a receipt grant); an unknown `id` adds nothing. Ids
+-- A new saved list with a known `id` added once (a cash buy); an unknown `id` adds nothing. Ids
 -- already saved all stay, known here or not (SaveData.migrate says why).
 function Outfits.grant(saved: { string }, id: string): { string }
 	local out = table.clone(saved)

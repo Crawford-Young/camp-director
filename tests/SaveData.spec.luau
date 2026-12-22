@@ -243,7 +243,12 @@ describe("SaveData.migrate: outfits", function()
 			local p = ok({ version = 2, outfits = { "fromNextUpdate" }, outfit = "fromNextUpdate" })
 			expect(p.outfits).toEqual({ "fromNextUpdate" })
 			expect(p.outfit).toBe("fromNextUpdate")
-			expect(Outfits.wearing(p)).toBe("classicGreen")
+			expect(Outfits.wearing(
+				Outfits.owned(p.outfits, p.rebirths, function()
+					return false
+				end),
+				p.outfit
+			)).toBe("classicGreen")
 		end
 	)
 	it("puts a malformed worn pick back to Classic Green", function()

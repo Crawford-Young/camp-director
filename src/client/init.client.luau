@@ -12,6 +12,7 @@ local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Economy = require(Shared:WaitForChild("Economy") :: ModuleScript)
 local Format = require(Shared:WaitForChild("Format") :: ModuleScript)
 local Outfits = require(Shared:WaitForChild("Outfits") :: ModuleScript)
+local PassCheck = require(Shared:WaitForChild("PassCheck") :: ModuleScript)
 local Products = require(Shared:WaitForChild("Products") :: ModuleScript)
 local Seasons = require(Shared:WaitForChild("Seasons") :: ModuleScript)
 local Sites = require(Shared:WaitForChild("Sites") :: ModuleScript)
@@ -262,7 +263,7 @@ end
 -- The outfit shown on the preview rig (the hovered or tapped row; the worn one until then) and its viewport.
 local previewId: string? = nil
 local preview: ViewportFrame? = nil
--- Robux prices by developer product id, fetched once.
+-- Robux prices by game pass id, fetched once.
 local robuxPrices: { [number]: number } = {}
 
 -- Puts a clone of the server's preview rig for `id` (ReplicatedStorage.OutfitPreviews) in the viewport, facing it.
@@ -295,21 +296,30 @@ local function showPreview(id: string)
 	frame.CurrentCamera = camera
 end
 
--- Shows a Robux product's price on its button once MarketplaceService answers.
-local function showRobuxPrice(productId: number, b: TextButton)
-	local known = robuxPrices[productId]
+-- Shows a game pass's price on its button once MarketplaceService answers, asking again after a failed call for as long
+-- as the button is there.
+local function showRobuxPrice(passId: number, b: TextButton)
+	local known = robuxPrices[passId]
 	if known then
 		b.Text = `R$ {known}`
 		return
 	end
 	b.Text = "Robux"
 	task.spawn(function()
-		local ok, info = pcall(function()
-			return MarketplaceService:GetProductInfo(productId, Enum.InfoType.Product)
-		end)
+		local failures = 0
+		local ok, info: any
+		repeat
+			if failures > 0 then
+				task.wait(PassCheck.delay(failures))
+			end
+			ok, info = pcall(function()
+				return MarketplaceService:GetProductInfo(passId, Enum.InfoType.GamePass)
+			end)
+			failures += 1
+		until ok or not b.Parent
 		local price = ok and type(info) == "table" and info.PriceInRobux
 		if type(price) == "number" then
-			robuxPrices[productId] = price
+			robuxPrices[passId] = price
 			if b.Parent then
 				b.Text = `R$ {price}`
 			end
@@ -403,7 +413,8 @@ local function rebuildShop()
 	end
 
 	-- Outfits, in catalog order, over a preview rig of the hovered (or tapped) one. Every outfit is a direct
-	-- purchase with its price shown; a Robux one is hidden until its developer product exists.
+	-- purchase with its price shown; a Robux one is hidden until its game pass exists, and not for sale until Roblox
+	-- has said the player doesn't own it.
 	order += 1
 	local heading = text(shopRows, 24, 20, order)
 	heading.Text = "Counselor outfits"
@@ -419,12 +430,14 @@ local function rebuildShop()
 	local wardrobe = ownedOutfits()
 	local wornAttribute = player:GetAttribute("Outfit")
 	local worn = if type(wornAttribute) == "string" then wornAttribute else Outfits.DEFAULT
-	local productIds = Products.developerProducts :: { [string]: number }
+	local passIds = Products.gamePasses :: { [string]: number }
+	local passAttributes = Products.passAttributes :: { [string]: string }
 	for _, outfit in Outfits.CATALOG do
 		local how = outfit.how
 		local state = Outfits.state(wardrobe, worn, outfit.id)
-		local productId = if how.kind == "robux" then productIds[how.product] or 0 else 0
-		if state == nil or (state == "robux" and not Products.isEnabled(productId)) then
+		local passId = if how.kind == "robux" then passIds[how.pass] or 0 else 0
+		local offered = how.kind == "robux" and Products.canOffer(passId, player:GetAttribute(passAttributes[how.pass]))
+		if state == nil or (state == "robux" and not Products.isEnabled(passId)) then
 			continue
 		end
 		order += 1
@@ -471,11 +484,13 @@ local function rebuildShop()
 			end
 		elseif state == "season" and how.kind == "season" then
 			label = `Season {how.season}`
+		elseif state == "robux" and not offered then
+			label = "Checking"
 		elseif state == "robux" then
 			color = ROBUX_BLUE
 			onClick = function()
 				showPreview(outfit.id)
-				MarketplaceService:PromptProductPurchase(player, productId)
+				MarketplaceService:PromptGamePassPurchase(player, passId)
 			end
 		end
 		local action = button(row, label, color, 0, onClick)
@@ -484,8 +499,8 @@ local function rebuildShop()
 		action.Size = UDim2.new(0, 92, 1, 0)
 		action.TextSize = 16
 		action.AutoButtonColor = color ~= MUTED
-		if state == "robux" then
-			showRobuxPrice(productId, action)
+		if state == "robux" and offered then
+			showRobuxPrice(passId, action)
 		end
 	end
 	showPreview(previewId or worn)
@@ -499,7 +514,19 @@ shopToggle.Activated:Connect(function()
 end)
 
 for _, name in
-	{ "Cabins", "Counselors", "Rebirths", "Activities", "Cash2x", "HeadCounselor", "SeasonPlan", "Outfit", "Outfits" }
+	{
+		"Cabins",
+		"Counselors",
+		"Rebirths",
+		"Activities",
+		"Cash2x",
+		"HeadCounselor",
+		"OutfitCampChef",
+		"OutfitHeadGold",
+		"SeasonPlan",
+		"Outfit",
+		"Outfits",
+	}
 do
 	player:GetAttributeChangedSignal(name):Connect(function()
 		if shop.Visible then
