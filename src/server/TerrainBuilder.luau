@@ -97,8 +97,21 @@ function TerrainBuilder.build()
 	local started = os.clock()
 	local terrain = Workspace.Terrain
 	terrain:Clear()
-	-- Packed dirt: the engine's default Ground is too dark to tell a footpath from the grass beside it.
-	terrain:SetMaterialColor(Enum.Material.Ground, Color3.fromRGB(196, 160, 110))
+	-- Alpine mountain palette replacing Roblox's muddy defaults (rich pines/grass, earthy dirt, crisp granite, clear turquoise water).
+	terrain:SetMaterialColor(Enum.Material.Grass, Color3.fromRGB(92, 148, 66))
+	terrain:SetMaterialColor(Enum.Material.LeafyGrass, Color3.fromRGB(68, 114, 52))
+	terrain:SetMaterialColor(Enum.Material.Ground, Color3.fromRGB(142, 108, 72))
+	terrain:SetMaterialColor(Enum.Material.Sand, Color3.fromRGB(216, 194, 150))
+	terrain:SetMaterialColor(Enum.Material.Rock, Color3.fromRGB(118, 116, 112))
+	terrain:SetMaterialColor(Enum.Material.Slate, Color3.fromRGB(88, 92, 98))
+	terrain:SetMaterialColor(Enum.Material.Cobblestone, Color3.fromRGB(138, 130, 116))
+	terrain:SetMaterialColor(Enum.Material.Asphalt, Color3.fromRGB(68, 72, 78))
+	terrain:SetMaterialColor(Enum.Material.Snow, Color3.fromRGB(234, 240, 248))
+	terrain.WaterColor = Color3.fromRGB(36, 132, 168)
+	terrain.WaterTransparency = 0.32
+	terrain.WaterWaveSize = 0.06
+	terrain.WaterWaveSpeed = 7
+	terrain.WaterReflectance = 0.55
 
 	local columnsX = (2 * Heightmap.X_HALF) // VOXEL
 	local columnsZ = (Heightmap.Z_MAX - Heightmap.Z_MIN) // VOXEL
@@ -109,18 +122,40 @@ function TerrainBuilder.build()
 	local heights: { { number } } = table.create(columnsX)
 	local waters: { { number | false } } = table.create(columnsX)
 	local topsoils: { { Enum.Material } } = table.create(columnsX)
+	local isPainted: { { boolean } } = table.create(columnsX)
 	for i = 1, columnsX do
 		local x = -Heightmap.X_HALF + (i - 0.5) * VOXEL
 		local heightRow, waterRow, topsoilRow = table.create(columnsZ), table.create(columnsZ), table.create(columnsZ)
+		local paintedRow = table.create(columnsZ)
 		for k = 1, columnsZ do
 			local z = Heightmap.Z_MIN + (k - 0.5) * VOXEL
 			local height, water = Heightmap.height(x, z), Heightmap.water(x, z)
 			local kind = if water then nil else painted[Paths.columnKey(i, k)]
+			local bank = if kind then nil else Heightmap.inflowBank(x, z)
 			heightRow[k] = height
-			waterRow[k] = water or false
-			topsoilRow[k] = material(if kind then Paths.MATERIAL[kind] else Heightmap.material(height))
+			-- Flat pools get real Terrain water; short steep cascade drops stay dry rock under CampBuilder's Beams.
+			waterRow[k] = if water and not Heightmap.isCascade(x, z) then water else false
+			topsoilRow[k] =
+				material(if kind then Paths.MATERIAL[kind] elseif bank then bank else Heightmap.material(height))
+			paintedRow[k] = kind ~= nil
 		end
-		heights[i], waters[i], topsoils[i] = heightRow, waterRow, topsoilRow
+		heights[i], waters[i], topsoils[i], isPainted[i] = heightRow, waterRow, topsoilRow, paintedRow
+	end
+
+	-- Paint steep mountain cliffs as exposed alpine granite instead of stretched green grass.
+	for i = 2, columnsX - 1 do
+		for k = 2, columnsZ - 1 do
+			if not isPainted[i][k] then
+				local h = heights[i][k]
+				if h <= 135 then
+					local sx = math.abs(heights[i + 1][k] - heights[i - 1][k]) / (2 * VOXEL)
+					local sz = math.abs(heights[i][k + 1] - heights[i][k - 1]) / (2 * VOXEL)
+					if math.max(sx, sz) > 0.72 then
+						topsoils[i][k] = if h > 80 then Enum.Material.Slate else Enum.Material.Rock
+					end
+				end
+			end
+		end
 	end
 
 	for i0 = 0, columnsX - 1, CHUNK do
