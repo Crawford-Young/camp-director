@@ -486,42 +486,49 @@ end
 local bunkCache: { [string]: { Bunk } } = {}
 
 -- The beds of a lodge or cabin, one per Furniture bunk spot in its order, each with a standing spot of its own: the
--- nearest no earlier bed took. Empty for any other site.
+-- nearest still free, the bed furthest from any spot choosing first. Empty for any other site.
 function Spots.bunks(id: string): { Bunk }
 	local known = bunkCache[id]
 	if known then
 		return known
 	end
-	local out: { Bunk } = {}
 	local site, shell = byId[id], shellOf(id)
+	local stands = Spots.forSite(id)
+	-- The nearest of `stands` to a mattress, and how far off it is.
+	local function nearest(x: number, z: number): (number, number)
+		local best, bestD = 0, math.huge
+		for i, stand in stands do
+			local d = dist(x, z, stand.x, stand.z)
+			if d < bestD then
+				best, bestD = i, d
+			end
+		end
+		return best, bestD
+	end
+	type Bed = { n: number, x: number, y: number, z: number, head: Point, off: number }
+	local beds: { Bed } = {}
 	if site and shell then
 		local floor = floorTop(site, shell)
-		local stands = Spots.forSite(id)
 		for _, p in Furniture.forSite(id) do
 			for _, s in p.spots or {} do
 				if s.name ~= "Seat" then
 					local x, z = toWorld(site, s.x, s.z)
 					local hx, hz = toWorld(site, -s.faceX, -s.faceZ)
-					local best, bestD = 0, math.huge
-					for i, stand in stands do
-						local d = dist(x, z, stand.x, stand.z)
-						if d < bestD then
-							best, bestD = i, d
-						end
-					end
-					table.insert(
-						out,
-						table.freeze({
-							x = x,
-							y = floor + s.y,
-							z = z,
-							head = table.freeze({ x = hx - site.x, z = hz - site.z }),
-							stand = assert(table.remove(stands, best), `{id} has fewer standing spots than beds`),
-						})
-					)
+					local _, off = nearest(x, z)
+					local head = table.freeze({ x = hx - site.x, z = hz - site.z })
+					table.insert(beds, { n = #beds + 1, x = x, y = floor + s.y, z = z, head = head, off = off })
 				end
 			end
 		end
+	end
+	table.sort(beds, function(a, b)
+		return if math.abs(a.off - b.off) > EPS then a.off > b.off else a.n < b.n
+	end)
+	local out: { Bunk } = table.create(#beds)
+	for _, bed in beds do
+		local best = nearest(bed.x, bed.z)
+		local stand = assert(table.remove(stands, best), `{id} has fewer standing spots than beds`)
+		out[bed.n] = table.freeze({ x = bed.x, y = bed.y, z = bed.z, head = bed.head, stand = stand })
 	end
 	bunkCache[id] = table.freeze(out)
 	return out
@@ -615,7 +622,7 @@ function Spots.siteAt(x: number, z: number): string?
 end
 
 -- Where a counselor stands by a fight at (x, z) on the site's raised floor: the nearest standing spot from `gap` to
--- `reach` off, else (a lodge's beds stand in far apart groups) the one whose distance is closest to `gap`.
+-- `reach` off, else (a small deck's stand close together) the one whose distance is closest to `gap`.
 function Spots.beside(id: string, x: number, z: number, gap: number, reach: number): Spot
 	local best: Spot?, bestD = nil, math.huge
 	local other: Spot?, otherOff = nil, math.huge

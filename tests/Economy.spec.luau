@@ -1,15 +1,23 @@
 --!strict
 local Harness = require("./harness")
 local Economy = require("../src/shared/Economy")
+local Scale = require("../src/shared/Scale")
 local Seasons = require("../src/shared/Seasons")
 local Sites = require("../src/shared/Sites")
 
 local describe, it, expect = Harness.describe, Harness.it, Harness.expect
 local config = Economy.DEFAULT
 
+-- `cabins` cabin slots at their first level.
+local function levels(cabins: number): { number }
+	return table.create(cabins, 1)
+end
+
 describe("Economy.DEFAULT", function()
 	it("is frozen so callers cannot retune it at runtime", function()
 		expect(table.isfrozen(config)).toBe(true)
+		expect(table.isfrozen(config.lodgeBeds)).toBe(true)
+		expect(table.isfrozen(config.lodgeUpgradeCosts)).toBe(true)
 	end)
 	it("holds the tuned values", function()
 		expect(config.startingCash).toBe(100)
@@ -17,7 +25,9 @@ describe("Economy.DEFAULT", function()
 		expect(config.maxCabins).toBe(12)
 		expect(config.cabinBaseCost).toBe(125)
 		expect(config.cabinGrowth).toBe(2)
-		expect(config.cabinCapacity).toBe(4)
+		expect(config.lodgeBeds).toEqual({ 4, 8, 12, 16 })
+		expect(config.lodgeUpgradeCosts).toEqual({ 4_000, 9_000, 22_000 })
+		expect(config.cabinBeds).toBe(3)
 		expect(config.counselorBaseCost).toBe(1_600)
 		expect(config.counselorGrowth).toBe(1.02)
 		expect(config.counselorSupervises).toBe(3)
@@ -26,7 +36,7 @@ describe("Economy.DEFAULT", function()
 		expect(config.tuitionPerSecond).toBe(0.47)
 		expect(config.tuitionPerStar).toBe(0.2)
 		expect(config.rebirthBaseCost).toBe(2_800)
-		expect(config.rebirthGrowth).toBe(2.5)
+		expect(config.rebirthGrowth).toBe(2.65)
 		expect(config.rebirthBonus).toBe(0.8)
 		expect(config.cashPackMinutes).toBe(10)
 		expect(config.cashPackMinimum).toBe(250)
@@ -47,7 +57,7 @@ describe("Economy.ACTIVITIES", function()
 			{ "campfire", "Campfire Ring", "fun", 900 },
 			{ "craftHut", "Arts & Crafts", "fun", 1_400 },
 			{ "snackShack", "Snack Shack", "food", 1_000 },
-			{ "stargazing", "Stargazing Deck", "rest", 130_000 },
+			{ "stargazing", "Stargazing Deck", "rest", 175_000 },
 		}
 		expect(#Economy.ACTIVITIES).toBe(15)
 		for i, row in expected do
@@ -200,29 +210,74 @@ describe("Economy.canAddCabin / maxCounselors / canHire", function()
 		expect(Economy.canAddCabin(config, 6, 0)).toBe(false)
 	end)
 	it("needs as many counselors as watch every bed, and no more", function()
-		-- 1 cabin: 4 beds at 3 each; 2: 8; 4: 16; 7: 28; 10: 40; 12: 48.
-		for cabins, most in { [1] = 2, [2] = 3, [4] = 6, [7] = 10, [10] = 14, [12] = 16 } do
-			expect(Economy.maxCounselors(config, cabins)).toBe(most)
-			expect(Economy.canHire(config, most - 1, cabins, false)).toBe(true)
-			expect(Economy.canHire(config, most, cabins, false)).toBe(false)
+		-- A counselor watches 3 beds: 4 beds need 2, 88 need 30.
+		for beds, most in { [4] = 2, [8] = 3, [16] = 6, [48] = 16, [88] = 30 } do
+			expect(Economy.maxCounselors(config, beds)).toBe(most)
+			expect(Economy.canHire(config, most - 1, beds, false)).toBe(true)
+			expect(Economy.canHire(config, most, beds, false)).toBe(false)
 		end
 		-- The Head Counselor pass's counselor watches beds too, so a holder needs one fewer.
-		expect(Economy.canHire(config, 0, 1, true)).toBe(true)
-		expect(Economy.canHire(config, 1, 1, true)).toBe(false)
+		expect(Economy.canHire(config, 0, 4, true)).toBe(true)
+		expect(Economy.canHire(config, 1, 4, true)).toBe(false)
 		-- An old save with more keeps them and hires no more.
-		expect(Economy.canHire(config, 10, 1, false)).toBe(false)
+		expect(Economy.canHire(config, 10, 4, false)).toBe(false)
 	end)
 end)
 
 describe("Economy.capacity", function()
-	it("is cabins times cabinCapacity", function()
-		expect(Economy.capacity(config, 3)).toBe(12)
-		expect(Economy.capacity(config, 1)).toBe(4)
+	it("adds up every owned slot's beds at its level", function()
+		expect(Economy.capacity(config, { 1 })).toBe(4)
+		-- 8 + 16 + 4 + 4 + 3
+		expect(Economy.capacity(config, { 2, 4, 1, 1, 1 })).toBe(35)
 	end)
-	it("counts no cabin past maxCabins", function()
-		local most = Economy.capacity(config, config.maxCabins)
-		expect(most).toBe(config.maxCabins * config.cabinCapacity)
-		expect(Economy.capacity(config, config.maxCabins + 1)).toBe(most)
+end)
+
+describe("Economy lodge levels", function()
+	it("sleeps 4, 8, 12 and 16 in a lodge by its level, and 3 in a small cabin", function()
+		for level, beds in { 4, 8, 12, 16 } do
+			expect(Economy.beds(config, 1, level)).toBe(beds)
+			expect(Economy.beds(config, 4, level)).toBe(beds)
+		end
+		expect(Economy.beds(config, 5, 1)).toBe(3)
+		expect(Economy.beds(config, 12, 1)).toBe(3)
+	end)
+	it("lists every owned slot's beds in slot order", function()
+		expect(Economy.slotBeds(config, { 2, 4, 1, 1, 1 })).toEqual({ 8, 16, 4, 4, 3 })
+	end)
+	it("tops out at level 4 for a lodge and 1 for a cabin: the full camp's 88 beds", function()
+		expect(Economy.fullLevels(config)).toEqual({ 4, 4, 4, 4, 1, 1, 1, 1, 1, 1, 1, 1 })
+		expect(Economy.capacity(config, Economy.fullLevels(config))).toBe(Scale.FULL_CAMP.campers)
+	end)
+	it("furnishes the beds it sells", function()
+		expect(config.lodgeBeds[#config.lodgeBeds]).toBe(Scale.CAPACITY.lodge)
+		expect(config.cabinBeds).toBe(Scale.CAPACITY.cabin)
+	end)
+	it("prices each level above the one before", function()
+		for level, cost in config.lodgeUpgradeCosts do
+			expect(Economy.upgradeCost(config, level)).toBe(cost)
+			expect(cost > (config.lodgeUpgradeCosts[level - 1] or 0)).toBe(true)
+		end
+		expect(#config.lodgeUpgradeCosts).toBe(#config.lodgeBeds - 1)
+	end)
+	it("opens one level a season, for an owned lodge below the top", function()
+		-- Season 1 opens no level; season 2 level 2, for each owned lodge.
+		expect(Economy.canUpgrade(config, { 1 }, 1, 0)).toBe(false)
+		expect(Economy.canUpgrade(config, { 1, 1 }, 1, 1)).toBe(true)
+		expect(Economy.canUpgrade(config, { 1, 1 }, 2, 1)).toBe(true)
+		expect(Economy.canUpgrade(config, { 2, 1 }, 1, 1)).toBe(false)
+		expect(Economy.canUpgrade(config, { 2, 1 }, 1, 2)).toBe(true)
+		expect(Economy.canUpgrade(config, { 3, 1 }, 1, 2)).toBe(false)
+		expect(Economy.canUpgrade(config, { 3, 1 }, 1, 3)).toBe(true)
+		expect(Economy.canUpgrade(config, { 4, 1 }, 1, 9)).toBe(false)
+		-- An old save's level above its season stays, and waits for its season to go on.
+		expect(Economy.canUpgrade(config, { 3 }, 1, 0)).toBe(false)
+	end)
+	it("never upgrades a lodge not owned, a small cabin or a slot there is none of", function()
+		expect(Economy.canUpgrade(config, { 1 }, 2, 5)).toBe(false)
+		expect(Economy.canUpgrade(config, { 1, 1, 1, 1, 1 }, 5, 5)).toBe(false)
+		for _, slot in { 0, 13, 1.5 } do
+			expect(Economy.canUpgrade(config, Economy.fullLevels(config), slot, 5)).toBe(false)
+		end
 	end)
 end)
 
@@ -356,16 +411,16 @@ end)
 describe("Economy.rebirthCost", function()
 	it("grows by rebirthGrowth with each rebirth, rounded down", function()
 		expect(Economy.rebirthCost(config, 0)).toBe(2_800)
-		expect(Economy.rebirthCost(config, 1)).toBe(7_000)
-		expect(Economy.rebirthCost(config, 2)).toBe(17_500)
-		-- the season 6 price: 2800 * 2.5^4
-		expect(Economy.rebirthCost(config, 4)).toBe(109_375)
+		expect(Economy.rebirthCost(config, 1)).toBe(7_420)
+		expect(Economy.rebirthCost(config, 2)).toBe(19_663)
+		-- the season 6 price: 2800 * 2.65^4 = 138083.42
+		expect(Economy.rebirthCost(config, 4)).toBe(138_083)
 	end)
 	it("rises only with the season bonus once every tier is open", function()
-		-- 2800 * 2.5^4 = 109375, at bonus 1 + 4 * 0.8 = 4.2; season 7's at 1 + 5 * 0.8 = 5: 130208.33.
-		expect(Economy.rebirthCost(config, 5)).toBe(130_208)
-		-- After ten seasons, 1 + 10 * 0.8 = 9: 234375.
-		expect(Economy.rebirthCost(config, 10)).toBe(234_375)
+		-- 2800 * 2.65^4 = 138083.42, at bonus 1 + 4 * 0.8 = 4.2; season 7's at 1 + 5 * 0.8 = 5: 164385.02.
+		expect(Economy.rebirthCost(config, 5)).toBe(164_385)
+		-- After ten seasons, 1 + 10 * 0.8 = 9: 295893.04.
+		expect(Economy.rebirthCost(config, 10)).toBe(295_893)
 	end)
 	it("rejects negative and fractional rebirths", function()
 		expect(function()
@@ -379,7 +434,7 @@ end)
 
 -- A profile as the season rules read it.
 local function profile(cash: number, rebirths: number, cabins: number, activities: { string })
-	return { cash = cash, rebirths = rebirths, cabins = cabins, activities = activities }
+	return { cash = cash, rebirths = rebirths, cabinLevels = levels(cabins), activities = activities }
 end
 
 describe("Economy.canBuyActivity", function()

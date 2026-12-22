@@ -31,7 +31,7 @@ for _, t in Seasons.TIERS do
 	end
 end
 
--- The cabin slots' sites in slot order (Sites.CABINS): a profile's `cabins` count owns the first that many.
+-- The cabin slots' sites in slot order (Sites.CABINS): a profile owns the first ones, one per entry in its cabinLevels.
 local slots: { string } = {}
 for _, p in Sites.CABINS do
 	for _, site in Sites.all() do

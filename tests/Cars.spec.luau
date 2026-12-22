@@ -4,7 +4,6 @@ local ArrivalQueue = require("../src/shared/ArrivalQueue")
 local CampDay = require("../src/shared/CampDay")
 local Cars = require("../src/shared/Cars")
 local Decor = require("../src/shared/Decor")
-local Economy = require("../src/shared/Economy")
 local Paths = require("../src/shared/Paths")
 local Rating = require("../src/shared/Rating")
 local Sites = require("../src/shared/Sites")
@@ -337,7 +336,7 @@ describe("Cars.step", function()
 	end)
 
 	it("never drives one car into another or backwards, in a busy camp", function()
-		-- The biggest camp at 5 stars, for six camp days. Campers whose stay runs out at night all go home at wake-up.
+		-- 48 beds at 5 stars, for six camp days. Campers whose stay runs out at night all go home at wake-up.
 		local traffic = Cars.new()
 		local queue = ArrivalQueue.new(ArrivalQueue.DEFAULT)
 		local seed = 7
@@ -346,7 +345,7 @@ describe("Cars.step", function()
 			return seed / 2147483648
 		end
 		local interval = Rating.arrivalInterval(Rating.MAX)
-		local beds = Economy.capacity(Economy.DEFAULT, Economy.DEFAULT.maxCabins)
+		local beds = 48
 		-- Seconds of each camper's stay left, then of its walk to the kerb.
 		local staying: { number }, walking: { number } = {}, {}
 		local riders, arrived, left = 0, 0, 0

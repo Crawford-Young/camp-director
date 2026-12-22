@@ -87,6 +87,29 @@ describe("Pacing.DEFAULTS", function()
 	end)
 end)
 
+describe("Pacing.bedHeld", function()
+	it("matches the measured camp day: 58 s at 24 beds, 67 at 48, 122 at 88", function()
+		expect(Pacing.bedHeld(24)).toBeCloseTo(58)
+		expect(Pacing.bedHeld(48)).toBeCloseTo(67)
+		expect(Pacing.bedHeld(88)).toBeCloseTo(122)
+	end)
+
+	it("starts from the uncrowded hold and grows with every bed", function()
+		expect(Pacing.bedHeld(0)).toBe(Pacing.DEFAULTS.bedHeldSeconds)
+		for beds = 1, 88 do
+			expect(Pacing.bedHeld(beds) > Pacing.bedHeld(beds - 1)).toBe(true)
+		end
+	end)
+
+	it("covers the biggest camp, and nothing past it", function()
+		local most = Economy.capacity(config, Economy.fullLevels(config))
+		expect(Pacing.bedHeld(most) > 0).toBe(true)
+		expect(function()
+			Pacing.bedHeld(most + 1)
+		end).toThrow()
+	end)
+end)
+
 describe("Pacing.simulate", function()
 	it("plays the six seasons in order and totals their minutes", function()
 		expect(#base.seasons).toBe(Seasons.LAST)
@@ -124,13 +147,19 @@ describe("Pacing.simulate", function()
 	it("hires only the counselors the season's beds need", function()
 		-- Season 1: three activities, two counselors for four beds, the season price.
 		expect(base.seasons[1].purchases).toBe(3 + 2 + 1)
-		-- Season 6: fifteen activities, eleven cabins, sixteen counselors for forty-eight beds.
-		expect(base.seasons[6].purchases).toBe(15 + 11 + 16)
+		-- Season 6: fifteen activities, eleven cabins, three levels for each of four lodges, thirty counselors for
+		-- eighty-eight beds.
+		expect(base.seasons[6].purchases).toBe(15 + 11 + 12 + 30)
 	end)
 
 	it("holds a leaving camper's bed until the next one can have it", function()
 		local instant = Pacing.simulate(config, { bedHeldSeconds = 0 })
 		expect(instant.seasons[1].minutes < base.seasons[1].minutes).toBe(true)
+	end)
+
+	it("holds a bed longer the bigger the camp", function()
+		local flat = Pacing.simulate(config, { bedHeldSeconds = Pacing.DEFAULTS.bedHeldSeconds })
+		expect(flat.totalHours < base.totalHours).toBe(true)
 	end)
 
 	it("plays on past the last tier when asked", function()
@@ -144,6 +173,13 @@ describe("Pacing.simulate", function()
 end)
 
 describe("Economy.DEFAULT paced by Pacing.simulate", function()
+	it("sells a lodge level for less than the price of the season after the one it opens in", function()
+		-- Dearer, and the cheapest-first player would start the next season without it.
+		for level, cost in config.lodgeUpgradeCosts do
+			expect(cost < Economy.rebirthCost(config, level)).toBe(true)
+		end
+	end)
+
 	it("lets the starting cash buy the first thing at once", function()
 		local cheapest = math.huge
 		for _, activity in Economy.ACTIVITIES do

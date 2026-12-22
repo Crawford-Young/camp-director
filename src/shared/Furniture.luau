@@ -107,8 +107,8 @@ function Furniture.messHall(people: number): { Piece }
 	return list
 end
 
--- The bunk slots of a room, in the order they fill: head to a side wall from the back wall forward, BUNK.gap apart,
--- left then right, when the two rows leave the aisle between them; then head to the back wall outward from the aisle,
+-- The bunk slots of a room, in the order they fill: head to a side wall, in rows BUNK.gap apart from the back wall, the
+-- row nearest the door first (the back-wall bunks close the back corners in), left then right, when the two rows leave the aisle between them; then head to the back wall outward from the aisle,
 -- each climbed into from its aisle side, as far as the side rows. Each slot is (cx, cz, sx, sz).
 local function bunkSlots(spec: Scale.Building, aisle: number): { { number } }
 	local b = Scale.BUNK
@@ -116,13 +116,11 @@ local function bunkSlots(spec: Scale.Building, aisle: number): { { number } }
 	local reach = spec.width / 2
 	if spec.width - 2 * b.depth >= aisle - 1e-9 then
 		reach = spec.width / 2 - b.depth
-		local i = 0
-		while (i + 1) * b.width + i * b.gap <= spec.depth + 1e-9 do
+		for i = math.floor((spec.depth + b.gap) / (b.width + b.gap) + 1e-9) - 1, 0, -1 do
 			local z = spec.depth / 2 - b.width / 2 - i * (b.width + b.gap)
 			for _, side in { -1, 1 } do
 				table.insert(slots, { side * (spec.width / 2 - b.depth / 2), z, b.depth, b.width })
 			end
-			i += 1
 		end
 	end
 	local j = 0
@@ -242,7 +240,7 @@ function Furniture.washhouse(): { Piece }
 	return list
 end
 
--- A lodge sleeping `campers`; its first level is Scale.CAPACITY.lodgeStart, its top Scale.CAPACITY.lodge.
+-- A lodge sleeping `campers`: Scale.CAPACITY.lodge at its top level. A lower level has the first of its bunks.
 function Furniture.lodge(campers: number): { Piece }
 	return bunkRoom(Scale.BUILDINGS.lodge, campers, Scale.CROWD_AISLE)
 end
@@ -252,13 +250,14 @@ function Furniture.cabin(campers: number): { Piece }
 	return bunkRoom(Scale.BUILDINGS.cabin, campers, Scale.ROW_AISLE)
 end
 
--- The furniture CampBuilder stands in a site's shell when the site is built.
-function Furniture.forSite(id: string): { Piece }
+-- The furniture CampBuilder stands in a site's shell when the site is built: a lodge's for `beds`, by default its top
+-- level's (Spots stands campers clear of those, so clear of every lower level's too).
+function Furniture.forSite(id: string, beds: number?): { Piece }
 	local kind = Sites.shellKind(id)
 	if kind == "messHall" then
 		return Furniture.messHall(Scale.CAPACITY.messHall)
 	elseif kind == "lodge" then
-		return Furniture.lodge(Scale.CAPACITY.lodgeStart)
+		return Furniture.lodge(beds or Scale.CAPACITY.lodge)
 	elseif kind == "cabin" then
 		return Furniture.cabin(Scale.CAPACITY.cabin)
 	elseif kind == "snackShack" then
