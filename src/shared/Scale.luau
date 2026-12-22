@@ -34,16 +34,16 @@ Scale.SMALL_CABIN_INSIDE = table.freeze({ width = 20, depth = 16 }) :: Pad
 Scale.WALL = 1 -- wall, floor and roof thickness
 Scale.WALK_GRADE_MAX = 0.35 -- rise per run a player walks on bare ground along a path
 
--- The full camp: 4 lodges of 16 and 8 small cabins of 3 campers, 10 counselors, 8 staff players.
+-- The crowd the camp-wide sites are sized for: 4 lodges of 16 and 8 small cabins of 3 campers, 10 counselors, 8 staff players.
 Scale.FULL_CAMP = table.freeze({ campers = 4 * 16 + 8 * 3, counselors = 10, staff = 8, people = 4 * 16 + 8 * 3 + 18 })
--- How many people each site must hold at full camp: sleepers for a lodge (at its top level) or cabin, seats elsewhere.
+-- How many people each site must hold: sleepers for a lodge (at its top level) or cabin, seats elsewhere.
 Scale.CAPACITY = table.freeze({
 	messHall = Scale.FULL_CAMP.people,
 	campfire = Scale.FULL_CAMP.people,
 	craftHut = 24,
 	lodge = 16,
 	lodgeStart = 4, -- a lodge's first level, Economy.DEFAULT.cabinCapacity
-	cabin = 3,
+	cabin = 4, -- a bed for every camper it brings, Economy.DEFAULT.cabinCapacity
 })
 
 -- Furniture sizes for a character 5.5 tall and about 4 wide with arms.

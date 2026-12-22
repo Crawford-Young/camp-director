@@ -1,9 +1,12 @@
 --!strict
--- The sky and light by code: golden late afternoon over a hazy mountain bowl, warm colour grading.
--- Lighting.Technology is Studio-only (not scriptable); the place holds it (see README). Idempotent:
--- each effect is found by name under Lighting and reused, never stacked.
+-- Puts Shared.Skies' light for an hour of the camp day on Lighting and its effects. Lighting.Technology is Studio-only
+-- (not scriptable); the place holds it (see README). Each effect is found by name under Lighting and reused, never
+-- stacked.
 
 local Lighting = game:GetService("Lighting")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local Skies = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Skies") :: ModuleScript)
 
 local Sky = {}
 
@@ -19,42 +22,55 @@ local function ensure(className: string, name: string): any
 	return made
 end
 
+local function rgb(c: Skies.Rgb): Color3
+	return Color3.fromRGB(math.round(c[1]), math.round(c[2]), math.round(c[3]))
+end
+
+-- What never changes with the hour.
 function Sky.apply()
-	Lighting.ClockTime = 16.8
 	Lighting.GeographicLatitude = 35
-	Lighting.Brightness = 2.4
 	Lighting.GlobalShadows = true
-	Lighting.Ambient = Color3.fromRGB(72, 64, 60)
-	Lighting.OutdoorAmbient = Color3.fromRGB(150, 136, 122)
-	Lighting.ColorShift_Top = Color3.fromRGB(255, 222, 186)
 
 	-- Roblox's default skybox textures; only the sun is made larger and warmer-looking.
 	local sky = ensure("Sky", "Sky")
 	sky.SunAngularSize = 16
 	sky.CelestialBodiesShown = true
 
-	local atmosphere = ensure("Atmosphere", "Atmosphere")
-	atmosphere.Density = 0.3
-	atmosphere.Offset = 0.2
-	atmosphere.Color = Color3.fromRGB(214, 192, 170)
-	atmosphere.Decay = Color3.fromRGB(118, 110, 128)
-	atmosphere.Glare = 0.35
-	atmosphere.Haze = 1.8
+	ensure("Atmosphere", "Atmosphere").Offset = 0.2
 
 	local grading = ensure("ColorCorrectionEffect", "ColorCorrection")
 	grading.Brightness = 0.03
 	grading.Contrast = 0.1
-	grading.Saturation = 0.18
-	grading.TintColor = Color3.fromRGB(255, 240, 222)
 
 	local bloom = ensure("BloomEffect", "Bloom")
 	bloom.Intensity = 0.5
 	bloom.Size = 24
 	bloom.Threshold = 1.4
 
-	local rays = ensure("SunRaysEffect", "SunRays")
-	rays.Intensity = 0.08
-	rays.Spread = 0.7
+	ensure("SunRaysEffect", "SunRays").Spread = 0.7
+end
+
+-- The sun, the light and the air at clock hour `clock`, in [0, 24).
+function Sky.set(clock: number)
+	local look = Skies.at(clock)
+	Lighting.ClockTime = clock
+	Lighting.Brightness = look.brightness
+	Lighting.Ambient = rgb(look.ambient)
+	Lighting.OutdoorAmbient = rgb(look.outdoor)
+	Lighting.ColorShift_Top = rgb(look.shift)
+
+	local atmosphere = ensure("Atmosphere", "Atmosphere")
+	atmosphere.Density = look.density
+	atmosphere.Color = rgb(look.air)
+	atmosphere.Decay = rgb(look.decay)
+	atmosphere.Glare = look.glare
+	atmosphere.Haze = look.haze
+
+	local grading = ensure("ColorCorrectionEffect", "ColorCorrection")
+	grading.Saturation = look.saturation
+	grading.TintColor = rgb(look.tint)
+
+	ensure("SunRaysEffect", "SunRays").Intensity = look.rays
 end
 
 return Sky

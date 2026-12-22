@@ -84,7 +84,7 @@ Fights.FIGHT_RANGE = 6 -- studs apart at most
 Fights.CAMPERS_PER_FIGHT = 16
 
 -- What campers do while they are free to be drawn into a fight. One arriving, being brought back, straying, missing,
--- leaving, cooling off or already fighting is not.
+-- leaving, asleep, cooling off or already fighting is not.
 local MAY_FIGHT = table.freeze({ walking = true, activity = true, idle = true, watching = true })
 -- And while they stop to watch one: not at an activity, which they finish.
 local MAY_WATCH = table.freeze({ walking = true, idle = true })

@@ -1,11 +1,13 @@
 --!strict
 local Harness = require("./harness")
+local CampDay = require("../src/shared/CampDay")
 local Economy = require("../src/shared/Economy")
 local Fights = require("../src/shared/Fights")
 local MissingRules = require("../src/shared/MissingRules")
 local Needs = require("../src/shared/Needs")
 local Spots = require("../src/shared/Spots")
 local Sites = require("../src/shared/Sites")
+local Timetable = require("../src/shared/Timetable")
 
 local describe, it, expect = Harness.describe, Harness.it, Harness.expect
 
@@ -151,18 +153,42 @@ end)
 
 describe("Fights tuning", function()
 	local TICK = 0.5
-	local STAY = 240 -- the longest stay (CampService's STAY_SECONDS)
-	local AT = 8 -- seconds at an activity (CampService's ACTIVITY_SECONDS)
+	local STAY = 900 -- the longest stay (CampService's STAY_SECONDS)
 
-	-- One camper under the server's rules: it walks `walk` seconds to an activity for its lowest served need, stays AT
-	-- seconds, and goes on. A supervised camper whose need runs out is topped up; an unsupervised one strays. Returns
-	-- the second its mood first went under FIGHT_MOOD (nil if never), and the second it strayed (nil if never).
+	-- One camper under the server's rules, there from the first sunrise: at each bell it walks `walk` seconds to where
+	-- the block sends it (Timetable), stays its time there, and goes on. A supervised camper whose need runs out is
+	-- topped up; an unsupervised one strays. Returns the second its mood first went under FIGHT_MOOD (nil if never), and
+	-- the second it strayed (nil if never).
 	local function run(owned: { [string]: boolean }, walk: number, supervised: boolean): (number?, number?)
 		local mood, n = Fights.START, Needs.full()
 		local offered = Fights.offered(owned, Economy.ACTIVITIES)
-		local going = Needs.chooseActivity(n, owned, Economy.ACTIVITIES)
-		local left, at = walk, nil :: Needs.NeedName?
+		local places: { Timetable.Place } = {}
+		for _, activity in Economy.ACTIVITIES do
+			if owned[activity.id] then
+				table.insert(places, { id = activity.id, need = activity.need, heads = 0, room = 10 })
+			end
+		end
+		local goal: Timetable.Goal = { kind = "idle" }
+		local block, left, there = "", 0, false
+		local function need(): Needs.NeedName?
+			if goal.kind == "bed" then
+				return "rest"
+			end
+			local entry = if goal.id then Economy.activity(goal.id) else nil
+			return if entry then entry.need else nil
+		end
 		for t = TICK, STAY, TICK do
+			local now = CampDay.at(CampDay.DEFAULT, t).block.id
+			local bell = now ~= block and Timetable.answersBell(need(), n)
+			if bell or left <= 0 then
+				if there or bell or goal.kind == "idle" then
+					goal, there, left, block = Timetable.goal(now, n, places, 0), false, walk, now
+				else
+					there, left = true, goal.seconds or math.huge
+				end
+			end
+			left -= TICK
+			local at = if there then need() else nil
 			n = Needs.drain(n, TICK, at)
 			if at then
 				n = Needs.fill(n, at, Needs.FILL_RATE * TICK)
@@ -182,16 +208,6 @@ describe("Fights tuning", function()
 			})
 			if mood < Fights.FIGHT_MOOD then
 				return t, nil
-			end
-			left -= TICK
-			if left <= 0 and going then
-				if at then
-					at, left = nil, walk
-					going = Needs.chooseActivity(n, owned, Economy.ACTIVITIES)
-				else
-					local entry = Economy.activity(going)
-					at, left = (entry :: any).need, AT
-				end
 			end
 		end
 		return nil, nil
@@ -213,10 +229,10 @@ describe("Fights tuning", function()
 		expect(angry ~= nil).toBe(true)
 		expect(strayed).toBe(nil)
 	end)
-	it("an unsupervised camper gets angry even with every need served, a supervised one does not", function()
-		local angry = run(ALL_NEEDS, 25, false)
+	it("an unsupervised camper keeps its temper while every need is served, not with one unserved", function()
+		expect((run(ALL_NEEDS, 25, false))).toBe(nil)
+		local angry = run({ messHall = true, hammocks = true }, 25, false)
 		expect(angry ~= nil).toBe(true)
-		expect((run(ALL_NEEDS, 25, true))).toBe(nil)
 	end)
 end)
 
@@ -335,6 +351,7 @@ describe("Fights.canFight and Fights.canWatch", function()
 				"leaving",
 				"fighting",
 				"coolingOff",
+				"asleep",
 				"watching",
 			}
 		do
