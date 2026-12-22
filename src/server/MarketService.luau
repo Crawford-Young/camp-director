@@ -81,8 +81,12 @@ local function processReceipt(receipt: { [string]: any }): Enum.ProductPurchaseD
 		return Enum.ProductPurchaseDecision.NotProcessedYet
 	end
 
-	-- An outfit product grants (and puts on) its outfit, never cash; any other product is the Cash Pack.
+	-- An outfit product grants (and puts on) its outfit, never cash.
 	local outfit = Outfits.get(Outfits.forProduct(productKey))
+	if not outfit and productKey ~= "cashPack" then
+		warn(`[MarketService] nothing grants product {productKey}; add it to processReceipt`)
+		return Enum.ProductPurchaseDecision.NotProcessedYet
+	end
 	inFlight[purchaseId] = true
 	local amount = 0
 	local ok, saved = pcall(function()

@@ -82,7 +82,8 @@ local function cleanLock(value: any): Lock?
 	return nil
 end
 
--- Turns whatever the DataStore returned into a v2 profile (v1 had no outfits: none bought, Classic Green worn), or nil plus "corrupt" / "newer".
+-- Turns whatever the DataStore returned into a v2 profile (v1 had no outfits: none bought, Classic Green worn), or nil
+-- plus "corrupt" / "newer".
 function SaveData.migrate(raw: any, startingCash: number, startingCabins: number): (Profile?, string?)
 	if raw == nil then
 		return SaveData.default(startingCash, startingCabins), nil
@@ -109,9 +110,10 @@ function SaveData.migrate(raw: any, startingCash: number, startingCabins: number
 	profile.counselors = cleanWhole(raw.counselors, 0)
 	profile.activities = cleanStrings(raw.activities)
 	profile.receipts = cleanStrings(raw.receipts)
-	-- Unknown outfit ids (a retired outfit) are dropped; an unknown worn pick goes back to the default.
-	profile.outfits = Outfits.clean(raw.outfits)
-	profile.outfit = if Outfits.get(raw.outfit) then raw.outfit else Outfits.DEFAULT
+	-- Outfit ids this server doesn't know are kept: a player may buy a new outfit with Robux on an updated server, then
+	-- join one still running the old version, whose save must not lose it. Outfits.owned and wearing skip them.
+	profile.outfits = cleanStrings(raw.outfits)
+	profile.outfit = if type(raw.outfit) == "string" then raw.outfit else Outfits.DEFAULT
 	profile.lock = cleanLock(raw.lock)
 	return profile, nil
 end

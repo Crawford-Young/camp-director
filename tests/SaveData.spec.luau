@@ -1,5 +1,6 @@
 --!strict
 local Harness = require("./harness")
+local Outfits = require("../src/shared/Outfits")
 local SaveData = require("../src/shared/SaveData")
 
 local describe, it, expect = Harness.describe, Harness.it, Harness.expect
@@ -232,12 +233,21 @@ describe("SaveData.migrate: outfits", function()
 		expect(p.outfits).toEqual({ "lifeguard", "campChef" })
 		expect(p.outfit).toBe("campChef")
 	end)
-	it("drops unknown, non-string and duplicate outfit ids on load", function()
-		local p = ok({ version = 2, outfits = { "lifeguard", "retired", 5, "lifeguard", "headGold" } })
+	it("drops non-string and duplicate outfit ids on load", function()
+		local p = ok({ version = 2, outfits = { "lifeguard", 5, "lifeguard", "headGold" } })
 		expect(p.outfits).toEqual({ "lifeguard", "headGold" })
 	end)
-	it("puts an unknown or malformed worn pick back to Classic Green", function()
-		for _, bad in { "retired", 5, true, {} } do
+	it(
+		"keeps an outfit bought on a newer server, worn pick included, and dresses in Classic Green meanwhile",
+		function()
+			local p = ok({ version = 2, outfits = { "fromNextUpdate" }, outfit = "fromNextUpdate" })
+			expect(p.outfits).toEqual({ "fromNextUpdate" })
+			expect(p.outfit).toBe("fromNextUpdate")
+			expect(Outfits.wearing(p)).toBe("classicGreen")
+		end
+	)
+	it("puts a malformed worn pick back to Classic Green", function()
+		for _, bad in { 5, true, {} } do
 			expect(ok({ version = 2, outfit = bad }).outfit).toBe("classicGreen")
 		end
 	end)
