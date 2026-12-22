@@ -577,18 +577,18 @@ local function toSpot(siteId: string, spot: Spots.Spot): Plan
 	end
 end
 
--- Sets the camper walking from where it stands, releasing the spot it holds: when it stands on that site's raised
--- floor, first back out the way it walked in (those legs, and the plan's first hop, on the floor where they reach
--- it), then along `plan` from there.
+-- Sets the camper walking from where it stands, releasing the spot it holds: when it stands on a site's raised floor,
+-- whichever site it was heading for, first back out of there by Spots.wayOut (those legs, and the plan's first hop, on
+-- the floor where they reach it), then along `plan` from there.
 local function setOff(camper: Camper, plan: Plan, face: Point?)
 	local here = camper.root.Position
 	local route: { Point } = { { x = here.X, z = here.Z } }
 	local raise: { [number]: Floor } = {}
-	local held, site = camper.spot, camper.spotSite
+	local site = Spots.siteAt(here.X, here.Z)
+	local held = if camper.spotSite == site then camper.spot else nil
 	camper.spot, camper.spotSite = nil, nil
-	-- Only from on the site's floor: a camper still on its way there just lets the spot go.
-	if held and site and Spots.floor(site, here.X, here.Z) then
-		for _, point in Spots.wayOut(held, here.X, here.Z) do
+	if site then
+		for _, point in Spots.wayOut(site, here.X, here.Z, held) do
 			table.insert(route, point)
 		end
 		local siteId: string = site
@@ -1547,6 +1547,12 @@ function CampService.open(player: Player, profile: Profile, persistent: boolean)
 	end
 	updateRoles()
 
+	-- The pass can arrive mid-game: its counselor, and the hire pad it may close, follow at once.
+	player:GetAttributeChangedSignal("HeadCounselor"):Connect(function()
+		if running and running.player == player then
+			refreshStructures(running)
+		end
+	end)
 	player.CharacterAdded:Connect(sendHome)
 	if player.Character then
 		sendHome(player.Character)

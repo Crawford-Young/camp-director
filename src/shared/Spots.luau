@@ -490,9 +490,29 @@ function Spots.doorway(id: string): Point?
 	return table.freeze({ x = x, z = z })
 end
 
--- The points a camper at (x, z) walks back out through from `spot`, or from anywhere on its way in there: the via points
--- it has passed, last first. Empty for a spot walked to straight from the stop.
-function Spots.wayOut(spot: Spot, x: number, z: number): { Point }
+-- The points a camper on the raised floor of site `id` at (x, z) walks back out through. On a waterfront deck they
+-- follow from where it stands alone, whatever it was walking to, and end at the landing; in a walk-in shell they are
+-- the via points of the spot it holds there, last first from the leg it stands by, or just the doorway when it holds
+-- none. Empty where it walks straight off.
+function Spots.wayOut(id: string, x: number, z: number, held: Spot?): { Point }
+	local site = byId[id]
+	if site and site.water then
+		local turns = Waterfront.turns(id, x, z)
+		local back: { Point } = {}
+		for k = #turns, 1, -1 do
+			table.insert(back, turns[k])
+		end
+		local landing = Waterfront.landing(id)
+		if landing then
+			table.insert(back, landing)
+		end
+		return back
+	end
+	if not held then
+		local door = Spots.doorway(id)
+		return if door then { door } else {}
+	end
+	local spot: Spot = held
 	local via = spot.via or {}
 	local passed, nearest = 0, math.huge
 	for k, a in via do
@@ -532,6 +552,16 @@ function Spots.floor(id: string, x: number, z: number): number?
 			if toBox(x, z, q.cx, q.cz, q.sx / 2, q.sz / 2) == 0 then
 				return top
 			end
+		end
+	end
+	return nil
+end
+
+-- The site whose raised floor (Spots.floor) is under (x, z); nil on the terrain.
+function Spots.siteAt(x: number, z: number): string?
+	for _, site in Sites.all() do
+		if Spots.floor(site.id, x, z) then
+			return site.id
 		end
 	end
 	return nil

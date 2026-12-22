@@ -45,7 +45,7 @@ describe("Pacing.DEFAULTS", function()
 			local seconds = 0
 			for _, spot in spots do
 				local back: { Sites.Point } = { { x = spot.x, z = spot.z } }
-				for _, p in Spots.wayOut(spot, spot.x, spot.z) do
+				for _, p in Spots.wayOut(site, spot.x, spot.z, spot) do
 					table.insert(back, p)
 				end
 				local from = back[#back]

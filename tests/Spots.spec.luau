@@ -4,6 +4,7 @@ local Economy = require("../src/shared/Economy")
 local Furniture = require("../src/shared/Furniture")
 local Heightmap = require("../src/shared/Heightmap")
 local Props = require("../src/shared/Props")
+local MissingRules = require("../src/shared/MissingRules")
 local Routes = require("../src/shared/Routes")
 local Scale = require("../src/shared/Scale")
 local Seasons = require("../src/shared/Seasons")
@@ -397,37 +398,116 @@ describe("The walk to a spot", function()
 	end)
 end)
 
+-- Whether the straight hop a -> b touches water where the site's floor is not under it.
+local function wetHop(id: string, a: Sites.Point, b: Sites.Point): boolean
+	for t = 0, 1, 0.01 do
+		local x, z = a.x + (b.x - a.x) * t, a.z + (b.z - a.z) * t
+		if not Spots.floor(id, x, z) and Heightmap.water(x, z) then
+			return true
+		end
+	end
+	return false
+end
+
 describe("Spots.wayOut", function()
 	it("goes back through every via point, last first, from the spot", function()
 		for _, id in { "mess_hall", "waterfront_dock" } do
 			for _, s in Spots.forSite(id) do
 				local via = s.via or {}
-				local back = Spots.wayOut(s, s.x, s.z)
-				expect(#back).toBe(#via)
-				for k, p in back do
-					expect(p).toBe(via[#via + 1 - k])
+				local back = Spots.wayOut(id, s.x, s.z, s)
+				local landing = Waterfront.landing(id)
+				expect(#back).toBe(#via + (if landing then 1 else 0))
+				for k = 1, #via do
+					expect(back[k]).toEqual(via[#via + 1 - k])
+				end
+				if landing then
+					expect(back[#back]).toEqual(landing)
 				end
 			end
 		end
 	end)
 
-	it("skips the via points a camper turned round on the way in has not reached", function()
-		local far: Spots.Spot? = nil
-		for _, s in Spots.forSite("waterfront_dock") do
-			if s.x < -97 and s.z < -80 then
-				far = s
+	it("skips a shell's via points a camper turned round on the way in has not reached", function()
+		local long: Spots.Spot? = nil
+		for _, s in Spots.forSite("mess_hall") do
+			if s.via and #s.via == 2 then
+				long = s
 			end
 		end
-		local via = assert(assert(far).via)
-		expect(#via).toBe(3)
-		-- Half way along the crossbar, then half way down the outer arm.
-		expect(Spots.wayOut(assert(far), -80, via[1].z)).toEqual({ via[1] })
-		expect(Spots.wayOut(assert(far), via[2].x, -70)).toEqual({ via[2], via[1] })
+		local s = assert(long)
+		local via = assert(s.via)
+		local mx, mz = (via[1].x + via[2].x) / 2, (via[1].z + via[2].z) / 2
+		expect(Spots.wayOut("mess_hall", mx, mz, s)).toEqual({ via[1] })
 	end)
 
-	it("is empty for a spot walked to straight from the stop", function()
-		local s = Spots.forSite("soccer_pitch")[1]
-		expect(Spots.wayOut(s, s.x, s.z)).toEqual({})
+	it("leaves a shell by its doorway for a camper holding no spot there", function()
+		local s = Spots.forSite("mess_hall")[1]
+		local back = Spots.wayOut("mess_hall", s.x, s.z)
+		expect(#back).toBe(1)
+		expect(back[1]).toEqual(assert(Spots.doorway("mess_hall")))
+	end)
+
+	it("stays dry from anywhere on the swim dock, whatever the camper was walking to", function()
+		-- Leaving for the cars, for the soccer pitch, and straying to each hideout.
+		local id = "waterfront_dock"
+		local car, pitch = Sites.CAR_QUEUE[1], Spots.forSite("soccer_pitch")[1]
+		-- The first hop from the landing of each.
+		local landing = assert(Waterfront.landing(id))
+		local hops = {
+			Routes.path(landing.x, landing.z, car.x, car.z)[2],
+			Routes.path(landing.x, landing.z, pitch.x, pitch.z, "soccer_pitch")[2],
+		}
+		for _, hideout in MissingRules.hideouts() do
+			table.insert(hops, MissingRules.walkOut(landing.x, landing.z, hideout)[2])
+		end
+		for _, p in hops do
+			expect(wetHop(id, landing, p)).toBe(false)
+		end
+		local bad, seen = {}, 0
+		for x = -112, -42, 2 do
+			for z = -90, -20, 2 do
+				if Spots.floor(id, x, z) then
+					seen += 1
+					local at = { x = x, z = z }
+					local last: Sites.Point = at
+					for _, p in Spots.wayOut(id, x, z) do
+						if wetHop(id, last, p) then
+							table.insert(bad, `({x}, {z}) wet on the way out`)
+						end
+						last = p
+					end
+					expect(last).toEqual(landing)
+				end
+			end
+		end
+		expect(seen > 300).toBe(true)
+		expect(bad).toEqual({})
+	end)
+
+	it("takes no detour to a lane it already stands on, give or take half a stud", function()
+		local id = "waterfront_dock"
+		expect(#Spots.wayOut(id, -100, -52.1)).toBe(2) -- on the crossbar: the gangway turn and the landing
+		expect(#Spots.wayOut(id, -104.4, -80)).toBe(3) -- on the outer arm: the crossbar's corner first
+		expect(#Spots.wayOut(id, -100, -80)).toBe(4) -- off its lane: across to it first
+	end)
+
+	it("is empty where a camper walks straight off", function()
+		local s = Spots.forSite("stargazing")[1]
+		expect(Spots.wayOut("stargazing", s.x, s.z, s)).toEqual({})
+		expect(Spots.wayOut("stargazing", s.x, s.z)).toEqual({})
+	end)
+end)
+
+describe("Spots.siteAt", function()
+	it("names the site whose raised floor is underfoot", function()
+		for _, id in { "mess_hall", "waterfront_dock", "stargazing" } do
+			local s = Spots.forSite(id)[1]
+			expect(Spots.siteAt(s.x, s.z)).toBe(id)
+		end
+	end)
+	it("is nil on the terrain", function()
+		expect(Spots.siteAt(byId.soccer_pitch.x, byId.soccer_pitch.z)).toBe(nil)
+		expect(Spots.siteAt(0, 0)).toBe(nil)
 	end)
 end)
 
