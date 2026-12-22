@@ -9,7 +9,32 @@ mkdir -p "$dest"
 dest="$(cd "$dest" && pwd)"
 cd "$(dirname "$0")/.."
 
-sed -nE 's/^[[:space:]]*([A-Za-z0-9_-]+)[[:space:]]*=[[:space:]]*"([^/"]+)\/([^@"]+)@([^"]+)".*/\1 \2 \3 \4/p' rokit.toml |
+# `tool owner repo version` for each pin in rokit.toml's [tools] table (`name = "owner/repo@version"`, either
+# quote). Other tables are skipped; any other line in [tools] is an error, so no tool goes missing silently.
+rokit_pins() {
+	local line table="" header pin blank
+	header='^[[:space:]]*(\[+[^]]*\]+)'
+	pin="^[[:space:]]*([A-Za-z0-9_-]+)[[:space:]]*=[[:space:]]*([\"'])([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)@([A-Za-z0-9_.+-]+)([\"'])[[:space:]]*(#.*)?$"
+	blank='^[[:space:]]*(#.*)?$'
+	while IFS= read -r line || [ -n "$line" ]; do
+		line="${line%$'\r'}"
+		if [[ $line =~ $header ]]; then
+			table="${BASH_REMATCH[1]//[[:space:]]/}"
+		elif [ "$table" != "[tools]" ] || [[ $line =~ $blank ]]; then
+			continue
+		elif [[ $line =~ $pin ]] && [ "${BASH_REMATCH[2]}" = "${BASH_REMATCH[6]}" ]; then
+			echo "${BASH_REMATCH[1]} ${BASH_REMATCH[3]} ${BASH_REMATCH[4]} ${BASH_REMATCH[5]}"
+		else
+			echo "unreadable [tools] line in $1: $line" >&2
+			return 1
+		fi
+	done <"$1"
+}
+
+pins="$(rokit_pins rokit.toml)"
+[ -n "$pins" ] || { echo "no [tools] pins in rokit.toml" >&2; exit 1; }
+
+echo "$pins" |
 	while read -r tool owner name version; do
 		tmp="$(mktemp -d)"
 		got=""
