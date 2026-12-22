@@ -54,7 +54,7 @@ local SHELL_MARGIN = 4
 local PAD_STANDOFF = 4
 local OPEN_CORNER = { 4, 5 }
 -- The owned-structure band over a door, between the door's top and the ceiling.
-local BAND_HEIGHT = 1.5
+local BAND_HEIGHT = 0.7
 local BAND_DEPTH = 0.2
 local BANNER_POLE = 10
 -- How long a counselor stands at each stop of its beat (Shared.Patrol).
@@ -799,13 +799,13 @@ local function doorBand(folder: Instance, site: Site, shell: Scale.Building, col
 	local fx, fz = doorFacing(site)
 	local face = shell.depth / 2 + Scale.WALL + BAND_DEPTH / 2
 	local x, z = site.x + fx * face, site.z + fz * face
-	-- The shell's floor is its site's flat pad; the band sits midway between the door's top and the ceiling.
-	local y = CampBuilder.ground(site).Y + (door.height + shell.ceiling) / 2
+	-- The shell's floor is its site's flat pad; the band sits just above the door head under the porch roof.
+	local y = CampBuilder.ground(site).Y + door.height + 0.55
 	CampBuilder.part({
 		size = Vector3.new(door.width + 2, BAND_HEIGHT, BAND_DEPTH),
 		cframe = CFrame.lookAt(Vector3.new(x, y, z), Vector3.new(x + fx, y, z + fz)),
 		color = color,
-		material = Enum.Material.Neon,
+		material = Enum.Material.SmoothPlastic,
 		collide = false,
 		name = "DoorBand",
 	}, folder)
@@ -845,7 +845,9 @@ local function openBanner(folder: Instance, site: Site, color: Color3, lit: bool
 		}, folder)
 		local light = Instance.new("PointLight")
 		light.Color = flame.Color
-		light.Range = 20
+		light.Range = 40
+		light.Brightness = 2.6
+		light.Shadows = false
 		light.Parent = flame
 	end
 end

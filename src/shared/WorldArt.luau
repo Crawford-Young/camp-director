@@ -32,6 +32,29 @@ WorldArt.PROPS = table.freeze({
 	campfire = prop(96026876603370, 7.9, 6, 7.8, 1.1),
 }) :: { [string]: PropArt }
 
+export type MeshArt = {
+	meshId: number,
+	textureId: number,
+	size: { x: number, y: number, z: number },
+	scale: number,
+}
+local function mesh(meshId: number, textureId: number, x: number, y: number, z: number, scale: number): MeshArt
+	return table.freeze({
+		meshId = meshId,
+		textureId = textureId,
+		size = table.freeze({ x = x, y = y, z = z }),
+		scale = scale,
+	})
+end
+-- Generated single-MeshPart assets loaded with InsertService:CreateMeshPartAsync (Art.mesh): mesh + texture ids,
+-- as-generated bounding box (car front faces -Z; waterBlob long axis lies along X, turned 90 degrees onto Z).
+WorldArt.VEHICLES = table.freeze({
+	arrivalCar = mesh(137809406706963, 90275684853871, 5.09, 6.0, 9.96, 1.6), -- ~8.1 x 9.6 x 15.9
+}) :: { [string]: MeshArt }
+WorldArt.WATERFRONT = table.freeze({
+	waterBlob = mesh(78715907969321, 80407092233296, 11.65, 5.0, 8.71, 1.0),
+}) :: { [string]: MeshArt }
+
 WorldArt.SUBJECTS = {
 	trees = {
 		"Short bushy fir tree, wide at the base, bright green needles and a stubby brown trunk",
@@ -41,6 +64,12 @@ WorldArt.SUBJECTS = {
 	furniture = {
 		picnicTable = "Picnic-style wooden mess hall table with a bench attached along each long side",
 		bunk = "Log double bunk bed with a ladder, two mattresses",
+	},
+	vehicles = {
+		arrivalCar = "Chunky stylized low-poly warm-blue family camp station wagon SUV with wood side trim panels and roof rack carrying colorful duffel bags",
+	},
+	waterfront = {
+		waterBlob = "Chunky rounded low-poly red and golden-yellow inflatable lake launch pillow air cushion with welded seams and corner D-rings, isolated dry prop",
 	},
 }
 
