@@ -870,17 +870,6 @@ end
 
 local fightsFolder: Folder
 
--- Whatever stops a camper's walk to fight: anything but walking somewhere of its own.
-local BUSY: { [CamperState]: boolean } = {
-	arriving = true,
-	returning = true,
-	straying = true,
-	missing = true,
-	leaving = true,
-	fighting = true,
-	coolingOff = true,
-}
-
 local function setFightState(camper: Camper, state: Fights.FightState?)
 	camper.model:SetAttribute("FightState", state)
 end
@@ -1047,7 +1036,7 @@ end
 local function gather(camp: Camp, fight: Fight)
 	local room = WATCHERS_PER_FIGHT
 	for _, watcher in fight.watchers do
-		if watcher.watches == fight then
+		if watcher.watches == fight and watcher.state == "watching" then
 			room -= 1
 		end
 	end
@@ -1056,7 +1045,7 @@ local function gather(camp: Camp, fight: Fight)
 	end
 	local near: { { camper: Camper, d: number } } = {}
 	for _, camper in camp.campers do
-		if (camper.state == "idle" or camper.state == "walking") and not camper.watches then
+		if Fights.canWatch(camper.state) and not camper.watches then
 			local p = camper.root.Position
 			local d = (p.X - fight.x) ^ 2 + (p.Z - fight.z) ^ 2
 			if d <= Fights.WATCH_RADIUS ^ 2 then
@@ -1111,12 +1100,12 @@ local function sendCounselor(camp: Camp, fight: Fight)
 		fight.counselor = best
 		local site = Spots.siteAt(fight.x, fight.z)
 		if site then
-			local spot = Spots.beside(site, fight.x, fight.z, Fights.GATHER_RING)
+			local spot = Spots.beside(site, fight.x, fight.z, Fights.GATHER_RING, Fights.COUNSELOR_RANGE)
 			setOff(best, toSpot(site, spot), { x = fight.x - spot.x, z = fight.z - spot.z })
 			best.spot, best.spotSite = spot, site
 		else
 			local p = best.root.Position
-			local gx, gz = Fights.gatherAt(fight.x, fight.z, p.X, p.Z)
+			local gx, gz = Spots.openBeside(fight.x, fight.z, p.X, p.Z, Fights.GATHER_RING)
 			setOff(best, network({ x = gx, z = gz }), { x = fight.x - gx, z = fight.z - gz })
 		end
 	end
@@ -1202,7 +1191,7 @@ local function pairUp(camp: Camp)
 		local p = camper.root.Position
 		table.insert(
 			records,
-			{ id = camper.id, x = p.X, z = p.Z, mood = camper.mood, busy = BUSY[camper.state] == true }
+			{ id = camper.id, x = p.X, z = p.Z, mood = camper.mood, busy = not Fights.canFight(camper.state) }
 		)
 		byId[camper.id] = camper
 	end

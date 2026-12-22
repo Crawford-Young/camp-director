@@ -567,34 +567,53 @@ function Spots.siteAt(x: number, z: number): string?
 	return nil
 end
 
--- The site's standing spot nearest (x, z) but at least `gap` from it (the nearest of all when none is that far): where
--- a counselor stands by a fight on a raised floor.
-function Spots.beside(id: string, x: number, z: number, gap: number): Spot
+-- Where a counselor stands by a fight at (x, z) on the site's raised floor: the nearest standing spot from `gap` to
+-- `reach` off, else (a lodge's beds stand in far apart groups) the one whose distance is closest to `gap`.
+function Spots.beside(id: string, x: number, z: number, gap: number, reach: number): Spot
 	local best: Spot?, bestD = nil, math.huge
-	local close: Spot?, closeD = nil, math.huge
+	local other: Spot?, otherOff = nil, math.huge
 	for _, spot in Spots.forSite(id) do
 		local d = dist(x, z, spot.x, spot.z)
-		if d >= gap and d < bestD then
+		if d >= gap and d <= reach and d < bestD then
 			best, bestD = spot, d
 		end
-		if d < closeD then
-			close, closeD = spot, d
+		if math.abs(d - gap) < otherOff then
+			other, otherOff = spot, math.abs(d - gap)
 		end
 	end
-	return assert(best or close, `{id} has no standing spots`)
+	return assert(best or other, `{id} has no standing spots`)
 end
+
+-- Sides of a fight Spots.openBeside tries.
+local OPEN_SIDES = 12
 
 -- Whether the straight walk from (ax, az) to (bx, bz) stays on open ground: dry, and off every raised floor (a deck, a
 -- walk-in shell).
 function Spots.openHop(ax: number, az: number, bx: number, bz: number): boolean
-	local steps = math.max(1, math.ceil(dist(ax, az, bx, bz)))
-	for k = 0, steps do
-		local x, z = ax + (bx - ax) * k / steps, az + (bz - az) * k / steps
+	local studs = math.max(1, math.ceil(dist(ax, az, bx, bz)))
+	for k = 0, studs do
+		local x, z = ax + (bx - ax) * k / studs, az + (bz - az) * k / studs
 		if Heightmap.water(x, z) or Spots.siteAt(x, z) then
 			return false
 		end
 	end
 	return true
+end
+
+-- Where a counselor coming from (ax, az) stands by a fight at (x, z) on open ground: `gap` off on its own side, or the
+-- nearest way round from there with open ground in between. The fight's own point when no side has any.
+function Spots.openBeside(x: number, z: number, ax: number, az: number, gap: number): (number, number)
+	local own = math.atan2(az - z, ax - x)
+	for k = 0, OPEN_SIDES do
+		-- 0, 1, -1, 2, -2, ... steps round from its own side.
+		local turn = if k % 2 == 1 then (k + 1) / 2 else -k / 2
+		local angle = own + turn * 2 * math.pi / OPEN_SIDES
+		local bx, bz = x + math.cos(angle) * gap, z + math.sin(angle) * gap
+		if Spots.openHop(bx, bz, x, z) then
+			return bx, bz
+		end
+	end
+	return x, z
 end
 
 return table.freeze(Spots)

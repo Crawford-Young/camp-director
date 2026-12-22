@@ -580,9 +580,11 @@ local function refreshRoster(folder: Instance?)
 		local feeling = Fights.label(if type(mood) == "number" then mood else Fights.START, fightState)
 		local row = text(rows, 20, 15, if missing then 0 elseif fighting then 1 else 2)
 		row.TextColor3 = if missing or fighting then RED else INK
-		row.Text = `{if missing or fighting then "! " else ""}{camper.Name}: {if type(status) == "string"
+		-- The mood comes before the status: the row is cut off at the end, and a status can be longer than it.
+		row.Text = `{if missing or fighting then "! " else ""}{camper.Name} ({feeling}): {if type(status)
+				== "string"
 			then status
-			else ""}  ·  {feeling}`
+			else ""}`
 		row.TextTruncate = Enum.TextTruncate.AtEnd
 	end
 end

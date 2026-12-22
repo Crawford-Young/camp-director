@@ -320,12 +320,46 @@ describe("Fights.penalty", function()
 	end)
 end)
 
+describe("Fights.canFight and Fights.canWatch", function()
+	it("draws in only campers out and about, and lets one at an activity finish before it watches", function()
+		local fight, watch = {}, {}
+		for _, state in
+			{
+				"arriving",
+				"walking",
+				"activity",
+				"idle",
+				"returning",
+				"straying",
+				"missing",
+				"leaving",
+				"fighting",
+				"coolingOff",
+				"watching",
+			}
+		do
+			if Fights.canFight(state) then
+				table.insert(fight, state)
+			end
+			if Fights.canWatch(state) then
+				table.insert(watch, state)
+			end
+		end
+		expect(fight).toEqual({ "walking", "activity", "idle", "watching" })
+		expect(watch).toEqual({ "walking", "idle" })
+	end)
+end)
+
 describe("Fights.stormer", function()
 	it("is the camper with the lower mood", function()
 		expect(Fights.stormer({ id = "1", mood = 0.3 }, { id = "2", mood = 0.1 })).toBe("2")
 	end)
 	it("breaks a tie by the lowest id", function()
 		expect(Fights.stormer({ id = "10", mood = 0.2 }, { id = "9", mood = 0.2 })).toBe("9")
+	end)
+	it("compares ids as text when either is not a number", function()
+		expect(Fights.stormer({ id = "b", mood = 0.2 }, { id = "a", mood = 0.2 })).toBe("a")
+		expect(Fights.stormer({ id = "x", mood = 0.2 }, { id = "9", mood = 0.2 })).toBe("9")
 	end)
 end)
 

@@ -513,34 +513,78 @@ describe("Spots.siteAt", function()
 end)
 
 describe("Spots.beside", function()
-	it("is within a counselor's reach of a fight at any spot on a raised floor, and out of its way", function()
-		local far = {}
-		local all = {}
-		for _, activity in Economy.ACTIVITIES do
-			all[activity.id] = true
-		end
-		for id in Seasons.visitable(all) do
-			local site = assert(Sites.activitySite(id))
-			for _, s in Spots.forSite(site) do
-				if Spots.siteAt(s.x, s.z) == site then
-					local by = Spots.beside(site, s.x, s.z, Fights.GATHER_RING)
-					local d = math.sqrt((by.x - s.x) ^ 2 + (by.z - s.z) ^ 2)
-					if d < Fights.GATHER_RING or d > Fights.COUNSELOR_RANGE then
-						table.insert(far, `{site} ({s.x}, {s.z}): {d}`)
+	it("is within a counselor's reach of a fight between any two spots on any raised floor", function()
+		local far, floors = {}, 0
+		for _, site in Sites.all() do
+			local spots = Spots.forSite(site.id)
+			for _, a in spots do
+				for _, b in spots do
+					local x, z = (a.x + b.x) / 2, (a.z + b.z) / 2
+					local near = (a.x - b.x) ^ 2 + (a.z - b.z) ^ 2 <= Fights.FIGHT_RANGE ^ 2
+					if near and Spots.siteAt(x, z) == site.id then
+						floors += 1
+						local by = Spots.beside(site.id, x, z, Fights.GATHER_RING, Fights.COUNSELOR_RANGE)
+						if (by.x - x) ^ 2 + (by.z - z) ^ 2 > Fights.COUNSELOR_RANGE ^ 2 then
+							table.insert(far, `{site.id} ({x}, {z})`)
+						end
 					end
 				end
 			end
 		end
+		expect(floors > 0).toBe(true)
 		expect(far).toEqual({})
 	end)
-	it("is the nearest spot that far off, and the nearest of all when none is", function()
+	it("is the nearest spot from gap to reach off", function()
 		local s = Spots.forSite("waterfront_dock")[1]
-		local by = Spots.beside("waterfront_dock", s.x, s.z, 6)
+		local by = Spots.beside("waterfront_dock", s.x, s.z, 6, 16)
+		local byD = math.sqrt((by.x - s.x) ^ 2 + (by.z - s.z) ^ 2)
+		expect(byD >= 6 and byD <= 16).toBe(true)
 		for _, other in Spots.forSite("waterfront_dock") do
 			local d = math.sqrt((other.x - s.x) ^ 2 + (other.z - s.z) ^ 2)
-			expect(d < 6 or d >= math.sqrt((by.x - s.x) ^ 2 + (by.z - s.z) ^ 2)).toBe(true)
+			expect(d < 6 or d >= byD).toBe(true)
 		end
-		expect(Spots.beside("waterfront_dock", s.x, s.z, 1000)).toBe(s)
+	end)
+	it("is the spot closest to gap off when none is from gap to reach", function()
+		-- The lodge's spots stand 3 or so and 17 or more apart: none is 6 to 16 off.
+		local s = Spots.forSite("lodge_1")[1]
+		local by = Spots.beside("lodge_1", s.x, s.z, Fights.GATHER_RING, Fights.COUNSELOR_RANGE)
+		local byD = math.sqrt((by.x - s.x) ^ 2 + (by.z - s.z) ^ 2)
+		expect(byD < Fights.GATHER_RING).toBe(true)
+		for _, other in Spots.forSite("lodge_1") do
+			local d = math.sqrt((other.x - s.x) ^ 2 + (other.z - s.z) ^ 2)
+			expect(math.abs(d - Fights.GATHER_RING) >= math.abs(byD - Fights.GATHER_RING)).toBe(true)
+		end
+	end)
+	it("throws for a site with no standing spots", function()
+		expect(function()
+			Spots.beside("nowhere", 0, 0, 6, 16)
+		end).toThrow()
+	end)
+end)
+
+describe("Spots.openBeside", function()
+	it("is gap off on the side the counselor comes from, over open ground", function()
+		local at = byId.soccer_pitch
+		local x, z = Spots.openBeside(at.x, at.z, at.x, at.z + 50, 6)
+		expect(x).toBeCloseTo(at.x)
+		expect(z).toBeCloseTo(at.z + 6)
+	end)
+	it("goes round to dry ground from a side that is water or a floor", function()
+		local office = byId.camp_office
+		-- Just outside the office's east wall, coming from its far side.
+		local wx = office.x
+		while Spots.siteAt(wx, office.z) do
+			wx += 0.5
+		end
+		local x, z = Spots.openBeside(wx + 1, office.z, office.x - 40, office.z, 6)
+		expect(Spots.siteAt(x, z)).toBe(nil)
+		expect(Spots.openHop(x, z, wx + 1, office.z)).toBe(true)
+		expect(math.sqrt((x - wx - 1) ^ 2 + (z - office.z) ^ 2)).toBeCloseTo(6)
+	end)
+	it("is the fight's own point when no side is open", function()
+		local x, z = Spots.openBeside(-85, -70, 0, 0, 6)
+		expect(x).toBe(-85)
+		expect(z).toBe(-70)
 	end)
 end)
 
