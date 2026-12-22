@@ -15,7 +15,7 @@ local Seasons = require("./Seasons")
 
 export type Options = {
 	tick: number?, -- seconds per step: CampService's TICK
-	staySeconds: number?, -- how long a camper stays: the mean of CampService's STAY_SECONDS (150 to 240)
+	staySeconds: number?, -- how long a camper stays: the mean of CampService's STAY_SECONDS (540 to 900)
 	walkOutSeconds: number?, -- how long a leaving camper still holds its bed: the mean walk from an activity to the cars
 	happiness: number?, -- the campers' mean happiness, 0 to 1: assumed
 	cash2x: boolean?, -- the 2x Cash game pass
@@ -37,7 +37,7 @@ local Pacing = {}
 
 Pacing.DEFAULTS = table.freeze({
 	tick = 0.5,
-	staySeconds = 195,
+	staySeconds = 720,
 	walkOutSeconds = 45,
 	happiness = 0.75,
 	cash2x = false,

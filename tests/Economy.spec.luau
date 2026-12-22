@@ -23,7 +23,7 @@ describe("Economy.DEFAULT", function()
 		expect(config.counselorSupervises).toBe(3)
 		expect(config.baseFee).toBe(5)
 		expect(config.feePerStar).toBe(1)
-		expect(config.tuitionPerSecond).toBe(0.5)
+		expect(config.tuitionPerSecond).toBe(0.47)
 		expect(config.tuitionPerStar).toBe(0.2)
 		expect(config.rebirthBaseCost).toBe(2_800)
 		expect(config.rebirthGrowth).toBe(2.5)
@@ -281,19 +281,19 @@ end)
 
 describe("Economy.tuitionPerSecond", function()
 	it("pays tuitionPerSecond per present camper at 0 stars", function()
-		-- 0.5 * 4 = 2
-		expect(Economy.tuitionPerSecond(config, 4, 0, 1)).toBeCloseTo(2)
+		-- 0.47 * 4 = 1.88
+		expect(Economy.tuitionPerSecond(config, 4, 0, 1)).toBeCloseTo(1.88)
 	end)
 	it("is zero with nobody present", function()
 		expect(Economy.tuitionPerSecond(config, 0, 3, 1)).toBeCloseTo(0)
 	end)
 	it("scales with stars", function()
-		-- 0.5 * 10 * (1 + 0.2 * 2) = 7
-		expect(Economy.tuitionPerSecond(config, 10, 2, 1)).toBeCloseTo(7)
+		-- 0.47 * 10 * (1 + 0.2 * 2) = 6.58
+		expect(Economy.tuitionPerSecond(config, 10, 2, 1)).toBeCloseTo(6.58)
 	end)
 	it("scales with the multiplier", function()
-		-- 0.5 * 4 * (1 + 0.2 * 5) * 2 = 8
-		expect(Economy.tuitionPerSecond(config, 4, 5, 2)).toBeCloseTo(8)
+		-- 0.47 * 4 * (1 + 0.2 * 5) * 2 = 7.52
+		expect(Economy.tuitionPerSecond(config, 4, 5, 2)).toBeCloseTo(7.52)
 	end)
 	it("rejects bad present, stars and multiplier", function()
 		expect(function()
@@ -313,8 +313,8 @@ end)
 
 describe("Economy.incomePerMinute", function()
 	it("is tuitionPerSecond times 60", function()
-		-- 7 * 60 = 420
-		expect(Economy.incomePerMinute(config, 10, 2, 1)).toBeCloseTo(420)
+		-- 6.58 * 60 = 394.8
+		expect(Economy.incomePerMinute(config, 10, 2, 1)).toBeCloseTo(394.8)
 	end)
 	it("rejects bad arguments like tuitionPerSecond", function()
 		expect(function()
