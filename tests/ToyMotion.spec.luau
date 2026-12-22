@@ -11,6 +11,8 @@ local describe, it, expect = Harness.describe, Harness.it, Harness.expect
 local config = ToyMotion.DEFAULT
 local W = Heightmap.LAKE_WATER_Y
 local DT = 1 / 240
+local MIN_DEPTH = 8 -- least water column at every entry, as Waterfront's spec holds them
+local CHUTE_SLAB = 0.5 -- the chute floor CampBuilder centres on CHUTE's line
 local EPS = 1e-6
 local SITES = { waterfront_dock = 1, high_dive = 3, water_blob = 1, waterslide = 1 }
 
@@ -68,13 +70,24 @@ local function apex(m: ToyMotion.Motion): number
 	return best
 end
 
-local function slideTime(): number
+local function slideTime(cfg: ToyMotion.Config?): number
 	local pts = Waterfront.CHUTE.points
 	local len = 0
 	for i = 2, #pts do
 		len += dist(pts[i - 1], pts[i])
 	end
-	return len / config.slideSpeed
+	return len / (cfg or config).slideSpeed
+end
+
+-- Every whole DT step of a motion's jump: all of a dive or launch, and the slide's fall off the lip.
+local function jumpSamples(m: ToyMotion.Motion): { Waterfront.Point3 }
+	local from = if m.site == "waterslide" then slideTime() else 0
+	local out = {}
+	for i = 0, math.floor((ToyMotion.duration(config, m) - from) / DT) do
+		table.insert(out, at(m, from + i * DT))
+	end
+	expect(#out > 10).toBe(true)
+	return out
 end
 
 local function startsAt(m: ToyMotion.Motion, x: number, y: number, z: number)
@@ -131,14 +144,18 @@ describe("ToyMotion starts on the toy", function()
 
 	it("starts the slide at the top of the chute", function()
 		local p = Waterfront.CHUTE.points[1]
-		startsAt(ToyMotion.BY_SITE.waterslide[1], p.x, p.y, p.z)
+		startsAt(ToyMotion.BY_SITE.waterslide[1], p.x, p.y + config.floorLift, p.z)
 	end)
 end)
 
 describe("ToyMotion path", function()
 	it("never jumps: each step is within the top speed", function()
 		-- The fastest thing here: the highest dive's fall, plus the slide's speed for the sideways part.
-		local top = math.sqrt(2 * config.gravity * (30 + config.diveRise + config.dip)) + config.slideSpeed
+		local highest = 0
+		for _, b in named("Board") do
+			highest = math.max(highest, b.cy + b.sy / 2 - W)
+		end
+		local top = math.sqrt(2 * config.gravity * (highest + config.diveRise + config.dip)) + config.slideSpeed
 		for _, m in all() do
 			local pts = samples(m)
 			for i = 2, #pts do
@@ -150,7 +167,6 @@ describe("ToyMotion path", function()
 	end)
 
 	it("ends at its entry, just under the surface, in water deep enough", function()
-		expect(config.minDepth >= 8).toBe(true)
 		expect(config.dip > 0 and config.dip <= 3).toBe(true)
 		for _, m in all() do
 			local e = entry(m.name)
@@ -160,7 +176,7 @@ describe("ToyMotion path", function()
 			local surface = Heightmap.water(p.x, p.z)
 			assert(surface, `{m.name} ends on dry land`)
 			expect(p.y).toBeCloseTo(surface - config.dip)
-			expect(surface - Heightmap.height(p.x, p.z) >= config.minDepth).toBe(true)
+			expect(surface - Heightmap.height(p.x, p.z) >= MIN_DEPTH).toBe(true)
 		end
 	end)
 
@@ -184,15 +200,29 @@ describe("ToyMotion path", function()
 		end
 	end)
 
-	it("jumps up and then falls under the one gravity number", function()
+	it("leaves a dive or launch upwards", function()
 		for _, m in all() do
 			if m.site ~= "waterslide" then
-				local pts = samples(m)
-				expect(pts[2].y > pts[1].y).toBe(true)
-				-- The last sample is clamped to the end, so its step is shorter.
-				for i = 3, #pts - 1 do
-					expect(pts[i].y - 2 * pts[i - 1].y + pts[i - 2].y).toBeCloseTo(-config.gravity * DT * DT)
-				end
+				expect(at(m, DT).y > at(m, 0).y).toBe(true)
+			end
+		end
+	end)
+
+	it("falls under the one gravity number in every jump, the slide's drop too", function()
+		for _, m in all() do
+			local pts = jumpSamples(m)
+			for i = 3, #pts do
+				expect(pts[i].y - 2 * pts[i - 1].y + pts[i - 2].y).toBeCloseTo(-config.gravity * DT * DT)
+			end
+		end
+	end)
+
+	it("keeps one horizontal velocity through every jump", function()
+		for _, m in all() do
+			local pts = jumpSamples(m)
+			for i = 3, #pts do
+				expect(pts[i].x - 2 * pts[i - 1].x + pts[i - 2].x).toBeCloseTo(0)
+				expect(pts[i].z - 2 * pts[i - 1].z + pts[i - 2].z).toBeCloseTo(0)
 			end
 		end
 	end)
@@ -212,10 +242,32 @@ describe("ToyMotion path", function()
 			for u = 0, 1, 0.05 do
 				local p = at(m, (travelled + u * len) / config.slideSpeed)
 				local want = { x = a.x + (b.x - a.x) * u, y = a.y + (b.y - a.y) * u, z = a.z + (b.z - a.z) * u }
+				want.y += config.floorLift
 				expect(dist(p, want) < 1e-3).toBe(true)
 			end
 			travelled += len
 		end
+	end)
+
+	it("rides on top of the chute's floor slab, not inside it", function()
+		local pts = Waterfront.CHUTE.points
+		for i = 2, #pts do
+			local a, b = pts[i - 1], pts[i]
+			local run = math.sqrt((b.x - a.x) ^ 2 + (b.z - a.z) ^ 2)
+			-- Half the slab's thickness, measured straight up through a sloping slab.
+			local top = CHUTE_SLAB / 2 * dist(a, b) / run
+			expect(config.floorLift >= top and config.floorLift <= top + 0.05).toBe(true)
+		end
+	end)
+
+	it("leaves the chute's lip with the vertical speed it had on it", function()
+		local m = ToyMotion.BY_SITE.waterslide[1]
+		local t = slideTime()
+		local before = (at(m, t).y - at(m, t - DT).y) / DT
+		local after = (at(m, t + DT).y - at(m, t).y) / DT
+		expect(before < -1).toBe(true)
+		-- One step of gravity apart, no more.
+		expect(math.abs(after - before) <= config.gravity * DT).toBe(true)
 	end)
 
 	it("drops off the chute's end, never rising", function()
@@ -228,6 +280,44 @@ describe("ToyMotion path", function()
 			last, t = p, t + DT
 		end
 		expect(ToyMotion.duration(config, m) - slideTime() < 1).toBe(true)
+	end)
+end)
+
+describe("ToyMotion config", function()
+	it("takes every height, speed and time from the config passed in", function()
+		local odd: ToyMotion.Config = table.freeze({
+			gravity = 100,
+			diveRise = 6,
+			blobRise = 20,
+			slideSpeed = 20,
+			dip = 3,
+			floorLift = 1,
+		})
+		local g = odd.gravity
+		local pts = Waterfront.CHUTE.points
+		for _, m in all() do
+			local start = ToyMotion.position(odd, m, 0)
+			local d = ToyMotion.duration(odd, m)
+			local finish = ToyMotion.position(odd, m, d)
+			expect(finish.y).toBeCloseTo(W - odd.dip)
+			local rise, want = 0, 0
+			if m.kind == "slide" then
+				local a, b = pts[#pts - 1], pts[#pts]
+				local down = odd.slideSpeed * (a.y - b.y) / dist(a, b)
+				local fall = b.y + odd.floorLift - finish.y
+				want = slideTime(odd) + (math.sqrt(down ^ 2 + 2 * g * fall) - down) / g
+				expect(start.y).toBeCloseTo(pts[1].y + odd.floorLift)
+			else
+				rise = if m.kind == "blob" then odd.blobRise else odd.diveRise
+				want = math.sqrt(2 * rise / g) + math.sqrt(2 * (start.y + rise - finish.y) / g)
+			end
+			expect(d).toBeCloseTo(want)
+			local best = -math.huge
+			for i = 0, 1000 do
+				best = math.max(best, ToyMotion.position(odd, m, d * i / 1000).y)
+			end
+			expect(best).toBeCloseTo(start.y + rise, 0.01)
+		end
 	end)
 end)
 
