@@ -50,7 +50,7 @@ Pacing.DEFAULTS = table.freeze({
 
 -- { beds, seconds a bed is held }: the mean of the simulated camp day at 4.25 stars. Every arrival and every ride home
 -- share the drop-off's one stop, so the bigger the camp the longer a car waits its turn.
-local HELD = table.freeze({ { 0, Pacing.DEFAULTS.bedHeldSeconds }, { 24, 58 }, { 48, 67 }, { 88, 122 } })
+local HELD = table.freeze({ { 0, Pacing.DEFAULTS.bedHeldSeconds }, { 24, 54 }, { 48, 55 }, { 88, 65 } })
 
 -- How long a bed earns nothing between two campers in a camp of `beds`, on the straight lines between HELD's sizes.
 function Pacing.bedHeld(beds: number): number

@@ -4,6 +4,7 @@ local ArrivalQueue = require("../src/shared/ArrivalQueue")
 local CampDay = require("../src/shared/CampDay")
 local Cars = require("../src/shared/Cars")
 local Decor = require("../src/shared/Decor")
+local Economy = require("../src/shared/Economy")
 local Paths = require("../src/shared/Paths")
 local Rating = require("../src/shared/Rating")
 local Sites = require("../src/shared/Sites")
@@ -270,15 +271,17 @@ describe("Cars.step", function()
 		expect(#traffic.cars).toBe(0)
 	end)
 
-	it("calls one ride for each camper at the kerb", function()
-		local traffic = Cars.new()
-		run(traffic, 5, 2)
-		expect(#traffic.cars).toBe(2)
-		for _, car in traffic.cars do
-			expect(car.lane).toBe("rides")
-			expect(car.phase).toBe("in")
+	it("calls one ride for every SEATS campers at the kerb", function()
+		for _, case in { { 1, 1 }, { Cars.SEATS, 1 }, { Cars.SEATS + 1, 2 }, { 2 * Cars.SEATS, 2 } } do
+			local traffic = Cars.new()
+			run(traffic, 5, case[1])
+			expect(#traffic.cars).toBe(case[2])
+			for _, car in traffic.cars do
+				expect(car.lane).toBe("rides")
+				expect(car.phase).toBe("in")
+			end
+			expect(Cars.arriving(traffic)).toBe(0)
 		end
-		expect(Cars.arriving(traffic)).toBe(0)
 	end)
 
 	it("drives a ride past a full queue", function()
@@ -291,7 +294,7 @@ describe("Cars.step", function()
 	it("calls the next ride once the last is clear of the road's end", function()
 		local traffic = Cars.new()
 		while #traffic.cars < 2 do
-			Cars.step(traffic, FRAME, 2)
+			Cars.step(traffic, FRAME, Cars.SEATS + 1)
 		end
 		expect(traffic.cars[1].at - traffic.cars[2].at >= Cars.GAP - Cars.SPEED * FRAME).toBe(true)
 	end)
@@ -336,7 +339,7 @@ describe("Cars.step", function()
 	end)
 
 	it("never drives one car into another or backwards, in a busy camp", function()
-		-- 48 beds at 5 stars, for six camp days. Campers whose stay runs out at night all go home at wake-up.
+		-- The biggest camp at 5 stars, for six camp days. Campers whose stay runs out at night all go home at wake-up.
 		local traffic = Cars.new()
 		local queue = ArrivalQueue.new(ArrivalQueue.DEFAULT)
 		local seed = 7
@@ -345,7 +348,7 @@ describe("Cars.step", function()
 			return seed / 2147483648
 		end
 		local interval = Rating.arrivalInterval(Rating.MAX)
-		local beds = 48
+		local beds = Economy.capacity(Economy.DEFAULT, Economy.fullLevels(Economy.DEFAULT))
 		-- Seconds of each camper's stay left, then of its walk to the kerb.
 		local staying: { number }, walking: { number } = {}, {}
 		local riders, arrived, left = 0, 0, 0
@@ -394,9 +397,10 @@ describe("Cars.step", function()
 					-- CampService's STAY_SECONDS.
 					table.insert(staying, 540 + 360 * rand())
 					arrived += 1
-				elseif riders > 0 then
-					riders -= 1
-					left += 1
+				else
+					local aboard = math.min(Cars.SEATS, riders)
+					riders -= aboard
+					left += aboard
 				end
 			end
 			for a, car in traffic.cars do
