@@ -5,6 +5,7 @@ local Cars = require("../src/shared/Cars")
 local Fights = require("../src/shared/Fights")
 local Furniture = require("../src/shared/Furniture")
 local Heightmap = require("../src/shared/Heightmap")
+local HidingSpots = require("../src/shared/HidingSpots")
 local Props = require("../src/shared/Props")
 local MissingRules = require("../src/shared/MissingRules")
 local Routes = require("../src/shared/Routes")
@@ -459,7 +460,7 @@ describe("Spots.wayOut", function()
 			Routes.path(landing.x, landing.z, kerb.x, kerb.z)[2],
 			Routes.path(landing.x, landing.z, pitch.x, pitch.z, "soccer_pitch")[2],
 		}
-		for _, hideout in MissingRules.hideouts() do
+		for _, hideout in HidingSpots.spots() do
 			table.insert(hops, MissingRules.walkOut(landing.x, landing.z, hideout)[2])
 		end
 		for _, p in hops do
