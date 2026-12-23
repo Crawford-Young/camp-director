@@ -2,6 +2,7 @@
 -- Rules for campers going missing, counselor supervision and rescue. Pure; callers pass values in.
 
 local Boundary = require("./Boundary")
+local Fights = require("./Fights")
 local Heightmap = require("./Heightmap")
 local Paths = require("./Paths")
 local Routes = require("./Routes")
@@ -13,7 +14,6 @@ export type Reason = "unhappy" | "wandered"
 
 local MissingRules = {}
 
-MissingRules.WANDER_CHANCE_PER_SECOND = 1 / 120
 MissingRules.RESCUE_RANGE = 12
 MissingRules.RETURN_FLOOR = 60
 -- Where a rescued camper walks back to: the green's east side, between the flagpole and the camp office.
@@ -312,23 +312,37 @@ function MissingRules.stage(x: number, z: number): Stage
 	return if MissingRules.isOutside(x, z) then "outside" else "inside"
 end
 
--- Seconds a rescued camper cannot wander off by the random roll.
-MissingRules.RESCUE_GRACE = 30
+-- Restlessness ---------------------------------------------------------------------------------------------------------
 
--- Whether an unsupervised camper wanders off this tick; `roll` is uniform in [0, 1).
--- `graceLeft` is the seconds of rescue grace remaining; while positive the camper stays put.
-function MissingRules.wanders(
-	supervised: boolean,
-	dt: number,
-	roll: number,
-	chancePerSecond: number?,
-	graceLeft: number?
-): boolean
-	if supervised or (graceLeft ~= nil and graceLeft > 0) then
-		return false
+-- What sends a camper off, in place of a dice roll (camp-director#14): a value of its own from 0 to 1 that fills while
+-- no counselor watches it, the faster the lower its mood (Fights.step), and empties under a watch. Full, the camper
+-- slips away. The same camp state always sends the same campers off, and nothing shows it: like the walk out, it is the
+-- server's alone (#7).
+MissingRules.LEAVES_HAPPY = 240 -- seconds for it to fill at the highest mood
+MissingRules.LEAVES_SAD = 45 -- and at the lowest; in between, the rate goes by a straight line
+MissingRules.IN_BED = 0.75 -- of that rate for a camper asleep
+MissingRules.CALMS = 30 -- seconds for a full one to empty under a watch
+
+-- The restlessness after `dt` seconds. A rescued camper starts again from 0, so it stays LEAVES_SAD seconds at least.
+function MissingRules.restless(restless: number, dt: number, mood: number, supervised: boolean, asleep: boolean): number
+	assert(dt >= 0 and dt < math.huge, `dt must be >= 0 and finite, got {dt}`)
+	local rate
+	if supervised then
+		rate = -1 / MissingRules.CALMS
+	else
+		local happy, sad = 1 / MissingRules.LEAVES_HAPPY, 1 / MissingRules.LEAVES_SAD
+		rate = (sad + (happy - sad) * mood / Fights.MAX) * (if asleep then MissingRules.IN_BED else 1)
 	end
-	local p = chancePerSecond or MissingRules.WANDER_CHANCE_PER_SECOND
-	return roll < 1 - (1 - p) ^ dt
+	return math.clamp(restless + rate * dt, 0, 1)
+end
+
+function MissingRules.leaves(restless: number): boolean
+	return restless >= 1
+end
+
+-- Why a restless camper of `mood` left, told once it is missing: "unhappy" from where the list calls it grumpy down.
+function MissingRules.reason(mood: number): Reason
+	return if mood < Fights.GRUMPY_BELOW then "unhappy" else "wandered"
 end
 
 -- Why a camper counts as missing, if at all. A supervised depleted camper is topped up by the caller.

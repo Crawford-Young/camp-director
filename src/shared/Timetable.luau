@@ -23,8 +23,6 @@ Timetable.LOW = 30 -- a need under this shows on the camper (Fights.UNMET_BELOW)
 Timetable.TOP_UP = 50 -- in an activity block, a need under this comes before spreading out
 Timetable.FED = 90 -- a camper still on its way to a meal at the bell eats up to this first
 Timetable.STOP_SECONDS = 40 -- at each activity in an activity block
--- Per second, an unsupervised sleeper's chance to sneak out: about one in four over a night's sleep.
-Timetable.SNEAK_CHANCE_PER_SECOND = 1 / 240
 
 local MEALS: { [string]: boolean } = { wakeUp = true, breakfast = true, lunch = true, dinner = true }
 -- Where to eat, best first.

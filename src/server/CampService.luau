@@ -176,7 +176,8 @@ type Camper = {
 	-- "Call back" while straying, "Bring back" while missing.
 	prompt: ProximityPrompt?,
 	marker: BillboardGui?,
-	graceLeft: number,
+	-- 0..1 (MissingRules.restless); full, it slips away. Never put on the model: clients would see who is about to go.
+	restless: number,
 	-- The standing spot it holds at spotSite (Shared.Spots), from when it sets off for an activity until it sets off
 	-- again; a spot is free while no camper in the camp holds it.
 	spot: Spots.Spot?,
@@ -806,7 +807,7 @@ local function rescue(camper: Camper, by: Player)
 	camper.mood = Fights.calm(camper.mood)
 	-- "returning" skips the boundary check until the camper is back inside the fence.
 	camper.state = "returning"
-	camper.graceLeft = MissingRules.RESCUE_GRACE
+	camper.restless = 0
 	setStatus(camper, "Heading back to camp")
 	walkTo(camper, MissingRules.RESCUE_TO)
 	thank(camper, by)
@@ -906,7 +907,7 @@ local function spawnCamper(camp: Camp, bed: number)
 		reason = nil,
 		prompt = nil,
 		marker = nil,
-		graceLeft = 0,
+		restless = 0,
 		spot = nil,
 		spotSite = nil,
 		mood = Fights.START,
@@ -1068,13 +1069,13 @@ local function boardToys(camp: Camp)
 	end
 end
 
--- A straying camper called back before it got out: topped up, rescue grace, on to its next stop. No penalty, and the
+-- A straying camper called back before it got out: topped up and calm, on to its next stop. No penalty, and the
 -- notice and bonus of a rescue.
 local function callBack(camp: Camp, camper: Camper, by: Player)
 	clearMissing(camper)
 	camper.needs = Needs.restore(camper.needs, MissingRules.RETURN_FLOOR)
 	camper.mood = Fights.calm(camper.mood)
-	camper.graceLeft = MissingRules.RESCUE_GRACE
+	camper.restless = 0
 	nextStop(camp, camper)
 	thank(camper, by)
 end
@@ -2361,19 +2362,13 @@ local function tickCamp(camp: Camp, dt: number)
 					z = camper.root.Position.Z,
 					supervised = supervised,
 				})
-			if
-				not reason
-				and not returning
-				and not riding
-				and MissingRules.wanders(
-					supervised,
-					dt,
-					camp.rng:NextNumber(),
-					if camper.state == "asleep" then Timetable.SNEAK_CHANCE_PER_SECOND else nil,
-					camper.graceLeft
-				)
-			then
-				reason = "wandered"
+			-- It holds on the walk back from a rescue and on a water toy, which nobody leaves half way.
+			if not returning and not riding then
+				camper.restless =
+					MissingRules.restless(camper.restless, dt, camper.mood, supervised, camper.state == "asleep")
+				if not reason and MissingRules.leaves(camper.restless) then
+					reason = MissingRules.reason(camper.mood)
+				end
 			end
 			-- Studio only: a camper model's DebugWander = true sends it straying on the next tick.
 			if
@@ -2384,10 +2379,6 @@ local function tickCamp(camp: Camp, dt: number)
 			then
 				camper.model:SetAttribute("DebugWander", nil)
 				reason = "wandered"
-			end
-			-- The grace clock starts once the camper is back in camp.
-			if not returning then
-				camper.graceLeft = math.max(camper.graceLeft - dt, 0)
 			end
 
 			camper.stayLeft -= dt
