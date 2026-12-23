@@ -399,9 +399,9 @@ local function dry(a: Point, b: Point): boolean
 end
 
 -- The point on the network nearest (x, z) that a straight hop reaches without crossing a shell or the side of the
--- stairs or the bridge, and the leg it is on; if none does, the nearest leg's end one reaches so, then the nearest
--- without a shell in the way, then the nearest of all. With `dryOnly`, one the hop also reaches dry, or nil. Looks from the nearest leg outward and stops at the first that will do: asking about water is
--- the slow part.
+-- stairs or the bridge, however far off, and the leg it is on; if none does, the nearest without a shell in the way,
+-- then the nearest of all. With `dryOnly`, one the hop also reaches dry, or nil. Looks from the nearest leg outward and
+-- stops at the first that will do: asking about water is the slow part.
 local function join(x: number, z: number, dryOnly: boolean): (Leg?, Point)
 	local here = point(x, z)
 	local near: { { leg: Leg, p: Point, d: number, at: number } } = {}
@@ -427,19 +427,6 @@ local function join(x: number, z: number, dryOnly: boolean): (Leg?, Point)
 	end
 	if dryOnly then
 		return nil, here
-	end
-	local corner: Leg?, cornerPoint, cornerDistance = nil, here, math.huge
-	for _, l in legs do
-		for _, i in { l.i, l.j } do
-			local n = nodes[i]
-			local d = dist(n.x, n.z, x, z)
-			if d < cornerDistance and not crossesShell(here, n) and not Treads.overSide(x, z, n.x, n.z) then
-				corner, cornerPoint, cornerDistance = l, point(n.x, n.z), d
-			end
-		end
-	end
-	if corner then
-		return corner, cornerPoint
 	end
 	return over.leg, over.p
 end
@@ -544,11 +531,6 @@ function Routes.path(fromX: number, fromZ: number, toX: number, toZ: number, sit
 		if dist(p.x, p.z, out[#out].x, out[#out].z) >= 1 then
 			table.insert(out, p)
 		end
-	end
-	-- The last hop from a point within a stud of where it was meant to start can still cut a corner of the stairs.
-	local leave = route[#route]
-	if #out > 1 and leave and Treads.overSide(out[#out].x, out[#out].z, toX, toZ) then
-		out[#out] = leave
 	end
 	while #out > 1 and dist(toX, toZ, out[#out].x, out[#out].z) < 1 do
 		table.remove(out)

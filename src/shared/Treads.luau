@@ -25,7 +25,8 @@ export type Flight = {
 	treads: { Tread },
 }
 export type End = { x: number, y: number, z: number }
--- A bridge's deck: the middle of its top edge over each bank, and its width. It laps DECK_LAP on to each bank past that.
+-- A bridge's deck: the middle of its top edge over each bank, and its width. It laps DECK_LAP on to each bank past
+-- that.
 export type Deck = { id: string, from: End, to: End, width: number }
 
 local Treads = {}
