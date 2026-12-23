@@ -1070,8 +1070,14 @@ local function boardToys(camp: Camp)
 end
 
 -- A straying camper called back before it got out: topped up and calm, on to its next stop. No penalty, and the
--- notice and bonus of a rescue.
+-- notice and bonus of a rescue. One already past the fence, not yet counted missing, is brought back as if it were:
+-- sent to its next stop from out there, it could stray again at the next tick.
 local function callBack(camp: Camp, camper: Camper, by: Player)
+	local at = camper.root.Position
+	if MissingRules.isOutside(at.X, at.Z) then
+		rescue(camper, by)
+		return
+	end
 	clearMissing(camper)
 	camper.needs = Needs.restore(camper.needs, MissingRules.RETURN_FLOOR)
 	camper.mood = Fights.calm(camper.mood)
