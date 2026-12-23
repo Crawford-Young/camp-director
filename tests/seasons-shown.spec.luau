@@ -1,7 +1,7 @@
 --!nocheck
 -- What each season shows, on the real server code and tests/roblox.luau's stand-ins: nothing of a building until its
--- season, its lot from then on and the building once bought; what the season pad and the shop say; and the two Studio
--- attributes that start a camp further on. Not --!strict, like whole-camp.spec: the stand-ins take any property.
+-- season, its lot from then on and the building once bought; what the season pad says and the shop is sent; and the two
+-- Studio attributes that start a camp further on. Not --!strict, like whole-camp.spec: the stand-ins take any property.
 
 local Economy = require("../src/shared/Economy")
 local Harness = require("./harness")
@@ -51,9 +51,28 @@ local function shows(world: any, id: string): string
 	return if site:FindFirstChild("ForSale") then "lot" else "building"
 end
 
--- What each purchasable site should show in `season` to a camp that owns `built`.
+local function says(under: any, words: string): boolean
+	for _, thing in under:GetDescendants() do
+		if thing.ClassName == "TextLabel" and string.find(thing.Text, words, 1, true) then
+			return true
+		end
+	end
+	return false
+end
+
+-- What each purchasable site should show in `season` to a camp that owns `built`: a lot has its outline (if it gets
+-- one) and its sign, and a site still to come has no sign and no pad selling it anywhere.
 local function expectSites(world: any, season: number, built: { [string]: boolean })
 	local counts = { nothing = 0, lot = 0, building = 0 }
+	local signs, pads = 0, {}
+	for _, thing in world.workspace.Camp:GetDescendants() do
+		if thing.Name == "ForSale" and thing.ClassName == "Model" then
+			signs += 1
+		elseif thing.ClassName == "ProximityPrompt" and thing.Parent.Name == "BuyPad" then
+			table.insert(pads, thing.ObjectText)
+		end
+	end
+	local selling = table.concat(pads, "\n")
 	for _, id in Lots.PURCHASABLE do
 		local want = if built[id] then "building" elseif Seasons.open(id, season - 1) then "lot" else "nothing"
 		counts[want] += 1
@@ -62,9 +81,25 @@ local function expectSites(world: any, season: number, built: { [string]: boolea
 			for _, thing in world.workspace.Camp:GetDescendants() do
 				expect(thing.Name ~= id).toBe(true)
 			end
+			expect(string.find(selling, Seasons.siteName(id), 1, true)).toBe(nil)
+		elseif want == "lot" then
+			local lot = world.workspace.Camp.Sites[id]
+			expect(lot:FindFirstChild("LotLine") ~= nil).toBe(Lots.lot(id).outline)
+			expect(says(lot, "For sale")).toBe(true)
 		end
 	end
+	expect(signs).toBe(counts.lot)
 	return counts
+end
+
+-- The words over the pad that starts a new season.
+local function seasonPad(world: any): string
+	for _, thing in world.workspace.Camp:GetDescendants() do
+		if thing.ClassName == "ProximityPrompt" and thing.ActionText == "Start (resets camp)" then
+			return thing.Parent:FindFirstChildWhichIsA("TextLabel", true).Text
+		end
+	end
+	error("no season pad")
 end
 
 local starting = Seasons.ownedSites(config.startingCabins, {})
@@ -86,6 +121,7 @@ describe("a camp's seasons on the ground", function()
 					true
 				) ~= nil
 			).toBe(true)
+			expect(string.find(seasonPad(world), plan(world), 1, true) ~= nil).toBe(true)
 		end
 	end)
 
@@ -97,6 +133,19 @@ describe("a camp's seasons on the ground", function()
 		world.ask(ann, "activity", "campfire")
 		world.step(FRAME)
 		expect(shows(world, Sites.activitySite("campfire"))).toBe("building")
+		expect(string.find(plan(world), name, 1, true)).toBe(nil)
+	end)
+
+	it("takes a cabin off the list once it is bought", function()
+		local save = SaveData.default(1e9, config.startingCabins)
+		save.rebirths = 1 -- season 2 sells the next cabin
+		local world, ann = open({ save = save })
+		local site = Seasons.CABIN_SLOTS[config.startingCabins + 1]
+		local name = Seasons.siteName(site)
+		expect(string.find(plan(world), name, 1, true) ~= nil).toBe(true)
+		world.ask(ann, "cabin", config.startingCabins + 1)
+		world.step(FRAME)
+		expect(shows(world, site)).toBe("building")
 		expect(string.find(plan(world), name, 1, true)).toBe(nil)
 	end)
 
@@ -129,6 +178,9 @@ describe("the Studio attributes that start a camp further on", function()
 			built[id] = true
 		end
 		expect(expectSites(world, 1, built).building).toBe(#Lots.PURCHASABLE)
+		local state, beds = world.ReplicatedStorage.CampState, Economy.capacity(config, Economy.fullLevels(config))
+		expect(state:GetAttribute("Capacity")).toBe(beds)
+		expect(state:GetAttribute("Counselors")).toBe(Economy.maxCounselors(config, beds))
 	end)
 
 	it("DebugSeason starts at that season, and a live server ignores both", function()
