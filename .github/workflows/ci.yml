@@ -36,3 +36,12 @@ jobs:
         with:
           name: place
           path: place.rbxl
+
+      # The camp drawn outside Studio: download it and open index.html.
+      - name: Build the look page
+        run: just look-page
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: look
+          path: build/look/index.html

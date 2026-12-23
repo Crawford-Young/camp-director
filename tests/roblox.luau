@@ -5,7 +5,8 @@
 -- task scheduler, players and characters, remotes, prompts, DataStores and passes. Not here: physics, pathfinding,
 -- rendering, replication, the client. `drawing` (below) keeps what tools/look draws the camp from. A method, signal or
 -- property that neither Lune nor CLASS below has for that class errors, so a gap can't pass unseen, but the arguments
--- of the methods that do nothing here (terrain, Emit) aren't checked. Not --!strict, unlike the rest of tests/: no type describes a stand-in that takes any property.
+-- of the methods that do nothing here (terrain, Emit) aren't checked. Not --!strict, unlike the rest of tests/: no
+-- type describes a stand-in that takes any property.
 
 local fs = require("@lune/fs")
 local luau = require("@lune/luau")
