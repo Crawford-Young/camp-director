@@ -114,13 +114,14 @@ function TerrainBuilder.build()
 		local heightRow, waterRow, topsoilRow = table.create(columnsZ), table.create(columnsZ), table.create(columnsZ)
 		for k = 1, columnsZ do
 			local z = Heightmap.Z_MIN + (k - 0.5) * VOXEL
-			local height, water = Heightmap.height(x, z), Heightmap.water(x, z)
+			local column = Heightmap.column(x, z)
+			local height, water = column.ground, column.water
 			local kind = if water then nil else painted[Paths.columnKey(i, k)]
-			local bank = if kind then nil else Heightmap.inflowBank(x, z)
 			heightRow[k] = height
 			waterRow[k] = water or false
-			topsoilRow[k] =
-				material(if kind then Paths.MATERIAL[kind] elseif bank then bank else Heightmap.material(height))
+			topsoilRow[k] = material(
+				if kind then Paths.MATERIAL[kind] elseif column.bank then column.bank else Heightmap.material(height)
+			)
 		end
 		heights[i], waters[i], topsoils[i] = heightRow, waterRow, topsoilRow
 	end

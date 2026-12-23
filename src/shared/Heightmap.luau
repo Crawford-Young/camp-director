@@ -31,19 +31,40 @@ local SHORE = 20 -- beyond the beach the ground eases from beach height to the b
 local BED_RUN = 12 -- the lake bed reaches LAKE_BED_Y this far inside the water's edge
 local CREEK_HALF, CREEK_BANK, CREEK_DEPTH = 3, 6, 1.5
 local INFLOW_HALF, INFLOW_BANK, INFLOW_DEPTH = 9, 5, 4.5
-local INFLOW_END_Z = -128 -- north cove where the inflow river meets Kettle Lake
+-- The river above the lake is a flight of level pools: the engine draws water that follows a slope as one tilted
+-- slab. Each reach holds its surface from the last one's end to `till` studs down the creek (below 0 is up the
+-- headwall from the creek's first point) and drops to the next over a waterfall.
+local HEAD_X, HEAD_Z = -8, -260 -- the spring on the headwall
+local REACHES = {
+	{ name = "Headwall", till = -11, y = 69.5, half = 4, depth = 3 },
+	{ name = "Plunge", till = 9, y = 45.5, half = INFLOW_HALF, depth = 6 },
+	{ name = "Upper", till = 18, y = 37, half = INFLOW_HALF, depth = INFLOW_DEPTH },
+	{ name = "Mid", till = 87, y = 28.5, half = INFLOW_HALF, depth = INFLOW_DEPTH },
+	{ name = "Lower", till = 101, y = 24.5, half = INFLOW_HALF, depth = INFLOW_DEPTH },
+	{ name = "Cove", till = 113, y = 20, half = INFLOW_HALF, depth = INFLOW_DEPTH },
+}
+local PLUNGE_AT, PLUNGE_RADIUS = -1, 11 -- the round pool under the headwall, on the same scale
+local FREEBOARD, RIM_WIDE, RIM_SLOPE = 0.7, 2, 2.5 -- a bank lower than this over the water is raised to it
+local LIP_SHOULDER = 5 -- a column and a bit
+local RAISED_ROCK = 1 -- a bank raised by more than this is bare rock
+local OUTLET_EASE = 24 -- under the lake, the river's bed narrows to the outlet creek's over this far
+local FALL_PAST_BED = 3.75 -- the water meets its banks about this far past the bed: a curtain covers it all
+local FALL_RUN = 3.5 -- a waterfall starts and lands this far either side of its lip
 local CREEK_HEAD_GROUND = 56 -- the waterfall pool at the headwall
 local CREEK_MOUTH_MIN = 12 -- the creek's surface never drops below this on its way out of the mouth
 local CREEK_STEP = 2 -- studs between precomputed creek surface samples
 local GROUND_PULL = 60 -- a free path node weighs its own ground like a neighbour this far along the path
 local APRON_PAST = 1 -- a door apron reaches this far past the door's approach point
 
-Heightmap.INFLOW_HALF = INFLOW_HALF
-Heightmap.INFLOW_BANK = INFLOW_BANK
-Heightmap.INFLOW_DEPTH = INFLOW_DEPTH
-Heightmap.INFLOW_END_Z = INFLOW_END_Z
-Heightmap.PLUNGE_POOL = table.freeze({ x = -12, z = -242, radius = 15, waterY = 54.5, bedY = 48 })
-Heightmap.WATERFALL = table.freeze({ x = -12, z = -264, width = 16, topY = 76, poolY = 54.5, poolZ = -242 })
+export type Fall = {
+	name: string,
+	top: { x: number, y: number, z: number }, -- on the water above the lip
+	foot: { x: number, y: number, z: number }, -- on the water below it
+	-- The curtain's two bends, as a Beam takes them: level out from the top, then straight down onto the foot.
+	curve0: number,
+	curve1: number,
+	width: number,
+}
 
 local function points(list: { { number } }): { Point }
 	local out: { Point } = {}
@@ -613,15 +634,45 @@ do
 	end
 end
 
+-- Distance along the creek where the river joins the lake's north cove.
+local inflowLength = creekStart[4]
+
+-- The reach a distance along the creek belongs to, or nil from the lake's level on.
+local function reachAt(along: number): number?
+	for i, r in REACHES do
+		if along < r.till then
+			return i
+		end
+	end
+	return nil
+end
+
 local function surfaceAt(s: number): number
+	local reach = reachAt(s)
+	if reach then
+		return REACHES[reach].y
+	elseif s < inflowLength then
+		return Heightmap.LAKE_WATER_Y
+	end
 	local f = math.clamp(s / CREEK_STEP, 0, #surfaces - 1)
 	local i = math.min(math.floor(f), #surfaces - 2)
 	return surfaces[i + 1] + (surfaces[i + 2] - surfaces[i + 1]) * (f - i)
 end
 
+-- The creek's line carried on up the headwall to the spring.
+local headLength = math.sqrt((CREEK[1].x - HEAD_X) ^ 2 + (CREEK[1].z - HEAD_Z) ^ 2)
+local function riverPoint(s: number): (number, number)
+	if s >= 0 then
+		return creekPoint(s)
+	end
+	local t = math.min(-s / headLength, 1)
+	return CREEK[1].x + (HEAD_X - CREEK[1].x) * t, CREEK[1].z + (HEAD_Z - CREEK[1].z) * t
+end
+
 -- Distance to the creek's centreline and the distance downstream of the nearest point.
 local function nearestCreek(x: number, z: number): (number, number)
-	local best, along = math.huge, 0
+	local best, t0 = toSegment(x, z, HEAD_X, HEAD_Z, CREEK[1].x, CREEK[1].z)
+	local along = (t0 - 1) * headLength
 	for i = 1, #CREEK - 1 do
 		local a, b = CREEK[i], CREEK[i + 1]
 		local d, t = toSegment(x, z, a.x, a.z, b.x, b.z)
@@ -632,25 +683,99 @@ local function nearestCreek(x: number, z: number): (number, number)
 	return best, along
 end
 
--- Distance along the creek where the wide inflow joins Kettle Lake's north cove.
-local inflowLength = creekStart[4]
-
--- Half-width, depth and bank width at distance `along` downstream: wide rocky inflow north of the lake,
--- blending cleanly down to the narrow outlet creek below.
+-- Half-width, depth and bank width at distance `along` downstream: the river's reaches, easing into the narrow
+-- outlet creek under the lake.
 local function creekShape(along: number): (number, number, number)
-	if along >= inflowLength + 24 then
-		return CREEK_HALF, CREEK_DEPTH, CREEK_BANK
-	elseif along <= inflowLength then
-		return INFLOW_HALF, INFLOW_DEPTH, INFLOW_BANK
+	local reach = reachAt(along)
+	if reach then
+		local r = REACHES[reach]
+		local round = PLUNGE_RADIUS ^ 2 - (along - PLUNGE_AT) ^ 2
+		local half = if r.name == "Plunge" and round > 0 then math.max(r.half, math.sqrt(round)) else r.half
+		return half, r.depth, INFLOW_BANK
 	end
-	local t = smoothstep((along - inflowLength) / 24)
+	local t = smoothstep((along - inflowLength) / OUTLET_EASE)
 	return INFLOW_HALF + (CREEK_HALF - INFLOW_HALF) * t,
 		INFLOW_DEPTH + (CREEK_DEPTH - INFLOW_DEPTH) * t,
 		INFLOW_BANK + (CREEK_BANK - INFLOW_BANK) * t
 end
 
--- Sampled points along the inflow river from the plunge pool to Kettle Lake (used by CampBuilder for boulders,
--- water surface sheets and white-water rapid foam).
+-- Each reach's own stretch of the line, for the banks that hold it in.
+type Stretch = { y: number, reach: number, line: { Point } }
+local stretches: { Stretch } = {}
+do
+	local from = -headLength
+	for _, r in REACHES do
+		local plunge = r.name == "Plunge"
+		local s0, s1 = if plunge then PLUNGE_AT else from, if plunge then PLUNGE_AT else r.till
+		local line = {}
+		local function add(s: number)
+			local x, z = riverPoint(s)
+			table.insert(line, { x = x, z = z })
+		end
+		add(s0)
+		for _, s in creekStart do
+			if s > s0 and s < s1 then
+				add(s)
+			end
+		end
+		add(s1)
+		table.insert(stretches, {
+			y = r.y + FREEBOARD,
+			reach = (if plunge then PLUNGE_RADIUS else r.half) + INFLOW_BANK + RIM_WIDE,
+			line = line,
+		})
+		from = r.till
+	end
+end
+
+-- The lowest the ground may stand at (x, z) for every reach nearby to be held in.
+local function rimAt(x: number, z: number): number
+	local rim = -math.huge
+	for _, r in stretches do
+		local best = math.huge
+		for i = 1, #r.line - 1 do
+			local a, b = r.line[i], r.line[i + 1]
+			best = math.min(best, (toSegment(x, z, a.x, a.z, b.x, b.z)))
+		end
+		rim = math.max(rim, r.y - RIM_SLOPE * math.max(best - r.reach, 0))
+	end
+	return rim
+end
+
+do
+	local x, z = riverPoint(PLUNGE_AT)
+	local plunge = REACHES[2]
+	Heightmap.PLUNGE_POOL =
+		table.freeze({ x = x, z = z, radius = PLUNGE_RADIUS, waterY = plunge.y, bedY = plunge.y - plunge.depth })
+	local falls: { Fall } = {}
+	for i, r in REACHES do
+		local below = REACHES[i + 1]
+		local footY = if below then below.y else Heightmap.LAKE_WATER_Y
+		local tx, tz = riverPoint(r.till - FALL_RUN)
+		local fx, fz = riverPoint(r.till + FALL_RUN)
+		table.insert(falls, {
+			name = r.name,
+			top = table.freeze({ x = tx, y = r.y, z = tz }),
+			foot = table.freeze({ x = fx, y = footY, z = fz }),
+			curve0 = 2 * FALL_RUN,
+			curve1 = (r.y - footY) * 0.75,
+			width = 2 * (r.half + FALL_PAST_BED),
+		})
+	end
+	Heightmap.FALLS = table.freeze(falls) :: { Fall }
+end
+
+-- The point a share `t` of the way down a waterfall's curtain (a Beam's cubic curve).
+function Heightmap.fallPoint(f: Fall, t: number): (number, number, number)
+	local dx, dz = f.foot.x - f.top.x, f.foot.z - f.top.z
+	local run = math.sqrt(dx * dx + dz * dz)
+	local u = 1 - t
+	local out = 3 * u * u * t * f.curve0 / run + 3 * u * t * t + t ^ 3
+	local down = 3 * u * t * t * (f.foot.y + f.curve1) + t ^ 3 * f.foot.y
+	return f.top.x + dx * out, (u ^ 3 + 3 * u * u * t) * f.top.y + down, f.top.z + dz * out
+end
+
+-- Points along the river from the creek's first point to the lake, `step` studs apart.
 export type InflowSample = { x: number, z: number, waterY: number, bedY: number, half: number }
 function Heightmap.inflowSamples(step: number?): { InflowSample }
 	local stride = step or 8
@@ -674,20 +799,17 @@ function Heightmap.inflowSamples(step: number?): { InflowSample }
 	return out
 end
 
--- True when (x, z) sits inside the inflow river channel or its rocky bank rim (TerrainBuilder paints Rock/Slate).
+-- The river bed's or bank's material at (x, z), or nil off the river.
 function Heightmap.inflowBank(x: number, z: number): string?
-	local pool = Heightmap.PLUNGE_POOL
-	local pd = math.sqrt((x - pool.x) ^ 2 + (z - pool.z) ^ 2)
-	if pd <= pool.radius + 5 then
-		return if pd <= pool.radius then "Rock" else "Slate"
-	end
 	local d, along = nearestCreek(x, z)
 	if along <= inflowLength + 4 then
 		local half = creekShape(along)
 		if d <= half + 1 then
 			return "Rock"
-		elseif d <= half + 6 then
+		elseif d <= half + INFLOW_BANK + 1 then
 			return "Slate"
+		elseif rimAt(x, z) > shaped(x, z, Heightmap.SEED) + RAISED_ROCK then
+			return "Rock"
 		end
 	end
 	return nil
@@ -701,44 +823,45 @@ function Heightmap.height(x: number, z: number, seed: number?): number
 		return pad.y
 	end
 	local h = shaped(x, z, seed or Heightmap.SEED)
-	local d, along = nearestCreek(x, z)
 	if not inPoly(WATER, x, z) then
+		h = math.max(h, rimAt(x, z))
+		local d, along = nearestCreek(x, z)
 		local half, depth, bank = creekShape(along)
 		if d < half + bank then
 			local bed = surfaceAt(along) - depth
 			h = math.min(h, bed + (h - bed) * smoothstep((d - half) / bank))
-		end
-		local pool = Heightmap.PLUNGE_POOL
-		local pd = math.sqrt((x - pool.x) ^ 2 + (z - pool.z) ^ 2)
-		if pd < pool.radius + 8 then
-			local p = smoothstep((pd - pool.radius) / 8)
-			local bowl = pool.bedY + (h - pool.bedY) * p
-			h = math.min(h, bowl)
+			-- Beside a waterfall's lip the bank stands up to the pool above, or that pool would show its side there.
+			local above = REACHES[(reachAt(along) or #REACHES + 1) - 1]
+			if above and along - above.till < LIP_SHOULDER and d >= half and d < above.half + bank then
+				h = math.max(h, above.y + FREEBOARD)
+			end
 		end
 	end
 	return h
 end
 
--- The water surface y over a column, or nil when it is dry.
+-- The water surface y over a column, or nil when it is dry. The river fills its banks out to where they meet its
+-- surface; the outlet keeps to its bed.
 function Heightmap.water(x: number, z: number): number?
 	if inPoly(WATER, x, z) then
 		return Heightmap.LAKE_WATER_Y
 	end
-	local pool = Heightmap.PLUNGE_POOL
-	if math.sqrt((x - pool.x) ^ 2 + (z - pool.z) ^ 2) <= pool.radius then
-		if Heightmap.height(x, z) < pool.waterY then
-			return pool.waterY
-		end
-	end
 	local d, along = nearestCreek(x, z)
-	local half = creekShape(along)
-	if d < half then
+	local half, _, bank = creekShape(along)
+	if d < (if along < inflowLength + OUTLET_EASE then half + bank else half) then
 		local surface = surfaceAt(along)
 		if Heightmap.height(x, z) < surface then
 			return surface
 		end
 	end
 	return nil
+end
+
+-- One terrain column as TerrainBuilder writes it: its ground, its water surface or nil, and the river bed's or
+-- bank's material or nil. The builder and the spec both read this, so nothing the builder leaves out goes unseen.
+export type Column = { ground: number, water: number?, bank: string? }
+function Heightmap.column(x: number, z: number): Column
+	return { ground = Heightmap.height(x, z), water = Heightmap.water(x, z), bank = Heightmap.inflowBank(x, z) }
 end
 
 -- Enum.Material name for the ground at a given height.
