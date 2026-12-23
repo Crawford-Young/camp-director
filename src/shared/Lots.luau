@@ -3,9 +3,9 @@
 -- the green, the office, the washhouse) plus empty lots: every activity site (Sites.ACTIVITIES: the fields, courts and
 -- the waterfront's four included), every lodge and small cabin (Sites.CABINS). A lot is a low outline of the building's
 -- pad and a for-sale sign standing off the trail: beside a walk-in's door approach point near the lot's level, outside
--- an open-air site's outline at the corner nearest its stop on the trails, or on the shore by a water site's gangway or
--- stair foot (Waterfront.landing), else the dry shore nearest its pad. A water lot draws no outline (`outline` false):
--- its pad lies in the lake.
+-- an open-air site's outline where that comes nearest its stop on the trails, or on the shore by a water site's gangway
+-- or stair foot (Waterfront.landing), else the dry shore nearest its pad. A water lot draws no outline (`outline`
+-- false): its pad lies in the lake.
 
 local Boundary = require("./Boundary")
 local Format = require("./Format")
@@ -35,7 +35,10 @@ local SIGN_STEP = 0.5
 local SIGN_REACH = 20
 -- How far a walk-in's sign may stand above or below its lot, and what a stud beyond that costs in studs of distance.
 local SIGN_LEVEL, SIGN_CLIMB = 2, 2
-local SIGN_OUT = 2 -- an open-air site's sign, this far outside its outline's corner
+local SIGN_OUT = 2 -- an open-air site's sign, this far outside its outline
+local SIGN_ROOM = 5 -- an open-air site's sign stands this far off every other site's pad, not squeezed between two
+-- What a stud from the camp's middle costs an open-air site's sign: enough to pick between ends about as near its stop.
+local SIGN_FAR = 0.05
 local SIGN_CLEAR = 1 -- a sign stands at least this far past every built trail's edge
 local SHORE_REACH = 120 -- a swim-up water site's sign, at most this far from its pad
 
@@ -87,15 +90,20 @@ local function clearance(x: number, z: number): number
 	return best
 end
 
-local function standable(x: number, z: number): boolean
-	if Heightmap.water(x, z) ~= nil or not Boundary.inside(x, z) then
-		return false
-	end
+-- Whether (x, z) lies within `room` of a site's pad, `but` left out.
+local function onSite(x: number, z: number, room: number, but: string?): boolean
 	for _, site in dataset do
 		local hx, hz = Sites.halves(site)
-		if math.abs(x - site.x) < hx and math.abs(z - site.z) < hz then
-			return false
+		if site.id ~= but and math.abs(x - site.x) < hx + room and math.abs(z - site.z) < hz + room then
+			return true
 		end
+	end
+	return false
+end
+
+local function standable(x: number, z: number): boolean
+	if Heightmap.water(x, z) ~= nil or not Boundary.inside(x, z) or onSite(x, z, 0) then
+		return false
 	end
 	-- Off every waterfront piece, bought or not: nothing stands where one will be built.
 	for _, q in Waterfront.PARTS do
@@ -108,65 +116,69 @@ local function standable(x: number, z: number): boolean
 	return clearance(x, z) >= SIGN_CLEAR
 end
 
--- The standable candidate with the lowest score, the first listed on a tie (candidates and scores in step): tried in
--- score order, so a wide search stops at the first standable one.
-local function pickSign(id: string, candidates: { Sites.Point }, scores: { number }): Sites.Point
-	local order: { number } = {}
-	for i in candidates do
-		table.insert(order, i)
-	end
-	table.sort(order, function(a: number, b: number): boolean
-		if scores[a] ~= scores[b] then
-			return scores[a] < scores[b]
-		end
-		return a < b
-	end)
-	for _, i in order do
-		local c = candidates[i]
-		if standable(c.x, c.z) then
-			return table.freeze({ x = c.x, z = c.z })
-		end
-	end
-	error(`{id}'s for-sale sign has nowhere to stand`)
-end
-
+-- Where `site`'s for-sale sign stands: of the spots tried, the standable one with the lowest score, the first on a tie.
 local function signOf(site: Sites.Site, hx: number, hz: number): Sites.Point
-	local candidates: { Sites.Point }, scores: { number } = {}, {}
+	local best: Sites.Point? = nil
+	local lowest = math.huge
+	local function try(x: number, z: number, score: number)
+		if score < lowest and standable(x, z) then
+			best, lowest = { x = x, z = z }, score
+		end
+	end
+	-- The spots on a `step` grid round (ax, az), `reach` steps each way, scored by distance plus `extra`: ring by ring
+	-- outward, stopping at the first ring too far to beat the best so far.
+	local function around(ax: number, az: number, step: number, reach: number, extra: ((number, number) -> number)?)
+		for ring = 0, reach do
+			if ring * step >= lowest then
+				return
+			end
+			for i = -ring, ring do
+				for k = -ring, ring, if math.abs(i) == ring then 1 else 2 * ring do
+					local x, z = ax + i * step, az + k * step
+					local distance = step * math.sqrt(i * i + k * k)
+					if distance < lowest then
+						try(x, z, distance + if extra then extra(x, z) else 0)
+					end
+				end
+			end
+		end
+	end
 	local door = approaches[site.id]
 	local landing = Waterfront.landing(site.id)
 	if site.water and not landing then
-		-- Reached only by swimming: the dry shore point nearest the pad, on a 1-stud grid.
-		for i = -SHORE_REACH, SHORE_REACH do
-			for k = -SHORE_REACH, SHORE_REACH do
-				table.insert(candidates, { x = site.x + i, z = site.z + k })
-				table.insert(scores, math.sqrt(i * i + k * k))
-			end
-		end
-	elseif door or landing then
-		-- The spot nearest the approach point (the stub runs out of the door through it), or the land end of a water
-		-- site's gangway or stair, that is off every trail; a walk-in's near its lot's level, not down the slope beside a
-		-- terrace.
-		local a = if door then door.approach else landing :: Sites.Point
-		for i = -SIGN_REACH, SIGN_REACH do
-			for k = -SIGN_REACH, SIGN_REACH do
-				local dx, dz = i * SIGN_STEP, k * SIGN_STEP
-				table.insert(candidates, { x = a.x + dx, z = a.z + dz })
-				local off = if door then math.abs(Heightmap.height(a.x + dx, a.z + dz) - site.y) else 0
-				table.insert(scores, math.sqrt(dx * dx + dz * dz) + math.max(off - SIGN_LEVEL, 0) * SIGN_CLIMB)
-			end
-		end
+		-- Reached only by swimming: the dry shore point nearest the pad.
+		around(site.x, site.z, 1, SHORE_REACH)
+	elseif landing then
+		-- Beside the land end of a water site's gangway or stair.
+		around(landing.x, landing.z, SIGN_STEP, SIGN_REACH)
+	elseif door then
+		-- Beside the approach point (the stub runs out of the door through it), near its lot's level, not down the slope
+		-- beside a terrace.
+		around(door.approach.x, door.approach.z, SIGN_STEP, SIGN_REACH, function(x: number, z: number): number
+			return math.max(math.abs(Heightmap.height(x, z) - site.y) - SIGN_LEVEL, 0) * SIGN_CLIMB
+		end)
 	else
-		-- Just outside a corner of the outline, the corner nearest the site's own stop on the trails.
+		-- Just outside the outline, where that comes nearest the site's own stop on the trails. Where a trail runs right
+		-- through (the basketball pavilion), both ends are about as near: the one nearer the camp's middle, where buyers
+		-- come from.
 		local stop = Routes.stop(site.id)
-		for _, cx in { -1, 1 } do
-			for _, cz in { -1, 1 } do
-				local c = { x = site.x + cx * (hx + SIGN_OUT), z = site.z + cz * (hz + SIGN_OUT) }
-				table.insert(candidates, c)
-				table.insert(scores, math.sqrt((c.x - stop.x) ^ 2 + (c.z - stop.z) ^ 2))
+		local ox, oz = hx + SIGN_OUT, hz + SIGN_OUT
+		local function edge(x: number, z: number)
+			if onSite(x, z, SIGN_ROOM, site.id) then
+				return
+			end
+			try(x, z, math.sqrt((x - stop.x) ^ 2 + (z - stop.z) ^ 2) + SIGN_FAR * math.sqrt(x * x + z * z))
+		end
+		for side = -1, 1, 2 do
+			for x = site.x - ox, site.x + ox, SIGN_STEP do
+				edge(x, site.z + side * oz)
+			end
+			for z = site.z - oz, site.z + oz, SIGN_STEP do
+				edge(site.x + side * ox, z)
 			end
 		end
 	end
-	return pickSign(site.id, candidates, scores)
+	return table.freeze(assert(best, `{site.id}'s for-sale sign has nowhere to stand`))
 end
 
 -- What an unbought site shows. `price` is what buying it costs now, nil when the game sells it no way yet.
