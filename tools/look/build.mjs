@@ -43,7 +43,10 @@ export function page(scenes) {
 			here("node_modules/@fontsource/fredoka-one/files/fredoka-one-latin-400-normal.woff2"),
 		).toString("base64"),
 		IMPORTS: JSON.stringify({
-			imports: { three: url(main.replaceAll("'./three.core.js'", "'three-core'")), "three-core": url(three("three.core.js")) },
+			imports: {
+				three: url(main.replaceAll("'./three.core.js'", "'three-core'")),
+				"three-core": url(three("three.core.js")),
+			},
 		}),
 		DATA: JSON.stringify(packed(scenes)).replaceAll("<", "\\u003c"),
 		PAGE: readFileSync(here("page.js"), "utf8"),

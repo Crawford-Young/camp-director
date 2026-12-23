@@ -9,6 +9,8 @@ const sub = (a, b) => a.map((v, i) => v - b[i]);
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const unit = (a) => a.map((v) => v / Math.hypot(...a));
+// How far in front of the camera a point is.
+const depth = (point, view) => dot(sub(point, view.from), unit(sub(view.to, view.from)));
 
 // The pixel a point lands on, `offset` studs along the camera's own axes from it, seen from `from` towards `to`.
 export function pixel(point, { from, to }, [width, height], offset = [0, 0, 0]) {
@@ -69,7 +71,7 @@ export async function check(browser, id, view, size) {
 
 	// Points: the middles of the nearest parts in front of the camera, a small ball drawn at each.
 	const ahead = parts
-		.map((p) => ({ p, at: pixel(p.cframe, view, size), far: dot(sub(p.cframe, view.from), unit(sub(view.to, view.from))) }))
+		.map((p) => ({ p, at: pixel(p.cframe, view, size), far: depth(p.cframe, view) }))
 		.filter(({ at, far }) => far > 10 && at[0] > 40 && at[1] > 40 && at[0] < size[0] - 40 && at[1] < size[1] - 40)
 		.sort((a, b) => a.far - b.far);
 	const points = [0, 0.25, 0.5, 0.75, 0.99].map((f) => ahead[Math.floor(f * ahead.length)]);
@@ -85,7 +87,7 @@ export async function check(browser, id, view, size) {
 	// Labels: as many pixels as they say, near and far, about the point they hang on.
 	const labels = await ask(() => look.labels());
 	const flat = labels
-		.map((l, i) => ({ l, i, at: pixel(l.at, view, size, l.offset), far: dot(sub(l.at, view.from), unit(sub(view.to, view.from))) }))
+		.map((l, i) => ({ l, i, at: pixel(l.at, view, size, l.offset), far: depth(l.at, view) }))
 		.filter(({ l, at, far }) => {
 			const [w, h] = [l.size[1] / 2, l.size[3] / 2];
 			return !l.size[0] && far > 1 && at[0] > w && at[1] > h && at[0] < size[0] - w && at[1] < size[1] - h;
@@ -113,7 +115,10 @@ export async function check(browser, id, view, size) {
 		const short = slack(part) + PLACE;
 		const fits = want.every(
 			([low, high], a) =>
-				drawn[i][a][0] > low - PLACE && drawn[i][a][0] < low + short && drawn[i][a][1] < high + PLACE && drawn[i][a][1] > high - short,
+				drawn[i][a][0] > low - PLACE &&
+				drawn[i][a][0] < low + short &&
+				drawn[i][a][1] < high + PLACE &&
+				drawn[i][a][1] > high - short,
 		);
 		const kind = `${turned(part) ? "turned " : ""}${part.shape}`;
 		count[kind] = (count[kind] ?? 0) + 1;
