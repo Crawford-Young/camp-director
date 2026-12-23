@@ -24,12 +24,13 @@ local function pieces(width: number, height: number, touch: boolean): { [string]
 		roster = HudLayout.roster(width, height, touch, MANY),
 		shop = HudLayout.shop(width, height),
 		shopToggle = HudLayout.shopToggle(width, height),
-		sound = HudLayout.sound(width, height),
+		sound = HudLayout.sound(width, height, touch),
 		toast = HudLayout.toast(width, height),
 	}
 end
 
 local DEVICES = {
+	{ name = "the smallest phone", width = 568, height = 320 },
 	{ name = "a small phone", width = 667, height = 375 },
 	{ name = "a large phone", width = 932, height = 430 },
 	{ name = "a tablet", width = 1180, height = 820 },
@@ -66,7 +67,7 @@ describe("HudLayout on touch devices", function()
 		end)
 		it(`keeps the camper list clear of the Sound button on {device.name}`, function()
 			local roster = HudLayout.roster(width, height, true, MANY)
-			expect(covers(roster, HudLayout.sound(width, height))).toBe(false)
+			expect(covers(roster, HudLayout.sound(width, height, true))).toBe(false)
 		end)
 	end
 	it("ends the camper list just above the jump button on a small phone", function()
@@ -81,6 +82,41 @@ describe("HudLayout on touch devices", function()
 	it("shortens the shop to what a small phone has over its button", function()
 		expect(HudLayout.shop(667, 317)).toEqual({ x = 183, y = 12, width = 300, height = 241 })
 	end)
+end)
+
+describe("HudLayout.sound", function()
+	it("narrows on the smallest phone, where the jump button is close", function()
+		expect(HudLayout.sound(568, 262, true)).toEqual({ x = 372, y = 218, width = 93, height = 32 })
+	end)
+	it("is its full width with room for it, and without touch", function()
+		expect(HudLayout.sound(667, 317, true).width).toBe(110)
+		expect(HudLayout.sound(568, 262, false).width).toBe(110)
+	end)
+end)
+
+describe("HudLayout.testPanel", function()
+	it("fills the corner under the camper list on a desktop, and folds down to it", function()
+		expect(HudLayout.testPanel(1920, 1022, true)).toEqual({ x = 1608, y = 324, width = 300, height = 686 })
+		expect(HudLayout.testPanel(1920, 1022, false)).toEqual({ x = 1608, y = 962, width = 300, height = 48 })
+	end)
+	it("leaves the corner once less than 200 px is left there", function()
+		expect(HudLayout.testPanelFits(536)).toBe(true)
+		expect(HudLayout.testPanelFits(535)).toBe(false)
+	end)
+	for _, device in DEVICES do
+		local width, height = area(device.width, device.height)
+		it(`is clear of the camper list, and its jump button on a phone, on {device.name}`, function()
+			for _, open in { true, false } do
+				local panel = HudLayout.testPanel(width, height, open)
+				expect(covers(panel, HudLayout.roster(width, height, true, MANY))).toBe(false)
+				if not HudLayout.testPanelFits(height) then
+					expect(covers(panel, HudLayout.jumpButton(width, height))).toBe(false)
+					expect(covers(panel, HudLayout.shopToggle(width, height))).toBe(false)
+				end
+				expect(panel.x >= 0 and panel.y >= 0).toBe(true)
+			end
+		end)
+	end
 end)
 
 describe("HudLayout on a desktop", function()

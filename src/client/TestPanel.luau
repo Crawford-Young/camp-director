@@ -5,10 +5,9 @@
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
+local HudLayout = require(Shared:WaitForChild("HudLayout") :: ModuleScript)
 local TestChecks = require(Shared:WaitForChild("TestChecks") :: ModuleScript)
 
-local WIDTH = 300
-local FOLDED = 48 -- high enough for the title alone
 local BLUE = Color3.fromRGB(41, 128, 185)
 local GRAY = Color3.fromRGB(110, 100, 90)
 
@@ -39,22 +38,23 @@ function TestPanel.start(gui: ScreenGui, kit: Kit)
 	local remote = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("TestPanel") :: RemoteEvent
 	local campState = ReplicatedStorage:WaitForChild("CampState")
 
-	local open = UDim2.new(0, WIDTH, 1, -336) -- up to the camper list at its longest
 	local frame = kit.panel("TestPanel", gui)
-	frame.AnchorPoint = Vector2.new(1, 1)
-	frame.Position = UDim2.new(1, -12, 1, -12)
-	frame.Size = open
 	frame.ClipsDescendants = true
 	kit.list(frame, 6)
 
 	local body: ScrollingFrame
 	local server: TextLabel
 	local title: TextButton
-	title = kit.button(frame, "Test panel  (hide)", GRAY, 1, function()
-		body.Visible = not body.Visible
-		server.Visible = body.Visible
-		title.Text = if body.Visible then "Test panel  (hide)" else "Test panel  (show)"
-		frame.Size = if body.Visible then open else UDim2.fromOffset(WIDTH, FOLDED)
+	local function show(open: boolean)
+		body.Visible = open
+		server.Visible = open
+		title.Text = if open then "Test panel  (hide)" else "Test panel  (show)"
+		local rect = HudLayout.testPanel(gui.AbsoluteSize.X, gui.AbsoluteSize.Y, open)
+		frame.Position = UDim2.fromOffset(rect.x, rect.y)
+		frame.Size = UDim2.fromOffset(rect.width, rect.height)
+	end
+	title = kit.button(frame, "", GRAY, 1, function()
+		show(not body.Visible)
 	end)
 	title.Size = UDim2.new(1, 0, 0, 28)
 
@@ -74,6 +74,11 @@ function TestPanel.start(gui: ScreenGui, kit: Kit)
 	local gutter = Instance.new("UIPadding")
 	gutter.PaddingRight = UDim.new(0, 10) -- clear of the scroll bar
 	gutter.Parent = body
+	-- On a phone it covers part of the HUD, so there it starts folded.
+	show(HudLayout.testPanelFits(gui.AbsoluteSize.Y))
+	gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+		show(body.Visible)
+	end)
 
 	local order = 0
 	local function nextOrder(): number

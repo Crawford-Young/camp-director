@@ -207,14 +207,17 @@ local function place(piece: GuiObject, rect: HudLayout.Rect)
 	piece.Size = UDim2.fromOffset(rect.width, rect.height)
 end
 
+-- Roblox shows its touch controls while touch is the input in use.
+local function touching(): boolean
+	return UserInputService.PreferredInput == Enum.PreferredInput.Touch
+end
+
 local function fitRoster(count: number)
 	local open = rosterOpen and count > 0
 	rosterTitle.Text = if rosterOpen then "Campers  –" else "Campers  +"
 	rows.Visible = open
-	-- Roblox shows its touch controls while touch is the input in use.
-	local touch = UserInputService.PreferredInput == Enum.PreferredInput.Touch
 	local screen = gui.AbsoluteSize
-	place(roster, HudLayout.roster(screen.X, screen.Y, touch, if open then count else 0))
+	place(roster, HudLayout.roster(screen.X, screen.Y, touching(), if open then count else 0))
 end
 local rosterCount = 0
 rosterTitle.Activated:Connect(function()
@@ -756,7 +759,7 @@ local function layout()
 	column.Size = UDim2.fromOffset(columnRect.width, 0) -- as tall as its panels
 	place(shop, HudLayout.shop(screen.X, screen.Y))
 	place(shopToggle, HudLayout.shopToggle(screen.X, screen.Y))
-	place(soundToggle, HudLayout.sound(screen.X, screen.Y))
+	place(soundToggle, HudLayout.sound(screen.X, screen.Y, touching()))
 	place(toast, HudLayout.toast(screen.X, screen.Y))
 	fitRoster(rosterCount)
 end
