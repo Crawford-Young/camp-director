@@ -161,6 +161,9 @@ describe("the lanes", function()
 end)
 
 describe("Cars.KERB", function()
+	it("holds 48 campers going home at once", function()
+		expect(#Cars.KERB).toBe(48)
+	end)
 	it("stands the campers apart, clear of the props, on the camp's side of the stop", function()
 		for i, spot in Cars.KERB do
 			for j = 1, i - 1 do
@@ -168,7 +171,7 @@ describe("Cars.KERB", function()
 				expect(math.sqrt((other.x - spot.x) ^ 2 + (other.z - spot.z) ^ 2) >= 2).toBe(true)
 			end
 			for _, entry in Decor.world() do
-				expect(math.sqrt((entry.x - spot.x) ^ 2 + (entry.z - spot.z) ^ 2) > 3).toBe(true)
+				expect(math.sqrt((entry.x - spot.x) ^ 2 + (entry.z - spot.z) ^ 2) > 4).toBe(true)
 			end
 			expect(spot.z < Cars.GET_OUT.z).toBe(true)
 			-- The front rows fill first.
