@@ -1,0 +1,255 @@
+--!nocheck
+-- Runs the real server code (src/server, on the stand-ins in tests/roblox.luau) with players on the water blob, and
+-- checks who BlobService launches and when. The test moves the players itself: it can't show the flight, which is the
+-- client's (BlobClient) and Roblox's physics.
+
+local BlobPhysics = require("../src/shared/BlobPhysics")
+local Economy = require("../src/shared/Economy")
+local Harness = require("./harness")
+local Roblox = require("./roblox")
+local SaveData = require("../src/shared/SaveData")
+local lune = require("@lune/roblox")
+
+local describe, it, expect = Harness.describe, Harness.it, Harness.expect
+
+local FRAME = 1 / 32
+local DIRECTOR = 11
+local STAND = BlobPhysics.STAND
+local top, jump, launch = BlobPhysics.BLOB.top, BlobPhysics.JUMP_ANCHOR, BlobPhysics.LAUNCH_ANCHOR
+
+local profile = SaveData.default(0, 1)
+profile.rebirths = 4
+profile.cabinLevels = { 3, 3, 3, 3, 3 }
+for _, activity in Economy.ACTIVITIES do
+	table.insert(profile.activities, activity.id)
+end
+
+describe("players on the water blob", function()
+	local world = Roblox.new(1, { [`player_{DIRECTOR}`] = profile })
+	world.start()
+	while not world.ReplicatedStorage:FindFirstChild("OutfitPreviews") do
+		assert(#world.errors == 0 and world.now < 60, `the server didn't start: {world.errors[1]}`)
+		world.step(FRAME)
+	end
+	local ann = world.join("Ann", DIRECTOR)
+	world.step(1) -- the first whose save has loaded directs
+	local ben = world.join("Ben", 22)
+	local sites = world.workspace.Camp.Sites
+
+	local function run(seconds: number)
+		local ends = world.now + seconds
+		while world.now < ends do
+			world.step(FRAME)
+		end
+	end
+	local function put(player: any, at: { x: number, z: number }, y: number)
+		player.Character:PivotTo(lune.CFrame.new(at.x, y, at.z))
+	end
+	-- Everyone launched while `f` runs, as "name action".
+	local function during(f: () -> ()): { string }
+		local before = #world.launched
+		f()
+		local list = {}
+		for i = before + 1, #world.launched do
+			table.insert(list, `{world.launched[i].player.Name} {world.launched[i].action}`)
+		end
+		return list
+	end
+	local function away(player: any)
+		put(player, { x = 60, z = 60 }, 40)
+	end
+	-- `player` steps off something `height` over the blob onto its jump zone, then stands there `after` seconds.
+	local function dropOnto(player: any, height: number, after: number)
+		local y, v = top + STAND + height, 0
+		while y > top + STAND do
+			put(player, jump, y)
+			world.step(FRAME)
+			v += BlobPhysics.GRAVITY * FRAME
+			y -= v * FRAME
+		end
+		put(player, jump, top + STAND)
+		run(after)
+	end
+	local function promptOf(model: any): any
+		return model.LaunchPromptAnchor.LaunchPrompt
+	end
+
+	away(ann)
+	away(ben)
+	while not (sites:FindFirstChild("water_blob") and sites.water_blob:FindFirstChild("Blob")) do
+		assert(world.now < 120, "the camp has no blob")
+		world.step(FRAME)
+	end
+	run(3) -- the blob's mesh loads
+	local model = sites.water_blob
+
+	it("launches whoever is on the tip when someone jumps from the tower, once", function()
+		put(ben, launch, top + STAND)
+		expect(during(function()
+			dropOnto(ann, 10.5, 10)
+		end)).toEqual({ "Ben launch", "Ann bounce" })
+		-- Ben's launch is the one worked out for where they stood and how fast Ann hit.
+		local speed = math.sqrt(2 * BlobPhysics.GRAVITY * 10.5)
+		local v = BlobPhysics.launchVelocity(launch.x, top + STAND, launch.z, BlobPhysics.power(speed))
+		local sent, bounce = world.launched[#world.launched - 1].velocity, world.launched[#world.launched].velocity
+		expect((sent - lune.Vector3.new(v.vx, v.vy, v.vz)).Magnitude < 0.01).toBe(true)
+		expect((bounce - lune.Vector3.new(0, BlobPhysics.jumperBounce(speed), 0)).Magnitude < 0.01).toBe(true)
+	end)
+
+	it("does nothing for a landing within the cooldown of the last launch", function()
+		put(ben, launch, top + STAND)
+		expect(during(function()
+			dropOnto(ann, 10.5, 0.5)
+			dropOnto(ann, 10.5, 3)
+			dropOnto(ann, 10.5, 3)
+		end)).toEqual({ "Ben launch", "Ann bounce", "Ben launch", "Ann bounce" })
+	end)
+
+	it("launches nobody for a hop, or for someone who only stands or walks there", function()
+		put(ben, launch, top + STAND)
+		expect(during(function()
+			dropOnto(ann, 7.2, 5)
+			for z = jump.z, launch.z, -0.5 do
+				put(ann, { x = jump.x, z = z }, top + STAND)
+				world.step(FRAME)
+			end
+		end)).toEqual({})
+	end)
+
+	it("launches nobody off the tip: on the middle, in the water beside it, or away", function()
+		for _, at in { { BlobPhysics.BLOB.cz, STAND }, { launch.z, -4 }, { 60, STAND } } do
+			put(ben, { x = launch.x, z = at[1] }, top + at[2])
+			expect(during(function()
+				dropOnto(ann, 10.5, 3)
+			end)).toEqual({ "Ann bounce" })
+		end
+	end)
+
+	it("launches the one who presses the prompt from the tip, never faster than the cooldown", function()
+		away(ann)
+		local prompt = promptOf(model)
+		expect(during(function()
+			world.press(ben, prompt)
+			world.press(ben, prompt)
+			run(BlobPhysics.COOLDOWN)
+			world.press(ben, prompt)
+			run(3)
+		end)).toEqual({ "Ben launch", "Ben launch" })
+	end)
+
+	it("keeps the prompt out of a swimmer's reach, and refuses one who sends it anyway", function()
+		local prompt = promptOf(model)
+		local blob = BlobPhysics.BLOB
+		local anchor = prompt.Parent.Position
+		-- A swimmer's root is at the water, a stud or more off the blob's side.
+		local water = top - 3.5
+		for _, at in { { blob.xMin - 1, launch.z }, { blob.xMax + 1, launch.z }, { launch.x, blob.zMin - 1 } } do
+			local gap = (anchor - lune.Vector3.new(at[1], water, at[2])).Magnitude
+			expect(gap > prompt.MaxActivationDistance).toBe(true)
+		end
+		local where = prompt.Parent.CFrame
+		expect(during(function()
+			prompt.Parent.CFrame = lune.CFrame.new(launch.x, water, launch.z) -- press() puts the player there
+			world.press(ben, prompt)
+			prompt.Parent.CFrame = where
+			run(2)
+		end)).toEqual({})
+	end)
+
+	it("squashes the blob, tilts its box and mesh as one, and puts both back", function()
+		local box, mesh = model.Blob, model.BlobMesh
+		local boxAt, meshAt = box.CFrame, mesh.CFrame
+		local height = box.Size.Y
+		away(ben)
+		local least, tilted, apart = height, 0, 0
+		put(ann, jump, top + STAND + 10.5)
+		world.step(FRAME)
+		put(ann, jump, top + STAND)
+		for _ = 1, 32 do
+			world.step(FRAME)
+			least = math.min(least, box.Size.Y)
+			tilted = math.max(tilted, 1 - box.CFrame.UpVector.Y)
+			apart = math.max(apart, (box.CFrame.UpVector - mesh.CFrame.UpVector).Magnitude)
+		end
+		expect(least < height - 0.3).toBe(true)
+		expect(tilted > 1e-4).toBe(true)
+		expect(apart < 1e-4).toBe(true)
+		run(2)
+		expect(box.Size.Y).toBe(height)
+		expect((box.Position - boxAt.Position).Magnitude < 1e-4).toBe(true)
+		expect((mesh.Position - meshAt.Position).Magnitude < 1e-4).toBe(true)
+		expect(mesh.CFrame.UpVector.Y > 1 - 1e-6).toBe(true)
+	end)
+
+	it("lets a camper ride it while players use it, and neither disturbs the other", function()
+		-- A camper on its turn is past the shore end of the blob, over it.
+		local function rider(): any
+			for _, camper in world.workspace.Camp.Campers:GetChildren() do
+				local at = camper.HumanoidRootPart.Position
+				if math.abs(at.X - launch.x) < 1 and at.Z < jump.z and at.Z > launch.z and at.Y > top then
+					return camper
+				end
+			end
+			return nil
+		end
+		away(ann)
+		put(ben, launch, top + STAND)
+		local found
+		expect(during(function()
+			local ends = world.now + 1500
+			while not found and world.now < ends do
+				world.step(FRAME)
+				found = rider()
+			end
+		end)).toEqual({}) -- a camper coming down on it launches no one
+		expect(found ~= nil).toBe(true)
+		local hits = during(function()
+			put(ann, jump, top + STAND + 10.5)
+			world.step(FRAME)
+			put(ann, jump, top + STAND)
+			world.step(FRAME)
+		end)
+		expect(hits).toEqual({ "Ben launch", "Ann bounce" })
+		away(ann)
+		away(ben)
+		-- It still flies off the end and swims back to its waiting spot.
+		local furthest, back = 0, false
+		local ends = world.now + 60
+		while not back and world.now < ends do
+			world.step(FRAME)
+			local at = found.HumanoidRootPart.Position
+			furthest = math.min(furthest, at.Z)
+			back = furthest < BlobPhysics.BLOB.zMin - 4 and at.X < BlobPhysics.BLOB.xMin and at.Y > top - 3.5
+		end
+		expect(back).toBe(true)
+	end)
+
+	it("goes with the site, and comes back with a new one", function()
+		put(ben, launch, top + STAND)
+		local old = model:Clone()
+		model:Destroy()
+		expect(during(function()
+			dropOnto(ann, 10.5, 2)
+		end)).toEqual({})
+		for _, child in old:GetChildren() do -- what BlobService added
+			if
+				string.find(child.Name, "Pad$")
+				or string.find(child.Name, "Splash$")
+				or child.Name == "LaunchPromptAnchor"
+			then
+				child:Destroy()
+			end
+		end
+		old:SetAttribute("BlobAttached", nil)
+		old.Parent = sites
+		run(1)
+		expect(during(function()
+			dropOnto(ann, 10.5, 2)
+		end)).toEqual({ "Ben launch", "Ann bounce" })
+	end)
+
+	it("plays without a script error", function()
+		expect(world.errors).toEqual({})
+		expect(world.warnings).toEqual({})
+	end)
+end)
