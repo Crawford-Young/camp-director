@@ -382,9 +382,10 @@ end)()
 local CURB = 0.8
 
 local EAST_CURB_IN = 2 -- the bank outside the bay's east edge is higher than the curb
-local WALK_GAP = table.freeze({ from = 212.5, to = 218.5 }) -- where campers walk out east
+local WALK_GAP = table.freeze({ from = 210, to = 218.5 }) -- where campers walk out east
+local HIDEOUT_GAP = table.freeze({ from = 42, to = 48 }) -- in x: where they walk out to the hiding spot behind the bay
 
--- Low curbs round the parking bay. The west side is open to the drive and the east side has a gap for campers.
+-- Low curbs round the parking bay. The west side is open to the drive; the east and south sides have a gap for campers.
 function Entrance.curbParts(): { Piece }
 	local s = PARKING
 	local y = Heightmap.height(s.x, s.z) - 0.15
@@ -394,9 +395,13 @@ function Entrance.curbParts(): { Piece }
 	local function eastCurb(z0: number, z1: number): Piece
 		return box("ParkingCurbEast", "stone", east, y, (z0 + z1) / 2, CURB, 2.1, z1 - z0)
 	end
+	local function southCurb(xa: number, xb: number): Piece
+		return box("ParkingCurbSouth", "stone", (xa + xb) / 2, y, south, xb - xa, 2.1, CURB)
+	end
 	return {
 		box("ParkingCurbNorth", "stone", (x0 + x1) / 2, y, north, x1 - x0, 2.1, CURB),
-		box("ParkingCurbSouth", "stone", (x0 + x1) / 2, y, south, x1 - x0, 2.1, CURB),
+		southCurb(x0, HIDEOUT_GAP.from),
+		southCurb(HIDEOUT_GAP.to, x1),
 		eastCurb(north + CURB / 2, WALK_GAP.from),
 		eastCurb(WALK_GAP.to, south - CURB / 2),
 	}
