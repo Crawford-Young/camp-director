@@ -9,7 +9,7 @@ Roblox camp-director tycoon: run a summer camp, keep track of the campers, upgra
 | `src/shared/` | `ReplicatedStorage.Shared` | Pure ModuleScripts: game math and the world's shape (`Scale`, `Sites`, `Heightmap`, `Boundary`, `Paths`, `Routes`, `Patrol`, `Looks`, `Outfits`, `MissingRules`, `HidingSpots`, `Fights`, `Greybox`, `Props`, `Furniture`, `Waterfront`, `BlobPhysics`, `ToyMotion`, `ToyTrip`, `Spots`, `CampDay`, `Timetable`, `Skies`, `Lots`, `Seasons`, `Team`, `Speed`, `Pacing`, `ArrivalQueue`, `Cars`, `Entrance`, `Decor`, `Scatter`, `WorldArt`; one line each in README, The world), no Roblox services, Lune-tested |
 | `src/server/` | `ServerScriptService.Server` | Server glue: the world build (`CampBuilder` → `TerrainBuilder`, `Sky`, `Scenery`, `Furnishings`, `Art`), the camp day (`DayClock` → `Sky`), the interactive water blob (`BlobService`), camper and counselor character rigs (`Rigs`), the cars (`CarModels`), players, remotes, DataStores, receipts |
 | `src/client/` | `StarterPlayer.StarterPlayerScripts.Client` | The HUD LocalScript and interactive blob impulse receiver (`BlobClient`): displays server state, asks the server to act |
-| `tests/` | not synced | `*.spec.luau` run by `lune run tests/run` (tiny harness in `tests/harness.luau`) |
+| `tests/` | not synced | `*.spec.luau` run by `lune run tests/run` (tiny harness in `tests/harness.luau`); `whole-camp.spec.luau` plays the real server code on the engine stand-ins in `roblox.luau` (README, Work on it) |
 
 A new top-level folder needs a mapping in `default.project.json`.
 
