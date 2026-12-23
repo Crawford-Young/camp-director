@@ -259,6 +259,7 @@ local toast = Instance.new("TextLabel")
 -- A long notice (what a new season opens) wraps and the toast grows down to fit it.
 toast.AutomaticSize = Enum.AutomaticSize.Y
 toast.TextWrapped = true
+toast.ZIndex = 2 -- over the test panel, which is at the top on a low screen
 pad(toast, 8)
 toast.BackgroundColor3 = INK
 toast.BackgroundTransparency = 0.15
