@@ -518,10 +518,10 @@ describe("Routes.path", function()
 			end
 		end
 	end)
-	it("goes round the water onto the network and off it where there is a dry way", function()
-		-- By the lake, west of the creek, and south-west of it: the nearest trail is across the water from each.
+	it("goes round the water onto the network and off it where a dry way isn't far", function()
+		-- By the lake and west of the creek: the nearest trail is across the water from each.
 		local gate = Paths.DROP_OFF
-		for _, spot in { { x = -98, z = 18 }, { x = -56, z = 48 }, { x = -80, z = 198 }, { x = -38, z = 162 } } do
+		for _, spot in { { x = -98, z = 18 }, { x = -56, z = 48 } } do
 			for _, path in { Routes.path(spot.x, spot.z, gate.x, gate.z), Routes.path(gate.x, gate.z, spot.x, spot.z) } do
 				local first = path[1].x == spot.x and path[1].z == spot.z
 				local a = if first then path[1] else path[#path - 1]
@@ -535,6 +535,16 @@ describe("Routes.path", function()
 				end
 			end
 		end
+	end)
+	it("wades where the dry way is far longer", function()
+		-- Eight studs of water, or 400 more round by the bridge.
+		local toy = Routes.stop("high_dive")
+		expect(Routes.length(Routes.path(-72, 23, toy.x, toy.z, "high_dive")) < 120).toBe(true)
+	end)
+	it("still walks from dry ground with no dry way to the trails", function()
+		local gate = Paths.DROP_OFF
+		expect(Heightmap.water(-150, -200)).toBe(nil)
+		expect(#Routes.path(-150, -200, gate.x, gate.z) > 2).toBe(true)
 	end)
 	it("walks the built paths between the two end hops", function()
 		for _, w in walks() do

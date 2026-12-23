@@ -152,16 +152,16 @@ local function crossesShell(a: Point, b: Point): boolean
 	return false
 end
 
--- Whether the straight walk a -> b stays out of the water, sampled every stud. The ends aren't checked: a camper may
--- be standing at the water's edge.
-local function dry(a: Point, b: Point): boolean
-	local n = math.ceil(dist(a.x, a.z, b.x, b.z))
+-- How many studs of the straight walk a -> b are in the water, sampled every stud. The ends aren't counted: a camper
+-- may be standing at the water's edge.
+local function wading(a: Point, b: Point): number
+	local n, wet = math.ceil(dist(a.x, a.z, b.x, b.z)), 0
 	for k = 1, n - 1 do
 		if Heightmap.water(a.x + (b.x - a.x) * k / n, a.z + (b.z - a.z) * k / n) then
-			return false
+			wet += 1
 		end
 	end
-	return true
+	return wet
 end
 
 -- The graph ---------------------------------------------------------------------------------------------------------
@@ -376,8 +376,12 @@ function Routes.from(x: number, z: number, toId: string): { Point }
 	return walk(Routes.nearest(x, z).id, stopNode[toId])
 end
 
--- One end of a walk: a network node and the waypoints between it and the camper's spot (nearest the spot first).
-type End = { node: number, via: { Point } }
+-- One end of a walk: a network node, the waypoints between it and the camper's spot (nearest the spot first), the other
+-- end of the edge it joins (nil at a door or a stop) and what the hop's wading adds to its length (WADE).
+type End = { node: number, via: { Point }, other: number?, toll: number }
+
+-- A stud waded counts as this many walked, so a camper goes round the water when that isn't absurdly far.
+local WADE = 8
 
 -- The point on the network nearest (x, z) that a straight hop reaches without crossing a shell, and the leg it is on;
 -- the nearest of all if none does. With `dryOnly`, one the hop also reaches dry, or nil.
@@ -391,7 +395,7 @@ local function join(x: number, z: number, dryOnly: boolean): (Leg?, Point)
 		if d < bestDistance then
 			best, bestPoint, bestDistance = l, p, d
 		end
-		if d < clearDistance and not crossesShell(here, p) and (not dryOnly or dry(here, p)) then
+		if d < clearDistance and not crossesShell(here, p) and (not dryOnly or wading(here, p) == 0) then
 			clear, clearPoint, clearDistance = l, p, d
 		end
 	end
@@ -401,24 +405,30 @@ local function join(x: number, z: number, dryOnly: boolean): (Leg?, Point)
 	return best, bestPoint
 end
 
--- Where a camper at (x, z) joins the network: out through its door from inside a walk-in; otherwise a hop to the
--- nearest point on it, or from dry ground to the nearest one it reaches dry if there is one, then either end of the
--- edge it is on. The slower look for a dry hop runs only when the nearest one is wet: a bell sets the whole camp
--- walking at once.
+-- Where a camper at (x, z) can join the network: out through its door from inside a walk-in; otherwise a hop to the
+-- nearest point on it, then either end of the edge that is on. Where that hop leaves dry ground and wades, also one to
+-- the nearest point it reaches dry, if there is one: the whole walk decides (Routes.path). That slower look runs only
+-- when the nearest is wet: a bell sets the whole camp walking at once.
 local function ends(x: number, z: number): { End }
 	local shell = inWalls(x, z)
 	if shell then
-		return { { node = doorNode[shell.id], via = { shell.exit } } }
+		return { { node = doorNode[shell.id], via = { shell.exit }, toll = 0 } }
+	end
+	local out: { End } = {}
+	local function add(leg: Leg, p: Point, toll: number)
+		table.insert(out, { node = leg.i, via = { p }, other = leg.j, toll = toll })
+		table.insert(out, { node = leg.j, via = { p }, other = leg.i, toll = toll })
 	end
 	local leg, p = join(x, z, false)
-	if not Heightmap.water(x, z) and not dry(point(x, z), p) then
+	local wet = if Heightmap.water(x, z) then 0 else wading(point(x, z), p)
+	add(leg :: Leg, p, wet * WADE)
+	if wet > 0 then
 		local dryLeg, dryPoint = join(x, z, true)
 		if dryLeg then
-			leg, p = dryLeg, dryPoint
+			add(dryLeg, dryPoint, 0)
 		end
 	end
-	local on = leg :: Leg
-	return { { node = on.i, via = { p } }, { node = on.j, via = { p } } }
+	return out
 end
 
 local function hops(via: { Point }, n: Node, spot: Point): number
@@ -444,34 +454,34 @@ function Routes.path(fromX: number, fromZ: number, toX: number, toZ: number, sit
 	end
 	build()
 	local starts = ends(fromX, fromZ)
-	local finishes = if siteId then { { node = stopNode[siteId], via = {} } } else ends(toX, toZ)
+	local finishes = if siteId then { { node = stopNode[siteId], via = {}, toll = 0 } } else ends(toX, toZ)
 	local route: { Point } = {}
 	local bestCost = math.huge
-	-- Both ends on one edge: straight along it.
-	if not siteId and #starts == 2 and #finishes == 2 then
-		local a, b = starts[1], finishes[1]
-		if
-			(a.node == b.node and starts[2].node == finishes[2].node)
-			or (a.node == finishes[2].node and starts[2].node == b.node)
-		then
-			route, bestCost = { a.via[1], b.via[1] }, 0
-		end
-	end
-	if bestCost > 0 then
-		for _, s in starts do
-			for _, f in finishes do
-				local cost = hops(s.via, nodes[s.node], from)
-					+ (tree(s.node).cost[f.node] or math.huge)
-					+ hops(f.via, nodes[f.node], to)
-				if cost < bestCost then
-					bestCost = cost
-					route = table.clone(s.via)
-					for _, p in walk(s.node, f.node) do
-						table.insert(route, p)
-					end
-					for k = #f.via, 1, -1 do
-						table.insert(route, f.via[k])
-					end
+	for _, s in starts do
+		for _, f in finishes do
+			-- Both ends on one edge: straight along it.
+			local straight = s.other ~= nil
+				and f.other ~= nil
+				and ((s.node == f.node and s.other == f.other) or (s.node == f.other and s.other == f.node))
+			local cost = s.toll + f.toll
+			if straight then
+				local a, b = s.via[1], f.via[1]
+				cost += dist(from.x, from.z, a.x, a.z) + dist(a.x, a.z, b.x, b.z) + dist(b.x, b.z, to.x, to.z)
+			else
+				cost += hops(s.via, nodes[s.node], from) + (tree(s.node).cost[f.node] or math.huge) + hops(
+					f.via,
+					nodes[f.node],
+					to
+				)
+			end
+			if cost < bestCost then
+				bestCost = cost
+				route = table.clone(s.via)
+				for _, p in if straight then {} else walk(s.node, f.node) do
+					table.insert(route, p)
+				end
+				for k = #f.via, 1, -1 do
+					table.insert(route, f.via[k])
 				end
 			end
 		end

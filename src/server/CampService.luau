@@ -1512,7 +1512,7 @@ local NEED_COLORS: { [string]: Color3 } = {
 }
 local CABIN_COLOR = Color3.fromRGB(46, 204, 113)
 
--- What an owned walk-in building adds: a colour band with its name on the lintel over the door, outside the wall
+-- What an owned walk-in building adds: a slim colour band on the lintel over the door, outside the wall
 -- and walked through, so the door and the room stay clear.
 local function doorBand(folder: Instance, site: Site, shell: Scale.Building, color: Color3)
 	local door = Scale.doorSize(shell.door or "single")
@@ -1591,7 +1591,7 @@ local function buildActivity(folder: Instance, activity: Economy.Activity)
 	end
 end
 
--- An owned cabin slot's lodge or cabin shell gets its band and name: "Lodge 1", "Cabin 3".
+-- An owned cabin slot's lodge or cabin shell gets its band.
 local function buildCabin(folder: Instance, site: Site)
 	local shell = shellOf(site) :: Scale.Building
 	doorBand(folder, site, shell, CABIN_COLOR)

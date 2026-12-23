@@ -190,7 +190,7 @@ roster.AnchorPoint = Vector2.new(1, 0)
 roster.Position = UDim2.new(1, -12, 0, 12)
 roster.Size = UDim2.fromOffset(240, 300)
 -- The list folds down to its title, so it needn't cover what stands behind it, and is only as tall as its rows.
-local ROSTER_TITLE, ROSTER_ROW, ROSTER_MAX, ROSTER_PAD = 24, 20, 300, 10
+local ROSTER_TITLE, ROSTER_ROW, ROSTER_MAX, ROSTER_PAD = 36, 20, 300, 10
 local rosterOpen = true
 local rows = Instance.new("ScrollingFrame")
 local rosterTitle = Instance.new("TextButton")
@@ -206,7 +206,7 @@ local function fitRoster(count: number)
 	local open = rosterOpen and count > 0
 	rosterTitle.Text = if rosterOpen then "Campers  –" else "Campers  +"
 	rows.Visible = open
-	local listed = if open then 4 + count * (ROSTER_ROW + 2) else 0
+	local listed = if open then count * (ROSTER_ROW + 2) else 0
 	roster.Size = UDim2.fromOffset(240, math.min(ROSTER_MAX, 2 * ROSTER_PAD + ROSTER_TITLE + listed))
 end
 local rosterCount = 0
@@ -214,8 +214,8 @@ rosterTitle.Activated:Connect(function()
 	rosterOpen = not rosterOpen
 	fitRoster(rosterCount)
 end)
-rows.Position = UDim2.fromOffset(0, 28)
-rows.Size = UDim2.new(1, 0, 1, -28)
+rows.Position = UDim2.fromOffset(0, ROSTER_TITLE)
+rows.Size = UDim2.new(1, 0, 1, -ROSTER_TITLE)
 rows.BackgroundTransparency = 1
 rows.BorderSizePixel = 0
 rows.ScrollBarThickness = 6
