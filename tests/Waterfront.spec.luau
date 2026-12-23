@@ -284,11 +284,109 @@ describe("Waterfront sizes", function()
 			local run = 0
 			for i = 2, #pts do
 				run += math.sqrt((pts[i].x - pts[i - 1].x) ^ 2 + (pts[i].z - pts[i - 1].z) ^ 2)
-				expect(pts[i].y < pts[i - 1].y).toBe(true)
+				expect(pts[i].y <= pts[i - 1].y).toBe(true)
+				expect(pts[i].x == pts[i - 1].x or pts[i].z == pts[i - 1].z).toBe(true) -- no corner cut
 			end
 			expect(run >= 100).toBe(true)
 		end
 	)
+end)
+
+describe("Waterfront.CHUTE", function()
+	local pts, bars = Waterfront.CHUTE.points, Waterfront.CHUTE.bars
+
+	-- True when (x, z) is over the bar's plan, grown by `by` (every bar runs along x or z).
+	local function over(q: Waterfront.Bar, x: number, z: number, by: number): boolean
+		local alongX = math.abs(q.b.x - q.a.x) > math.abs(q.b.z - q.a.z)
+		local gx = by + (if alongX then 0 else q.width / 2)
+		local gz = by + (if alongX then q.width / 2 else 0)
+		return x > math.min(q.a.x, q.b.x) - gx
+			and x < math.max(q.a.x, q.b.x) + gx
+			and z > math.min(q.a.z, q.b.z) - gz
+			and z < math.max(q.a.z, q.b.z) + gz
+	end
+	local function under(name: string, x: number, z: number, by: number): Waterfront.Bar?
+		for _, q in bars do
+			if q.name == name and over(q, x, z, by) then
+				return q
+			end
+		end
+		return nil
+	end
+	-- The height of a bar's middle line beside (x, z).
+	local function line(q: Waterfront.Bar, x: number, z: number): number
+		local dx, dz = q.b.x - q.a.x, q.b.z - q.a.z
+		local u = ((x - q.a.x) * dx + (z - q.a.z) * dz) / (dx * dx + dz * dz)
+		return q.a.y + (q.b.y - q.a.y) * u
+	end
+	-- Calls `visit` every half stud of the ride, with the way it heads there.
+	local function ride(visit: (x: number, y: number, z: number, dx: number, dz: number) -> ())
+		for i = 2, #pts do
+			local a, b = pts[i - 1], pts[i]
+			local len = math.abs(b.x - a.x) + math.abs(b.z - a.z)
+			for d = 0.25, len - 0.25, 0.5 do
+				local u = d / len
+				visit(
+					a.x + (b.x - a.x) * u,
+					a.y + (b.y - a.y) * u,
+					a.z + (b.z - a.z) * u,
+					(b.x - a.x) / len,
+					(b.z - a.z) / len
+				)
+			end
+		end
+	end
+
+	it("puts no wall in the way of the ride", function()
+		ride(function(x, _, z, dx, dz)
+			for across = -2, 2, 0.5 do
+				local wall = under("ChuteWall", x - dz * across, z + dx * across, 0)
+				if wall then
+					error(`a wall crosses the ride at ({x}, {z})`)
+				end
+			end
+		end)
+	end)
+
+	it("keeps the floor on the ride's line all the way, turns included", function()
+		ride(function(x, y, z)
+			local found = 0
+			for _, q in bars do
+				if q.name == "Chute" and over(q, x, z, 0) then
+					found += 1
+					expect(line(q, x, z)).toBeCloseTo(y, 1e-6)
+				end
+			end
+			expect(found).toBe(1)
+		end)
+	end)
+
+	it("walls every edge of the floor but the way in and the way out", function()
+		local first, last = pts[1], pts[#pts]
+		local open = 0
+		for x = -164.1, -80, 0.2 do
+			for z = -145.1, -95, 0.2 do
+				-- just off the floor's edge
+				if under("Chute", x, z, 0.15) and not under("Chute", x, z, 0.01) then
+					local wall = under("ChuteWall", x, z, 0.01)
+					if wall then
+						-- it stands on the floor beside it and rises 2 over it
+						local floor = under("Chute", x, z, 0.15) :: Waterfront.Bar
+						local up = line(wall, x, z) - line(floor, x, z)
+						expect(up).toBeCloseTo(wall.height / 2, 0.1)
+						expect(wall.height).toBe(2)
+					else
+						open += 1
+						local atEnd = math.abs(x - first.x) < 0.2 or math.abs(x - last.x) < 0.2
+						if not atEnd then
+							error(`the chute's edge is open at ({x}, {z})`)
+						end
+					end
+				end
+			end
+		end
+		expect(open > 0).toBe(true)
+	end)
 end)
 
 describe("Waterfront headroom", function()
