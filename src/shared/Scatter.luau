@@ -127,11 +127,11 @@ local BOULDER_SINK = 0.3 -- its foot goes this far under the lowest ground it co
 local OVER_WATER, OVER_GROUND = 1, 1 -- how far its top must show
 
 -- The height a boulder's foot stands at on the ground as drawn, or nil where it would reach into the water or the slope
--- would swallow it.
-local function footing(x: number, z: number, radius: number, tall: number): number?
+-- would swallow it. `rim` measures its edge too, which the grid falls short of: it matters on a river bank.
+local function footing(x: number, z: number, radius: number, tall: number, rim: boolean?): number?
 	local lowest, highest, wettest = math.huge, -math.huge, -math.huge
 	local reach = radius + Heightmap.GRID
-	for k = 1, 48 do -- the rim, which the grid below falls short of
+	for k = 1, if rim then 48 else 0 do
 		local a = k * math.pi / 24
 		local px, pz = x + radius * math.cos(a), z + radius * math.sin(a)
 		if Heightmap.water(px, pz) then
@@ -201,7 +201,7 @@ do
 				local off = side * (a.half + out) / run
 				local x, z = a.x - dz * off, a.z + dx * off
 				if clear(x, z, flats, radius) and fits(x, z, radius) then
-					local y = footing(x, z, radius, size.y)
+					local y = footing(x, z, radius, size.y, true)
 					if y then
 						table.insert(boulders, { x = x, z = z, y = y, radius = radius, size = size, yaw = yaw })
 						break
