@@ -57,6 +57,7 @@ for id, activity in Sounds.ACTIVITIES do
 	emitters[id] = { sound = sound, clip = activity.clip, gap = activity.gap, playing = false, nextIn = 0 }
 end
 
+local random = Random.new()
 local splashes: { [string]: Sound } = {}
 for _, site in Sites.all() do
 	if Sounds.splashes(site.id) then
@@ -91,7 +92,7 @@ function Audio.step(here: { [string]: number }, dt: number)
 			e.nextIn -= dt * Sounds.pace(count)
 			if e.nextIn <= 0 then
 				e.sound:Play()
-				e.nextIn = Sounds.wait(e.gap, math.random())
+				e.nextIn = Sounds.wait(e.gap, random:NextNumber())
 			end
 		elseif not e.playing then
 			e.sound:Play()
