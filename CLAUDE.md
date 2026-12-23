@@ -13,7 +13,7 @@ Roblox camp-director tycoon: run a summer camp, keep track of the campers, upgra
 
 A new top-level folder needs a mapping in `default.project.json`.
 
-The world is code-built at server start from the transcribed valley dataset, every position from `Shared.Sites` placed with `CampBuilder.ground()`; purchasable sites start as lots (`Shared.Lots`). Tree/rock meshes are asset IDs in `WorldArt.TREES`/`ROCKS` (see README, The world). `Lighting.Technology` (`Future`) is set in the place because scripts can't set it, and StreamingEnabled stays on.
+The world is code-built at server start from the transcribed valley dataset, every position from `Shared.Sites` placed with `CampBuilder.ground()`; purchasable sites start as lots (`Shared.Lots`). Tree/rock meshes are in `WorldArt.NATURE`, with `WorldArt.TREES`/`ROCKS` as stand-ins (see README, The world). `Lighting.Technology` (`Future`) is set in the place because scripts can't set it, and StreamingEnabled stays on.
 
 ## Gates
 

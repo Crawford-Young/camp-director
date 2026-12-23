@@ -7,6 +7,7 @@ local MissingRules = require("../src/shared/MissingRules")
 local Paths = require("../src/shared/Paths")
 local Props = require("../src/shared/Props")
 local Routes = require("../src/shared/Routes")
+local Scale = require("../src/shared/Scale")
 local Scatter = require("../src/shared/Scatter")
 local Sites = require("../src/shared/Sites")
 local Waterfront = require("../src/shared/Waterfront")
@@ -404,32 +405,48 @@ describe("Scatter.placed", function()
 		end
 	end)
 
-	it("leaves room for a camper round every hideout and landmark, clear of the branches", function()
-		for _, list in { MissingRules.hideouts() :: { Sites.Point }, Sites.LANDMARKS :: any } do
-			for _, spot in list do
-				for _, p in placed do
-					if apart(p, spot) < p.reach + CAMPER_ROOM then
-						error(`the {p.kind} at {p.x}, {p.z} crowds {spot.x}, {spot.z}`)
+	it("leaves open the narrow ways between steep ground and water that a player can walk", function()
+		local function walkable(x: number, z: number): boolean
+			local east = Heightmap.height(x + 2, z) - Heightmap.height(x - 2, z)
+			local south = Heightmap.height(x, z + 2) - Heightmap.height(x, z - 2)
+			return Heightmap.water(x, z) == nil
+				and math.max(math.abs(east), math.abs(south)) / 4 <= Scale.WALK_GRADE_MAX
+		end
+		for _, p in placed do
+			if walkable(p.x, p.z) then
+				for k = 0, 7 do
+					local a = k * math.pi / 4
+					local r = p.solid + 6
+					if not walkable(p.x + r * math.cos(a), p.z + r * math.sin(a)) then
+						error(`the {p.kind} at {p.x}, {p.z} stands in a narrow way`)
 					end
 				end
 			end
 		end
 	end)
 
-	it("leaves room for a camper along every walk out, from every stop to every hideout and landmark", function()
+	it("leaves room to stand round every landmark, clear of the branches", function()
+		for _, spot in Sites.LANDMARKS do
+			for _, p in placed do
+				if apart(p, spot) < p.reach + CAMPER_ROOM then
+					error(`the {p.kind} at {p.x}, {p.z} crowds {spot.x}, {spot.z}`)
+				end
+			end
+		end
+	end)
+
+	it("leaves room to walk from every stop to every landmark", function()
 		local legs, seen = {}, {}
 		for _, id in Routes.STOP_IDS do
 			local s = Routes.stop(id)
-			for _, list in { MissingRules.hideouts() :: { Sites.Point }, Sites.LANDMARKS :: any } do
-				for _, spot in list do
-					local route = MissingRules.walkOut(s.x, s.z, spot)
-					for i = 2, #route do
-						local a, b = route[i - 1], route[i]
-						local key = `{a.x},{a.z},{b.x},{b.z}`
-						if not seen[key] then
-							seen[key] = true
-							table.insert(legs, { a = a, b = b })
-						end
+			for _, spot in Sites.LANDMARKS do
+				local route = MissingRules.walkOut(s.x, s.z, { x = spot.x, z = spot.z })
+				for i = 2, #route do
+					local a, b = route[i - 1], route[i]
+					local key = `{a.x},{a.z},{b.x},{b.z}`
+					if not seen[key] then
+						seen[key] = true
+						table.insert(legs, { a = a, b = b })
 					end
 				end
 			end

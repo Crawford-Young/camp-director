@@ -1,8 +1,8 @@
 --!strict
 -- Where a missing camper hides (camp-director#7): spots in the hills outside the fence that a player can walk to from
--- the camp centre, and that the ground or a tree hides from a player standing there. Pure; worked out from Heightmap
--- and Scatter once, on first use. Every tree and rock Scenery stands is in the way; of those only the trees count as
--- cover, and no building does.
+-- the camp centre and a camper from every stop (MissingRules.walkOut), and that the ground or a tree hides from a player
+-- standing there. Pure; worked out from Heightmap and Scatter once, on first use. Every tree and rock Scenery stands is
+-- in the way; of those only the trees count as cover, and no building does.
 
 local Heightmap = require("./Heightmap")
 local MissingRules = require("./MissingRules")
@@ -21,7 +21,7 @@ export type Config = {
 	treeWidth: number, -- how much of its width that cone has across its base
 	grade: number, -- the steepest rise per run on the walk there, and round the spot
 	edge: number, -- studs in from the terrain's edges
-	clear: number, -- studs of room: from a spot to any branch or rock, from the walk there to any trunk or rock
+	clear: number, -- studs of room: from a spot to any branch or rock, from a walk there to any trunk or rock
 	spacing: number, -- studs between two spots
 	count: number, -- the most spots to pick
 }
@@ -212,7 +212,21 @@ local function standable(config: Config, x: number, z: number): boolean
 	return true
 end
 
--- Up to `count` of the candidates, each the one farthest from those before it, until none is `spacing` away.
+-- Whether campers can walk out to `spot` from every stop with `clear` round them. The trails are clear already, so only
+-- the legs off them are looked at.
+local function reachable(config: Config, spot: Point): boolean
+	for _, leg in MissingRules.exits(spot) do
+		for _, p in Scatter.placed() do
+			if Paths.pointToSegment(p.x, p.z, leg.a, leg.b) < p.solid + config.clear then
+				return false
+			end
+		end
+	end
+	return true
+end
+
+-- Up to `count` of the candidates, each the one farthest from those before it, until none is `spacing` away. One that
+-- campers can't reach is passed over; that is asked only of a candidate about to be picked, since it is slow.
 local function spread(config: Config, candidates: { number }): { number }
 	local picked: { number } = {}
 	local nearest = table.create(#candidates, math.huge)
@@ -226,10 +240,13 @@ local function spread(config: Config, candidates: { number }): { number }
 		if best == nil then
 			break
 		end
-		table.insert(picked, candidates[best])
-		-- Never picked again, whatever the spacing.
+		-- Never looked at again, whatever the spacing.
 		nearest[best] = -math.huge
 		local x, z = columnPoint(candidates[best])
+		if not reachable(config, { x = x, z = z }) then
+			continue
+		end
+		table.insert(picked, candidates[best])
 		for i, column in candidates do
 			local cx, cz = columnPoint(column)
 			nearest[i] = math.min(nearest[i], math.sqrt((cx - x) ^ 2 + (cz - z) ^ 2))

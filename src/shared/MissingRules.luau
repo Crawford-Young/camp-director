@@ -253,9 +253,8 @@ function MissingRules.exitFor(x: number, z: number, hideout: Point): { Point }
 	return route
 end
 
--- A walk out of camp for a camper at (x, z): along the trails (Routes.path) towards the hideout for as long as they
--- stay in camp, then off them by exitFor. Starts at (x, z), ends at the hideout.
-function MissingRules.walkOut(x: number, z: number, hideout: Point): { Point }
+-- The part of a walk out from (x, z) on the trails (Routes.path) towards the hideout: as long as they stay in camp.
+local function trailOut(x: number, z: number, hideout: Point): { Point }
 	local trail = Routes.path(x, z, hideout.x, hideout.z)
 	-- Routes.path ends with a straight hop to the target, and may follow the road out under the arch and back in:
 	-- keep its waypoints up to the first one outside, and let exitFor take a dry way from there.
@@ -266,11 +265,44 @@ function MissingRules.walkOut(x: number, z: number, hideout: Point): { Point }
 		end
 		table.insert(route, trail[i])
 	end
+	return route
+end
+
+-- A walk out of camp for a camper at (x, z): along the trails (Routes.path) towards the hideout for as long as they
+-- stay in camp, then off them by exitFor. Starts at (x, z), ends at the hideout.
+function MissingRules.walkOut(x: number, z: number, hideout: Point): { Point }
+	local route = trailOut(x, z, hideout)
 	local leave = route[#route]
 	for _, p in MissingRules.exitFor(leave.x, leave.z, hideout) do
 		table.insert(route, p)
 	end
 	return route
+end
+
+export type Leg = { a: Point, b: Point }
+
+-- Every leg off the trails that walkOut takes to the hideout from the camper stops (Routes.STOP_IDS), each once. Most
+-- stops leave the trails at the same point, so this asks exitFor, which is slow, far less often than walkOut would.
+function MissingRules.exits(hideout: Point): { Leg }
+	local legs: { Leg } = {}
+	local left: { [string]: boolean }, listed: { [string]: boolean } = {}, {}
+	for _, id in Routes.STOP_IDS do
+		local stop = Routes.stop(id)
+		local trail = trailOut(stop.x, stop.z, hideout)
+		local from = trail[#trail]
+		if not left[`{from.x},{from.z}`] then
+			left[`{from.x},{from.z}`] = true
+			for _, to in MissingRules.exitFor(from.x, from.z, hideout) do
+				local key = `{from.x},{from.z},{to.x},{to.z}`
+				if not listed[key] then
+					listed[key] = true
+					table.insert(legs, { a = from, b = to })
+				end
+				from = to
+			end
+		end
+	end
+	return legs
 end
 
 export type Stage = "inside" | "outside"

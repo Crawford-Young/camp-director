@@ -7,6 +7,7 @@ local Heightmap = require("../src/shared/Heightmap")
 local HidingSpots = require("../src/shared/HidingSpots")
 local MissingRules = require("../src/shared/MissingRules")
 local Paths = require("../src/shared/Paths")
+local Routes = require("../src/shared/Routes")
 local Scale = require("../src/shared/Scale")
 local Scatter = require("../src/shared/Scatter")
 local Sites = require("../src/shared/Sites")
@@ -63,12 +64,33 @@ local allWideEdge = HidingSpots.spots(with({ spacing = 1, count = 10_000, edge =
 describe("HidingSpots.spots", function()
 	it("finds some, no more than asked for, the same list each call", function()
 		local spots = HidingSpots.spots()
-		-- Main's terrain and the mountain terrain of PR #23 both give at least this many.
-		if #spots < 5 or #spots > config.count then
+		if #spots < 6 or #spots > config.count then
 			error(`{#spots} spots`)
 		end
 		expect(HidingSpots.spots()).toBe(spots)
 		expect(table.isfrozen(spots)).toBe(true)
+	end)
+
+	it("lets a camper walk out to each, from every stop, past every trunk and rock with room to spare", function()
+		local seen: { [string]: boolean } = {}
+		for _, id in Routes.STOP_IDS do
+			local from = Routes.stop(id)
+			for _, spot in HidingSpots.spots() do
+				local route = MissingRules.walkOut(from.x, from.z, spot)
+				for k = 2, #route do
+					local a, b = route[k - 1], route[k]
+					local key = `{a.x},{a.z},{b.x},{b.z}`
+					if not seen[key] then
+						seen[key] = true
+						for _, t in scatter do
+							if Paths.pointToSegment(t.x, t.z, a, b) < t.solid + config.clear then
+								error(`{id} -> {spot.x}, {spot.z} walks into the {t.kind} at {t.x}, {t.z}`)
+							end
+						end
+					end
+				end
+			end
+		end
 	end)
 
 	it("picks the same spots when it works them out again", function()
