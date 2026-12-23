@@ -203,13 +203,34 @@ describe("Lots: the for-sale sign", function()
 		expect(bad).toEqual({})
 	end)
 
-	it("stands an open-air lot's sign by its own trail: arts and crafts' is not on lodge 1's", function()
-		local sign = Lots.lot("arts_crafts", nil).sign
-		local function toStop(id: string): number
-			local stop = Routes.stop(id)
-			return math.sqrt((sign.x - stop.x) ^ 2 + (sign.z - stop.z) ^ 2)
+	it("stands an open-air lot's sign by its own stop on the trails, not on another lot's trail", function()
+		local bad: { string } = {}
+		for _, id in PURCHASABLE do
+			if not walkIn(id) and not WATER[id] then
+				local lot = Lots.lot(id, nil)
+				local function toStop(other: string): number
+					local stop = Routes.stop(other)
+					return math.sqrt((lot.sign.x - stop.x) ^ 2 + (lot.sign.z - stop.z) ^ 2)
+				end
+				if id == "basketball_pavilion" then
+					-- Its trail runs right through it and its stop is on the court, 27 inside the outline: its sign stands at the
+					-- end nearer camp, off the soccer trail at the other.
+					if toStop(id) > 31 or lot.sign.x < lot.x then
+						table.insert(bad, `{id} at ({lot.sign.x}, {lot.sign.z})`)
+					end
+					continue
+				end
+				if toStop(id) > Scale.FOOTPATH_WIDTH then
+					table.insert(bad, `{id} {toStop(id)} from its stop`)
+				end
+				for _, other in PURCHASABLE do
+					if other ~= id and toStop(other) < toStop(id) then
+						table.insert(bad, `{id} nearer {other}'s stop`)
+					end
+				end
+			end
 		end
-		expect(toStop("arts_crafts") < toStop("lodge_1")).toBe(true)
+		expect(bad).toEqual({})
 	end)
 
 	it("stands just outside an open-air lot's outline", function()
