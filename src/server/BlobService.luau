@@ -79,7 +79,7 @@ end
 type AnimTarget = { part: BasePart, baseSize: Vector3, baseCFrame: CFrame }
 
 -- The prompt hangs at a standing player's root, and reaches far enough for one anywhere on the launch pad but not for a
--- swimmer under it, who can't be launched.
+-- swimmer beside it, who can't be launched.
 local PROMPT_REACH = 10
 
 -- Where the player's character is, while it lives.

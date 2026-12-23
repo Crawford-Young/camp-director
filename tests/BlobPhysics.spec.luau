@@ -117,6 +117,19 @@ describe("BlobPhysics.fall", function()
 		)
 	end)
 
+	it("hits for a running jump off the LaunchPlatform's edge, at every walking speed", function()
+		for _, pace in { Speed.walkSpeed(Speed.DEFAULT, false, false), Speed.walkSpeed(Speed.DEFAULT, true, true) } do
+			local seen: { BlobPhysics.Seen }, found = {}, 0
+			local v, t = math.sqrt(2 * G * 7.2), 0
+			while found == 0 and t < 1 do
+				local y = math.max(PLATFORM + STAND + v * t - G * t * t / 2, top + STAND)
+				found += if BlobPhysics.fall(seen, t, jump.x, y, PLATFORM_EDGE - pace * t) then 1 else 0
+				t += FRAME
+			end
+			expect(found).toBe(1)
+		end
+	end)
+
 	it("never hits for a jump on the spot, the rebound, or someone standing there", function()
 		expect(hits({}, jump.x, jump.z, FRAME)).toEqual({})
 		expect(hits(drop(top, 7.2, FRAME), jump.x, jump.z, FRAME)).toEqual({})
@@ -173,6 +186,19 @@ describe("BlobPhysics trajectories", function()
 		end
 	end
 
+	-- The waterslide's chute, as points along its middle.
+	local chute: { { x: number, y: number, z: number } } = {}
+	for _, bar in Waterfront.CHUTE.bars do
+		for k = 0, 10 do
+			local f = k / 10
+			table.insert(chute, {
+				x = bar.a.x + (bar.b.x - bar.a.x) * f,
+				y = bar.a.y + (bar.b.y - bar.a.y) * f,
+				z = bar.a.z + (bar.b.z - bar.a.z) * f,
+			})
+		end
+	end
+
 	it("lands every launch position and power level cleanly in deep lake water, clear of all structures", function()
 		local g = BlobPhysics.GRAVITY
 		local W = Heightmap.LAKE_WATER_Y
@@ -196,6 +222,10 @@ describe("BlobPhysics trajectories", function()
 					end
 					if Heightmap.water(lx, lz) ~= W or Heightmap.height(lx, lz) > W - 8 then
 						error(`launch ({rx}, {rz}, p={power}) missed deep water at ({lx}, {lz})`)
+					end
+
+					for _, c in chute do
+						expect(math.sqrt((lx - c.x) ^ 2 + (lz - c.z) ^ 2) > 10).toBe(true)
 					end
 
 					-- Sweep mid-flight points against every non-Blob solid Waterfront part.
