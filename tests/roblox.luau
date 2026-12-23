@@ -1,0 +1,625 @@
+--!nocheck
+-- Small stand-ins for the parts of Roblox the server uses, so tests/whole-camp.spec.luau can run src/server as it is,
+-- on a clock the test moves. Instances, datatypes and enums are Lune's own (@lune/roblox), so a misspelt property, a
+-- wrong type or a class that doesn't exist still errors. Added here: what only the engine does, that is signals, the
+-- task scheduler, players and characters, remotes, prompts, DataStores and passes. Not here: physics, pathfinding,
+-- rendering, replication, the client. A method or property not listed errors, so a gap can't pass unseen.
+
+local fs = require("@lune/fs")
+local luau = require("@lune/luau")
+local lune = require("@lune/roblox")
+
+local SERVER = "src/server"
+local SHARED = "src/shared"
+
+export type World = any
+
+-- By name: the shared modules, which are pure, so Lune loads them as in any other spec, and the server's sources. Both
+-- are read now, because reading a file yields to Lune's scheduler and not the world's.
+local shared: { [string]: any } = {}
+for _, file in fs.readDir(SHARED) do
+	local name = string.match(file, "^(%w+)%.luau$")
+	if name then
+		shared[name] = require(`../{SHARED}/{name}`)
+	end
+end
+local sources: { [string]: string } = {}
+for _, file in fs.readDir(SERVER) do
+	local name = string.match(file, "^([%w%.]+)%.luau$")
+	if name then
+		sources[name] = fs.readFile(`{SERVER}/{file}`)
+	end
+end
+
+local Roblox = {}
+
+local REAL = newproxy() -- the key of a stand-in instance's Lune instance
+
+-- A copy of a saved value, which must be what a DataStore takes: strings, finite numbers, booleans, and tables that are
+-- lists or string-keyed.
+local function saved(value: any): any
+	local kind = type(value)
+	if kind == "table" then
+		assert(getmetatable(value) == nil, "a DataStore can't hold a table with a metatable")
+		local copy, list = {}, #value > 0
+		for k, v in value do
+			assert(type(k) == (if list then "number" else "string"), `a DataStore can't hold the key {k}`)
+			copy[k] = saved(v)
+		end
+		return copy
+	end
+	assert(
+		kind == "string" or kind == "boolean" or kind == "nil" or kind == "number",
+		`a DataStore can't hold a {kind}`
+	)
+	assert(kind ~= "number" or (value == value and math.abs(value) ~= math.huge), "a DataStore can't hold this number")
+	return value
+end
+
+-- A fresh server that hasn't started. `seed` picks every Random the server makes; `store` is the DataStore's contents,
+-- carried from an earlier world to test a rejoin.
+function Roblox.new(seed: number, store: { [string]: any }?): World
+	local world = {
+		now = 0,
+		-- Script errors and warn() calls; what each player was told; who was kicked and why.
+		errors = {} :: { string },
+		warnings = {} :: { string },
+		told = {} :: { [any]: { string } },
+		kicked = {} :: { [any]: string },
+		store = store or {},
+		-- Pass ids a player owns, by user id.
+		passes = {} :: { [number]: { [number]: boolean } },
+	}
+
+	-- The task scheduler ------------------------------------------------------------------------
+
+	local sleeping: { { at: number, since: number, thread: thread } } = {}
+	local deferred: { { thread: thread, args: any } } = {}
+
+	local function resume(thread: thread, ...)
+		local ok, err = coroutine.resume(thread, ...)
+		if not ok then
+			table.insert(world.errors, `{err}\n{debug.traceback(thread)}`)
+		end
+	end
+	local function asThread(f: any): thread
+		return if type(f) == "thread" then f else coroutine.create(f)
+	end
+	local task = {}
+	function task.spawn(f, ...)
+		local thread = asThread(f)
+		resume(thread, ...)
+		return thread
+	end
+	function task.defer(f, ...)
+		local thread = asThread(f)
+		table.insert(deferred, { thread = thread, args = table.pack(...) })
+		return thread
+	end
+	function task.wait(seconds: number?): number
+		table.insert(sleeping, {
+			at = world.now + (seconds or 0),
+			since = world.now,
+			thread = coroutine.running(),
+		})
+		return coroutine.yield()
+	end
+
+	local function runDeferred()
+		while #deferred > 0 do
+			local batch = deferred
+			deferred = {}
+			for _, d in batch do
+				resume(d.thread, table.unpack(d.args, 1, d.args.n))
+			end
+		end
+	end
+
+	-- Signals -----------------------------------------------------------------------------------
+
+	local signals: { [any]: { [string]: any } } = {}
+
+	local function signal(owner: any, name: string)
+		signals[owner] = signals[owner] or {}
+		local found = signals[owner][name]
+		if not found then
+			local handlers = {} -- in the order they connected
+			found = { handlers = handlers }
+			function found:Connect(handler)
+				local connection = {}
+				table.insert(handlers, { connection = connection, handler = handler })
+				function connection:Disconnect()
+					for i, each in handlers do
+						if each.connection == connection then
+							table.remove(handlers, i)
+							return
+						end
+					end
+				end
+				return connection
+			end
+			signals[owner][name] = found
+		end
+		return found
+	end
+
+	local function fire(owner: any, name: string, ...)
+		local found = signals[owner] and signals[owner][name]
+		if found then
+			for _, each in table.clone(found.handlers) do
+				task.spawn(each.handler, ...)
+			end
+		end
+	end
+
+	-- Instances ---------------------------------------------------------------------------------
+
+	-- Each Lune instance has one stand-in, so either can key a table.
+	local standIns = {}
+	local meta = {}
+
+	local function wrap(value: any): any
+		if typeof(value) == "Instance" then
+			local found = standIns[value]
+			if not found then
+				found = setmetatable({ [REAL] = value }, meta)
+				standIns[value] = found
+			end
+			return found
+		elseif type(value) == "table" then
+			local list = table.create(#value)
+			for i, v in value do
+				list[i] = wrap(v)
+			end
+			return list
+		end
+		return value
+	end
+	local function unwrap(value: any): any
+		return if type(value) == "table" then rawget(value, REAL) or value else value
+	end
+
+	local function create(className: string, name: string?, parent: any): any
+		local made = lune.Instance.new(className)
+		if name then
+			made.Name = name
+		end
+		if parent then
+			made.Parent = unwrap(parent)
+		end
+		return wrap(made)
+	end
+
+	local SIGNALS = {}
+	for _, name in
+		{
+			"CharacterAdded",
+			"Destroying",
+			"Died",
+			"Heartbeat",
+			"OnServerEvent",
+			"PlayerAdded",
+			"PlayerRemoving",
+			"PromptGamePassPurchaseFinished",
+			"Triggered",
+		}
+	do
+		SIGNALS[name] = true
+	end
+
+	-- Properties Lune doesn't have or only reads from a file, by stand-in.
+	local extra: { [any]: { [string]: any } } = {}
+	local EXTRA = {
+		AssemblyLinearVelocity = true,
+		Occupant = true,
+		ProcessReceipt = true,
+		TextureID = true,
+		WorldPivot = true,
+	}
+
+	local METHODS = {}
+	local destroyed: { [any]: boolean } = {}
+
+	function meta.__index(self, key: string)
+		if METHODS[key] then
+			return METHODS[key]
+		elseif SIGNALS[key] then
+			return signal(self, key)
+		elseif EXTRA[key] then
+			return extra[self] and extra[self][key]
+		end
+		local real = self[REAL]
+		if key == "Position" and real:IsA("BasePart") then
+			return real.CFrame.Position
+		end
+		local value = real[key]
+		if type(value) == "function" then
+			return function(_, ...)
+				local args = table.pack(...)
+				for i = 1, args.n do
+					args[i] = unwrap(args[i])
+				end
+				return wrap(value(real, table.unpack(args, 1, args.n)))
+			end
+		end
+		return wrap(value)
+	end
+	function meta.__newindex(self, key: string, value: any)
+		local real = self[REAL]
+		if EXTRA[key] then
+			extra[self] = extra[self] or {}
+			extra[self][key] = value
+		elseif key == "Position" and real:IsA("BasePart") then
+			real.CFrame = lune.CFrame.new(value) * real.CFrame.Rotation
+		else
+			assert(key ~= "Parent" or not destroyed[self], `the Parent of {self} is locked: it was destroyed`)
+			real[key] = unwrap(value)
+		end
+		fire(self, `property {key}`)
+	end
+	function meta.__tostring(self)
+		return tostring(self[REAL])
+	end
+
+	-- Calls `f` each time the server sets the attribute, changed or not: how the test knows the server ticked.
+	local watched: { [any]: { [string]: () -> () } } = {}
+	function world.onSet(instance: any, name: string, f: () -> ())
+		watched[instance] = watched[instance] or {}
+		watched[instance][name] = f
+	end
+
+	function METHODS:SetAttribute(name: string, value: any)
+		local before = self[REAL]:GetAttribute(name)
+		self[REAL]:SetAttribute(name, value)
+		if watched[self] and watched[self][name] then
+			watched[self][name]()
+		end
+		if before ~= value then
+			fire(self, `attribute {name}`)
+		end
+	end
+	function METHODS:GetAttributeChangedSignal(name: string)
+		return signal(self, `attribute {name}`)
+	end
+	function METHODS:GetPropertyChangedSignal(name: string)
+		return signal(self, `property {name}`)
+	end
+
+	function METHODS:WaitForChild(name: string, timeout: number?)
+		local since = world.now
+		while true do
+			local found = self:FindFirstChild(name)
+			if found then
+				return found
+			elseif timeout and world.now - since >= timeout then
+				return nil
+			end
+			assert(world.now - since < 60, `waited a minute for {self}.{name}`)
+			task.wait()
+		end
+	end
+	-- Lune's own Destroy makes any later use an error. Roblox's takes the instance and all below it out of the tree for
+	-- good and drops its connections, but it can still be read and written.
+	function METHODS:Destroy()
+		if destroyed[self] then
+			return
+		end
+		fire(self, "Destroying")
+		destroyed[self] = true
+		signals[self] = nil
+		self[REAL].Parent = nil
+		for _, child in self:GetChildren() do
+			child:Destroy()
+		end
+	end
+	function METHODS:ClearAllChildren()
+		for _, child in self:GetChildren() do
+			child:Destroy()
+		end
+	end
+	function METHODS:Clone()
+		local copy = wrap(self[REAL]:Clone())
+		extra[copy] = extra[self] and table.clone(extra[self])
+		return copy
+	end
+
+	-- A model pivots on its primary part, else on its WorldPivot.
+	function METHODS:PivotTo(to)
+		local primary = self.PrimaryPart
+		local from = if primary then primary.CFrame else self.WorldPivot or lune.CFrame.new()
+		local move = to * from:Inverse()
+		for _, descendant in self[REAL]:GetDescendants() do
+			if descendant:IsA("BasePart") then
+				descendant.CFrame = move * descendant.CFrame
+			end
+		end
+		self.WorldPivot = to
+	end
+	function METHODS:GetBoundingBox()
+		local part = self:FindFirstChildWhichIsA("BasePart")
+		return part.CFrame, part.Size -- the only model measured is a loaded asset: one part
+	end
+	function METHODS:ScaleTo() end
+
+	-- Services ----------------------------------------------------------------------------------
+
+	local game = wrap(lune.Instance.new("DataModel"))
+	extra[game] = {}
+	local Players = game:GetService("Players")
+	local Workspace = game:GetService("Workspace")
+	local ReplicatedStorage = game:GetService("ReplicatedStorage")
+	local RunService = game:GetService("RunService")
+	create("Terrain", "Terrain", Workspace)
+	world.game, world.workspace, world.ReplicatedStorage = game, Workspace, ReplicatedStorage
+
+	EXTRA.JobId = true
+	game.JobId = "test-server"
+	local closing: { () -> () } = {}
+	function METHODS:BindToClose(f)
+		table.insert(closing, f)
+	end
+
+	function METHODS:IsStudio(): boolean
+		return false
+	end
+	local ids = 0
+	function METHODS:GenerateGUID(): string
+		ids += 1
+		return `guid-{ids}`
+	end
+
+	function METHODS:Clear() end
+	function METHODS:SetMaterialColor() end
+	function METHODS:FillBlock() end
+	function METHODS:WriteVoxelChannels() end
+
+	-- Every asset loads, as a one-part model.
+	function METHODS:LoadAsset()
+		task.wait(0.1)
+		local model = create("Model", "Asset")
+		create("MeshPart", "Mesh", model)
+		return model
+	end
+	function METHODS:CreateMeshPartAsync()
+		task.wait(0.1)
+		return create("MeshPart")
+	end
+
+	function METHODS:AddTag(instance: any, tag: string) -- CollectionService's, the only one the server calls
+		instance[REAL]:AddTag(tag)
+		if instance:IsDescendantOf(game) then
+			fire(self, `added {tag}`, instance)
+		end
+	end
+	function METHODS:GetTagged(tag: string)
+		local tagged = {}
+		for _, instance in Workspace[REAL]:GetDescendants() do
+			if instance:HasTag(tag) then
+				table.insert(tagged, wrap(instance))
+			end
+		end
+		return tagged
+	end
+	function METHODS:GetInstanceAddedSignal(tag: string)
+		return signal(self, `added {tag}`)
+	end
+
+	function METHODS:GetDataStore()
+		local dataStore = {}
+		function dataStore:UpdateAsync(key: string, change)
+			task.wait(0.2)
+			local new = change(saved(world.store[key]))
+			if new ~= nil then
+				world.store[key] = saved(new)
+			end
+			return new
+		end
+		return dataStore
+	end
+
+	function METHODS:UserOwnsGamePassAsync(userId: number, passId: number): boolean
+		task.wait(0.2)
+		return (world.passes[userId] or {})[passId] == true
+	end
+
+	-- Players and characters --------------------------------------------------------------------
+
+	-- An R15 rig's shape as far as the server reads it: a root, a head and a Humanoid with its hips off the ground.
+	local function rig(scale: number): any
+		local model = create("Model", "Rig")
+		local root = create("Part", "HumanoidRootPart", model)
+		root.Size = lune.Vector3.new(2, 2, 1) * scale
+		create("Part", "Head", model)
+		create("Part", "UpperTorso", model)
+		create("Humanoid", "Humanoid", model).HipHeight = 2 * scale
+		model.PrimaryPart = root
+		return model
+	end
+	function METHODS:CreateHumanoidModelFromDescription(description)
+		task.wait(0.1)
+		return rig(description.HeightScale)
+	end
+	function METHODS:LoadAnimation()
+		local track = { IsPlaying = false }
+		function track:Play()
+			self.IsPlaying = true
+		end
+		function track:Stop()
+			self.IsPlaying = false
+		end
+		return track
+	end
+
+	function METHODS:Play() end -- a Sound's
+
+	function METHODS:GetPlayers()
+		return Players:GetChildren()
+	end
+	function METHODS:GetPlayerByUserId(userId: number)
+		for _, player in Players:GetChildren() do
+			if player.UserId == userId then
+				return player
+			end
+		end
+		return nil
+	end
+	function METHODS:Kick(why: string)
+		world.kicked[self] = why
+	end
+	function METHODS:FireClient(player, text: string)
+		assert(self.Name == "Notify", `nothing listens to {self} here`)
+		world.told[player] = world.told[player] or {}
+		table.insert(world.told[player], text)
+	end
+
+	-- A player joins and their character spawns.
+	function world.join(name: string, userId: number): any
+		local player = create("Player", name)
+		player.DisplayName = name
+		player.UserId = userId
+		player.Parent = Players
+		fire(Players, "PlayerAdded", player)
+		local character = rig(1)
+		character.Name = name
+		character.Parent = Workspace
+		player.Character = character
+		fire(player, "CharacterAdded", character)
+		return player
+	end
+	function world.leave(player: any)
+		fire(Players, "PlayerRemoving", player)
+		player.Character:Destroy()
+		player.Parent = nil
+	end
+
+	-- The player walks up to the prompt and holds it as long as it asks.
+	function world.press(player: any, prompt: any)
+		assert(prompt.Enabled, `{player}'s prompt "{prompt.ActionText}" is off`)
+		player.Character:PivotTo(prompt.Parent.CFrame)
+		fire(prompt, "Triggered", player)
+	end
+	-- What the client's HUD sends.
+	function world.ask(player: any, ...)
+		fire(ReplicatedStorage.Remotes.Buy, "OnServerEvent", player, ...)
+	end
+
+	-- The server's scripts ----------------------------------------------------------------------
+
+	local loaded: { [any]: any } = {}
+	local environment
+
+	local function run(script: any): any
+		local name = if script.Name == "Server" then "init.server" else script.Name
+		local globals = table.clone(environment)
+		globals.script = script
+		return luau.load(sources[name], {
+			debugName = `{SERVER}/{name}.luau`,
+			environment = globals,
+			codegenEnabled = true,
+		})()
+	end
+
+	-- Random numbers from the world's seed, so a run repeats.
+	local Random = {}
+	Random.__index = Random
+	function Random.new(from: number?)
+		seed = (seed * 16807) % 2147483647
+		return setmetatable({ state = (from or seed) % 2147483646 + 1 }, Random)
+	end
+	function Random:NextNumber(low: number?, high: number?): number
+		self.state = (self.state * 16807) % 2147483647
+		local low, high = low or 0, high or 1
+		return low + (high - low) * (self.state - 1) / 2147483646
+	end
+	function Random:NextInteger(low: number, high: number): number
+		return math.min(low + math.floor(self:NextNumber() * (high - low + 1)), high)
+	end
+
+	environment = {
+		game = game,
+		workspace = Workspace,
+		task = task,
+		Random = Random,
+		Instance = {
+			new = function(className: string, parent: any)
+				return create(className, nil, parent)
+			end,
+		},
+		os = {
+			clock = function(): number
+				return world.now
+			end,
+			time = function(): number
+				return 1_800_000_000 + math.floor(world.now)
+			end,
+		},
+		print = function() end,
+		warn = function(...)
+			table.insert(world.warnings, table.concat({ ... }, " "))
+		end,
+		typeof = function(value: any): string
+			return if type(value) == "table" and rawget(value, REAL) then "Instance" else typeof(value)
+		end,
+		require = function(script: any): any
+			loaded[script] = loaded[script] or run(script)
+			return loaded[script]
+		end,
+	}
+	for name, value in lune do
+		environment[name] = environment[name] or value
+	end
+
+	-- The tree default.project.json makes of src/shared and src/server.
+	local sharedFolder = create("Folder", "Shared", ReplicatedStorage)
+	for name, module in shared do
+		loaded[create("ModuleScript", name, sharedFolder)] = module
+	end
+	local server = create("Script", "Server", game:GetService("ServerScriptService"))
+	for name in sources do
+		if name ~= "init.server" then
+			create("ModuleScript", name, server)
+		end
+	end
+
+	function world.start()
+		task.spawn(run, server)
+		runDeferred()
+	end
+
+	-- Moves the clock `dt` seconds on: one frame.
+	function world.step(dt: number)
+		world.now += dt
+		fire(RunService, "Heartbeat", dt)
+		local due = {}
+		for i = #sleeping, 1, -1 do
+			if sleeping[i].at <= world.now then
+				table.insert(due, table.remove(sleeping, i))
+			end
+		end
+		table.sort(due, function(a, b)
+			return a.at < b.at
+		end)
+		for _, sleeper in due do
+			resume(sleeper.thread, world.now - sleeper.since)
+		end
+		runDeferred()
+	end
+
+	-- The server shuts down: BindToClose runs to its end.
+	function world.close(frame: number)
+		local left = #closing
+		for _, f in closing do
+			task.spawn(function()
+				f()
+				left -= 1
+			end)
+		end
+		while left > 0 do
+			world.step(frame)
+		end
+	end
+
+	return world
+end
+
+return Roblox
