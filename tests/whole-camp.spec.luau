@@ -182,7 +182,6 @@ local STATUS_SECONDS = 200 -- longer than any block of the day, with the walk to
 local RIDE_SECONDS = 60
 local COUNSELOR_SECONDS = 90 -- longer than a stop on a counselor's round, or a fight it stands at
 local STAY_SECONDS = 2.5 * DAY -- a stay is up to 900 s, held up by fights, straying and the night
-local CALLED_BACK_SECONDS = 60 -- longer than the way from anywhere in camp to the fence
 
 local wentHome, returned, cooledOff, stormedOff, mostAsleep = 0, 0, 0, 0, 0
 local sleptIn: { [number]: boolean } = {} -- the lodges campers have slept in, 38 by 28 studs, by cabin slot
@@ -210,6 +209,17 @@ local function nearestCar(at: any): number
 	return nearest
 end
 
+local function prompt(folder: any, action: string, title: string?): any
+	for _, found in folder:GetDescendants() do
+		if found.ClassName == "ProximityPrompt" and found.ActionText == action then
+			if not title or string.find(found.ObjectText, title, 1, true) then
+				return found
+			end
+		end
+	end
+	return nil
+end
+
 local function watchCampers()
 	countArrivals()
 	local now = world.now
@@ -224,22 +234,33 @@ local function watchCampers()
 	end
 	local here = {}
 	local asleep = 0
+	local sleepers: { [number]: number } = {} -- by cabin slot
 	for _, model in camp.Campers:GetChildren() do
 		here[model] = true
 		local s = seen[model]
 		local at, status = model.PrimaryPart.Position, model:GetAttribute("Status")
-		if status == "Asleep" then
+		local straying = prompt(model, "Call back") ~= nil -- its status still says where it was
+		if status == "Asleep" and not straying then
 			asleep += 1
+			local lodge
 			for slot, cabin in Sites.CABINS do
 				if math.abs(at.X - cabin.x) <= 19 and math.abs(at.Z - cabin.z) <= 14 then
-					sleptIn[slot] = true
+					lodge = slot
 				end
 			end
+			check(lodge ~= nil, `{s.name} is asleep at {at}, in no lodge`)
+			if lodge then
+				sleptIn[lodge] = true
+				sleepers[lodge] = (sleepers[lodge] or 0) + 1
+			end
 		end
-		check(
-			not (s.calledBack and model:GetAttribute("Missing")) or now - s.calledBack > CALLED_BACK_SECONDS,
-			`{s.name} went missing {now - (s.calledBack or 0)} s after being called back`
-		)
+		-- On its way out, missing or not: too soon after being called back, or past the fence and still not missing.
+		if s.calledBack and (straying or model:GetAttribute("Missing")) then
+			local stayed = now - s.calledBack
+			check(stayed >= MissingRules.LEAVES_SAD, `{s.name} strayed again {stayed} s after being called back`)
+		end
+		s.out = if straying and MissingRules.isOutside(at.X, at.Z) then s.out or now else nil
+		check(not s.out or now - s.out <= TICK, `{s.name} is past the fence and not missing`)
 		if status ~= s.status then
 			if s.status == "Heading back to camp" then
 				returned += 1
@@ -268,6 +289,14 @@ local function watchCampers()
 		check(now - s.came < STAY_SECONDS, `{who} never went home`)
 	end
 	mostAsleep = math.max(mostAsleep, asleep)
+	local levels = {}
+	for slot, level in string.split(published("CabinLevels"), ",") do
+		levels[slot] = tonumber(level)
+	end
+	local beds = Economy.slotBeds(config, levels)
+	for slot, count in sleepers do
+		check(count <= (beds[slot] or 0), `{count} asleep in cabin {slot}, with {beds[slot] or 0} beds`)
+	end
 	for model, s in seen do
 		if not here[model] then
 			seen[model] = nil
@@ -325,17 +354,6 @@ local function watchBells()
 	end
 end
 
-local function prompt(folder: any, action: string, title: string?): any
-	for _, found in folder:GetDescendants() do
-		if found.ClassName == "ProximityPrompt" and found.ActionText == action then
-			if not title or string.find(found.ObjectText, title, 1, true) then
-				return found
-			end
-		end
-	end
-	return nil
-end
-
 local ann, ben
 local brokenUp, rescues, calledBack, atFence = 0, 0, 0, 0
 local onCounselor = false -- whether fights are left to the counselor
@@ -382,7 +400,7 @@ local function keepWatch()
 			paidBonus(by)
 		end
 	end
-	local straying = rescues > 1 and (calledBack == 0 or owns("campfire")) and prompt(camp.Campers, "Call back")
+	local straying = rescues > 1 and (calledBack == atFence or owns("campfire")) and prompt(camp.Campers, "Call back")
 	if straying then
 		callBack(straying)
 	end
@@ -514,7 +532,7 @@ local function story()
 
 	-- With nothing to eat or do, campers wander off and fight.
 	did.trouble = play(4 * DAY, keepWatch, function()
-		return brokenUp > 1 and stormedOff > 0 and rescues > 1 and calledBack > 0 and atFence > 0
+		return brokenUp > 1 and stormedOff > 0 and rescues > 1 and atFence > 0 and calledBack > atFence
 	end)
 
 	-- A counselor, who breaks up the next fight.
@@ -682,7 +700,7 @@ describe("a whole camp", function()
 	end)
 
 	it("brings lost campers back inside, and calls back one on its way out", function()
-		expect(calledBack > 0).toBe(true)
+		expect(atFence > 0 and calledBack > atFence).toBe(true)
 		expect(rescues > 1).toBe(true)
 		expect(returned > 0).toBe(true)
 	end)
