@@ -12,45 +12,17 @@ local serde = require("@lune/serde")
 local stdio = require("@lune/stdio")
 local task = require("@lune/task")
 
+local Options = require("./options")
 local Play = require("./play")
 local Players = require("./players")
 local Report = require("./report")
 local Switches = require("./switches") :: any
 
-local OPTIONS = table.freeze({
-	"players",
-	"seeds",
-	"jobs",
-	"out",
-	"resume",
-	"switches",
-	"variants",
-	"variantSeeds",
-	"one",
-	"seed",
-})
-local options: { [string]: string } = {}
-for _, arg in process.args do
-	local key, value = string.match(arg, "^(%w+)=(.*)$")
-	assert(key and value, `what is {arg}?`)
-	assert(table.find(OPTIONS, key), `no option {key}; there are {table.concat(OPTIONS, ", ")}`)
-	options[key] = value
-end
+local options = Options.read(process.args)
 
 if options.one then
 	local name = options.one
-	local row = Switches.ROWS[name] or {}
-	local swaps, forced = Switches.swaps(name)
-	local run = Play.run({
-		knobs = Switches.knobs(name),
-		order = Switches.order(name),
-		seed = assert(tonumber(options.seed)),
-		walk = row.walk,
-		instant = row.instant,
-		hours = row.hours,
-		swaps = swaps,
-		forced = forced,
-	})
+	local run = Play.run(Switches.options(name, assert(options.seed)))
 	for _, text in Switches.check(name, run) do
 		table.insert(run.problems, text)
 	end
@@ -59,9 +31,7 @@ if options.one then
 end
 
 -- Each player's runs, a column of its table each: one for either order, and the robot's in the formula's.
-local players = if options.players
-	then string.split(options.players, ",")
-	else { "sharp", "middling", "sloppy", "robot" }
+local players = options.players or { "sharp", "middling", "sloppy", "robot" }
 local function columns(player: string): { { name: string, run: string } }
 	if player == "robot" then
 		return { { name = Players.ORDERS.cheapest, run = "robot" } }
@@ -78,15 +48,9 @@ for _, player in players do
 		table.insert(names, column.run)
 	end
 end
-local variants: { string } = if options.variants
-	then string.split(options.variants, ";")
-	elseif options.switches then Switches.VARIANTS
-	else {}
-for _, name in variants do
-	assert(table.find(Switches.VARIANTS, name), `no switch {name}; there are {table.concat(Switches.VARIANTS, "; ")}`)
-end
-local seeds = tonumber(options.seeds) or 5
-local variantSeeds = math.min(tonumber(options.variantSeeds) or 3, seeds)
+local variants: { string } = options.variants or (if options.switches then Switches.VARIANTS else {})
+local seeds = options.seeds or 5
+local variantSeeds = math.min(options.variantSeeds or 3, seeds)
 
 -- By name, then by seed as text: runs end in any order.
 local results: { [string]: { [string]: any } } = {}
@@ -110,7 +74,7 @@ plan(variants, variantSeeds)
 
 local left = #waiting
 local failed = false
-for _ = 1, tonumber(options.jobs) or 4 do
+for _ = 1, options.jobs or 4 do
 	task.spawn(function()
 		while #waiting > 0 do
 			local job = table.remove(waiting, 1) :: { name: string, seed: number }
