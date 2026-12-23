@@ -34,7 +34,8 @@ function chosen([season, hour, full]) {
 	if (full && full !== "full") fail(`the third word can only be "full", not ${full}`);
 	const known = SCENES.find((c) => c.season === s && c.hour === h && c.full === !!full);
 	const name = `season${s}-${h}${full ? "-full" : ""}`;
-	return known ?? { name, title: `Season ${s}, ${h} o'clock${full ? ", full camp" : ""}`, season: s, hour: h, full: !!full };
+	const title = `Season ${s}, ${h} o'clock${full ? ", full camp" : ""}`;
+	return known ?? { name, title, season: s, hour: h, full: !!full };
 }
 
 // When anything a scene is made from last changed.
@@ -130,10 +131,16 @@ async function all(words) {
 			wrong.push(...found.wrong.map((w) => `${scene.name}: ${w}`));
 		}
 	});
-	if (wrong.length > 0) fail(`the page draws the camp wrong:\n  ${wrong.slice(0, 20).join("\n  ")}\n  ${wrong.length} in all`);
+	const first = wrong.slice(0, 20).join("\n  ");
+	if (wrong.length > 0) fail(`the page draws the camp wrong:\n  ${first}\n  ${wrong.length} in all`);
 }
 
-const FLAGS = { "--no-labels": ["labels", false], "--boxes": ["outlines", true], "--unseen": ["unseen", true], "--bright": ["bright", true] };
+const FLAGS = {
+	"--no-labels": ["labels", false],
+	"--boxes": ["outlines", true],
+	"--unseen": ["unseen", true],
+	"--bright": ["bright", true],
+};
 
 async function at(words) {
 	const flags = words.filter((w) => w.startsWith("--"));

@@ -260,7 +260,13 @@ function surface(gui) {
 	const { texture, size } = drawLabel(gui, w * gui.pixelsPerStud, h * gui.pixelsPerStud);
 	const mesh = new THREE.Mesh(
 		FLAT,
-		new THREE.MeshLambertMaterial({ map: texture, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }),
+		new THREE.MeshLambertMaterial({
+			map: texture,
+			transparent: true,
+			depthWrite: false,
+			polygonOffset: true,
+			polygonOffsetFactor: -2,
+		}),
 	);
 	const at = [0, 0, 0];
 	at[out] = side * (gui.size[out] / 2 + 0.01);
@@ -384,7 +390,8 @@ function figureParts(f) {
 		return [p.x, p.y, p.z, ...f.cframe.slice(3)];
 	};
 	const legs = f.lift - s;
-	const piece = (shape, size, cframe, c) => ({ path: f.path, shape, size, cframe, color: c, transparency: 0, figure: true });
+	const all = { path: f.path, transparency: 0, figure: true };
+	const piece = (shape, size, cframe, color) => ({ ...all, shape, size, cframe, color });
 	return [
 		piece("Block", [1.8 * s, legs, 0.9 * s], [x, y - s - legs / 2, z, ...f.cframe.slice(3)], [70, 74, 90]),
 		piece("Block", [2 * s, 2 * s, s], at(0, 0, 0), f.shirt),
@@ -659,7 +666,8 @@ window.look = {
 		const m = new THREE.Matrix4();
 		mesh.getMatrixAt(at, m);
 		const p = mesh.geometry.getAttribute("position");
-		return Array.from({ length: p.count }, (_, n) => new THREE.Vector3().fromBufferAttribute(p, n).applyMatrix4(m).toArray());
+		const corner = (_, n) => new THREE.Vector3().fromBufferAttribute(p, n).applyMatrix4(m).toArray();
+		return Array.from({ length: p.count }, corner);
 	},
 	bounds() {
 		return now.parts.map((_, i) => {

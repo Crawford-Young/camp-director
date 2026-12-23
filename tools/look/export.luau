@@ -2,7 +2,6 @@
 -- Writes one scene for tools/look's page: lune run tools/look/export <season> <hour> <full: true|false> <file.json>.
 -- Not --!strict: Scene's tables hold whatever the stand-ins gave.
 
-local Heightmap = require("../../src/shared/Heightmap")
 local Scene = require("./scene")
 local Views = require("./views")
 local fs = require("@lune/fs")
@@ -19,7 +18,6 @@ local shown = Scene.capture({
 })
 shown.world = nil
 shown.eye = Views.EYE
-shown.bounds = { Heightmap.X_HALF, Heightmap.Z_MIN, Heightmap.Z_MAX }
 
 -- Five places are plenty, and the page is a third the size for it.
 local function round(value: any): any
