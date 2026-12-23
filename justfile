@@ -5,10 +5,10 @@ set windows-shell := ["powershell.exe", "-NoLogo", "-Command"]
 check: fmt-check lint test build
 
 fmt:
-    stylua src tests
+    stylua src tests tools
 
 fmt-check:
-    stylua --check src tests
+    stylua --check src tests tools
 
 lint:
     selene src

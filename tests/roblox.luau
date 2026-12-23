@@ -3,9 +3,9 @@
 -- on a clock the test moves. Instances, datatypes and enums are Lune's own (@lune/roblox), so a misspelt property, a
 -- wrong type or a class that doesn't exist still errors. Added here: what only the engine does, that is signals, the
 -- task scheduler, players and characters, remotes, prompts, DataStores and passes. Not here: physics, pathfinding,
--- rendering, replication, the client. A method, signal or property that neither Lune nor CLASS below has for that class
--- errors, so a gap can't pass unseen, but the arguments of the methods that do nothing here (terrain, ScaleTo) aren't
--- checked. Not --!strict, unlike the rest of tests/: no type describes a stand-in that takes any property.
+-- rendering, replication, the client. `drawing` (below) keeps what tools/look draws the camp from. A method, signal or
+-- property that neither Lune nor CLASS below has for that class errors, so a gap can't pass unseen, but the arguments
+-- of the methods that do nothing here (terrain, Emit) aren't checked. Not --!strict, unlike the rest of tests/: no type describes a stand-in that takes any property.
 
 local fs = require("@lune/fs")
 local luau = require("@lune/luau")
@@ -141,6 +141,10 @@ function Roblox.new(seed: number, store: { [string]: any }?, swaps: { [string]: 
 		passes = {} :: { [number]: { [number]: boolean } },
 		passesDown = false, -- asking who owns a pass errors
 		passAsks = {} :: { [number]: number }, -- how often the server asked, by user
+		-- Nil unless set before the server starts, so that no other spec pays for it: what is written to the terrain, in
+		-- order ({ writes = {}, fills = {}, colours = {} }), where each welded part sits on its other part
+		-- (welds = {}), and `meshSize`, which gives an asset id's real size or nil for one that fails to load.
+		drawing = nil :: any,
 	}
 
 	-- The task scheduler ------------------------------------------------------------------------
@@ -311,6 +315,10 @@ function Roblox.new(seed: number, store: { [string]: any }?, swaps: { [string]: 
 		if watchers and self[key] ~= before then
 			fire(self, `property {key}`)
 		end
+		-- A weld holds the two parts as they stand when it gets the second. Nothing here moves them after that.
+		if world.drawing and (key == "Part0" or key == "Part1") and real.Part0 and real.Part1 then
+			world.drawing.welds[self.Part1] = { to = self.Part0, at = self.Part0.CFrame:Inverse() * self.Part1.CFrame }
+		end
 	end
 	function meta.__tostring(self)
 		return tostring(self[REAL])
@@ -394,7 +402,21 @@ function Roblox.new(seed: number, store: { [string]: any }?, swaps: { [string]: 
 		local part = self:FindFirstChildWhichIsA("BasePart")
 		return part.CFrame, part.Size -- the only model measured is a loaded asset: one part
 	end
-	function METHODS:ScaleTo() end
+	-- Scales the model about its pivot to `scale` times the size it was made at.
+	function METHODS:ScaleTo(scale: number)
+		local values = extra[self] or {}
+		extra[self] = values
+		local by = scale / (values.Scale or 1)
+		values.Scale = scale
+		local pivot = if self.PrimaryPart then self.PrimaryPart.CFrame else self.WorldPivot or lune.CFrame.new()
+		for _, descendant in self[REAL]:GetDescendants() do
+			if descendant:IsA("BasePart") then
+				local at = pivot:Inverse() * descendant.CFrame
+				descendant.CFrame = pivot * (at.Rotation + at.Position * by)
+				descendant.Size *= by
+			end
+		end
+	end
 
 	-- Services ----------------------------------------------------------------------------------
 
@@ -422,21 +444,46 @@ function Roblox.new(seed: number, store: { [string]: any }?, swaps: { [string]: 
 		return `guid-{ids}`
 	end
 
-	function METHODS:Clear() end
-	function METHODS:SetMaterialColor() end
-	function METHODS:FillBlock() end
-	function METHODS:WriteVoxelChannels() end
+	function METHODS:Clear()
+		if world.drawing then
+			table.clear(world.drawing.writes)
+			table.clear(world.drawing.fills)
+		end
+	end
+	function METHODS:SetMaterialColor(material: any, colour: any)
+		if world.drawing then
+			world.drawing.colours[material.Name] = colour
+		end
+	end
+	function METHODS:FillBlock(cframe: any, size: any, material: any)
+		if world.drawing then
+			table.insert(world.drawing.fills, { cframe = cframe, size = size, material = material })
+		end
+	end
+	function METHODS:WriteVoxelChannels(region: any, resolution: number, channels: any)
+		if world.drawing then
+			table.insert(world.drawing.writes, { region = region, resolution = resolution, channels = channels })
+		end
+	end
 
-	-- Every asset loads, as a one-part model.
-	function METHODS:LoadAsset()
+	-- Every asset loads, as a one-part model, unless `drawing` doesn't know its size.
+	function METHODS:LoadAsset(id: number)
 		task.wait(0.1)
+		local size = world.drawing and world.drawing.meshSize(id)
+		assert(size or not world.drawing, `nobody knows how big asset {id} is`)
 		local model = create("Model", "Asset")
-		create("MeshPart", "Mesh", model)
+		local mesh = create("MeshPart", "Mesh", model)
+		mesh.MeshId = `rbxassetid://{id}`
+		if size then
+			mesh.Size = size
+		end
 		return model
 	end
-	function METHODS:CreateMeshPartAsync()
+	function METHODS:CreateMeshPartAsync(id: string)
 		task.wait(0.1)
-		return create("MeshPart")
+		local mesh = create("MeshPart")
+		mesh.MeshId = id
+		return mesh
 	end
 
 	function METHODS:AddTag(instance: any, tag: string)

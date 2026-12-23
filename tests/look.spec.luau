@@ -1,0 +1,378 @@
+--!nocheck
+-- What tools/look draws the camp from, held to the modules the camp is built from: a picture is only worth looking at
+-- if its ground, steps, buildings and labels are where the server put them. One world, a season 3 camp at 21:30. Not
+-- --!strict, like whole-camp.spec: the stand-ins take any property.
+
+local Decor = require("../src/shared/Decor")
+local Harness = require("./harness")
+local Heightmap = require("../src/shared/Heightmap")
+local Roblox = require("./roblox")
+local Scene = require("../tools/look/scene")
+local Sites = require("../src/shared/Sites")
+local Terrain = require("../tools/look/terrain")
+local Treads = require("../src/shared/Treads")
+local Views = require("../tools/look/views")
+local WorldArt = require("../src/shared/WorldArt")
+local lune = require("@lune/roblox")
+
+local describe, it, expect = Harness.describe, Harness.it, Harness.expect
+
+local EPS = 1e-3
+local HOUR = 21.5
+local shown = Scene.capture({ season = 3, hour = HOUR, full = false })
+
+local sites = {}
+for _, site in Sites.all() do
+	sites[site.id] = site
+end
+
+-- The drawn parts at `path` (below Workspace), and the only one there.
+local function parts(path: string): { any }
+	local found = {}
+	for _, p in shown.parts do
+		if p.path == path then
+			table.insert(found, p)
+		end
+	end
+	return found
+end
+local function only(path: string): any
+	local found = parts(path)
+	assert(#found == 1, `{#found} parts at {path}`)
+	return found[1]
+end
+local function bottom(p: any): number
+	return p.cframe[2] - p.size[2] / 2
+end
+
+-- Where a billboard with exactly this text is, by its words.
+local function billboard(text: string): any
+	for _, b in shown.billboards do
+		if b.text == text then
+			return b
+		end
+	end
+	error(`no label says {text}`)
+end
+
+-- The ground and water of the column over (x, z).
+local ground = shown.terrain
+local function column(x: number, z: number): (number, number)
+	local i, k = (x - ground.x0) // ground.voxel, (z - ground.z0) // ground.voxel
+	return i * ground.nz + k + 1, k
+end
+
+describe("the ground tools/look draws", function()
+	it("is what the server wrote: Heightmap's at every column but the ones it cut into", function()
+		expect(ground.nx * ground.nz).toBe(#ground.ground)
+		expect(ground.nx * ground.voxel).toBe(2 * Heightmap.X_HALF)
+		expect(ground.nz * ground.voxel).toBe(Heightmap.Z_MAX - Heightmap.Z_MIN)
+		local cut = 0
+		for i = 0, ground.nx - 1 do
+			for k = 0, ground.nz - 1 do
+				local x, z = ground.x0 + (i + 0.5) * ground.voxel, ground.z0 + (k + 0.5) * ground.voxel
+				local at, height = column(x, z), Heightmap.height(x, z)
+				if ground.cut[at] then
+					cut += 1
+					expect(ground.ground[at] <= height + EPS).toBe(true)
+				else
+					expect(ground.ground[at]).toBeCloseTo(height, EPS)
+				end
+			end
+		end
+		-- The office, the washhouse, the gatehouse, a lodge and the stairs, not the whole valley.
+		expect(cut > 50 and cut < 1000).toBe(true)
+	end)
+
+	it("lies under the floor of every building that stands", function()
+		for _, path in { "Camp/Greybox/camp_office/Floor", "Camp/Greybox/washhouse/Floor", "Camp/Sites/lodge_1/Floor" } do
+			local floor = only(path)
+			local at = column(floor.cframe[1], floor.cframe[3])
+			expect(ground.ground[at] < floor.cframe[2] + floor.size[2] / 2).toBe(true)
+			expect(ground.ground[at] > floor.cframe[2] - 6).toBe(true)
+		end
+	end)
+
+	it("has the lake at its height and dry land without water", function()
+		expect(ground.water[column(-120, -60)]).toBeCloseTo(Heightmap.LAKE_WATER_Y, EPS)
+		expect(ground.water[column(Sites.SPAWN.x, Sites.SPAWN.z)]).toBe(false)
+	end)
+
+	it("takes its colours from Heightmap.PALETTE and its water's from the terrain", function()
+		for name, colour in ground.colours do
+			local want = Heightmap.PALETTE[name]
+			expect(colour[1]).toBe(want[1])
+			expect(colour[2]).toBe(want[2])
+			expect(colour[3]).toBe(want[3])
+		end
+		for _, name in ground.materials do
+			expect(ground.colours[name] ~= nil).toBe(true)
+		end
+		expect(ground.waterTransparency).toBeCloseTo(0.32, EPS)
+	end)
+end)
+
+-- A block of ground `voxels` high, 3 by 3 columns, as WriteVoxelChannels takes it, and its cuts.
+local function dug(fills: { any }): any
+	local solid, liquid, material = {}, {}, {}
+	for i = 1, 3 do
+		solid[i], liquid[i], material[i] = {}, {}, {}
+		for j = 1, 6 do
+			solid[i][j] = if j < 6 then { 1, 1, 1 } else { 0.25, 0.25, 0.25 }
+			liquid[i][j] = { 0, 0, 0 }
+			material[i][j] = table.create(3, lune.Enum.Material.Grass)
+		end
+	end
+	return {
+		writes = {
+			{
+				region = lune.Region3.new(lune.Vector3.new(0, 0, 0), lune.Vector3.new(12, 24, 12)),
+				resolution = 4,
+				channels = { SolidMaterial = material, SolidOccupancy = solid, LiquidOccupancy = liquid },
+			},
+		},
+		fills = fills,
+	}
+end
+local function cut(y0: number, y1: number): any
+	return {
+		cframe = lune.CFrame.new(6, (y0 + y1) / 2, 6),
+		size = lune.Vector3.new(4, y1 - y0, 4),
+		material = lune.Enum.Material.Air,
+	}
+end
+
+describe("the ground's cuts", function()
+	it("stand half a voxel over what the ground fills to, whole or cut", function()
+		local whole = Terrain.columns(dug({}))
+		for at = 1, 9 do
+			expect(whole.ground[at]).toBeCloseTo(23, EPS)
+		end
+		local open = Terrain.columns(dug({ cut(10, 40) }))
+		expect(open.ground[5]).toBeCloseTo(12, EPS)
+		expect(open.cut[5]).toBe(true)
+		expect(open.ground[4]).toBeCloseTo(23, EPS)
+	end)
+
+	it("refuse a hollow under standing ground, which a height can't show", function()
+		expect(function()
+			Terrain.columns(dug({ cut(8, 12) }))
+		end).toThrow("hollow")
+	end)
+
+	it("refuse anything but digging", function()
+		local fill = cut(8, 40)
+		fill.material = lune.Enum.Material.Rock
+		expect(function()
+			Terrain.columns(dug({ fill }))
+		end).toThrow("Rock")
+	end)
+end)
+
+describe("the parts tools/look draws", function()
+	it("stand at their sites", function()
+		for _, id in { "camp_office", "washhouse" } do
+			local floor = only(`Camp/Greybox/{id}/Floor`)
+			expect(floor.cframe[1]).toBeCloseTo(sites[id].x, EPS)
+			expect(floor.cframe[3]).toBeCloseTo(sites[id].z, EPS)
+			local top = floor.cframe[2] + floor.size[2] / 2
+			expect(top).toBeCloseTo(Heightmap.height(sites[id].x, sites[id].z), 0.6)
+		end
+		local pole = only("Camp/Greybox/flagpole_green/Flagpole")
+		expect(pole.cframe[1]).toBeCloseTo(Sites.FLAGPOLE.x, EPS)
+		expect(pole.cframe[3]).toBeCloseTo(Sites.FLAGPOLE.z, EPS)
+	end)
+
+	it("climb the summit in Treads' steps, each where and as high as it should be", function()
+		local summit = Treads.FLIGHTS[1]
+		for _, f in Treads.FLIGHTS do
+			summit = if f.yHigh > summit.yHigh then f else summit
+		end
+		local length = math.sqrt((summit.high.x - summit.low.x) ^ 2 + (summit.high.z - summit.low.z) ^ 2)
+		local ux, uz = (summit.high.x - summit.low.x) / length, (summit.high.z - summit.low.z) / length
+		local steps = {}
+		for _, p in shown.parts do
+			if string.find(p.path, `Camp/Greybox/Paths/Stairs{summit.index}/`, 1, true) then
+				table.insert(steps, p)
+			end
+		end
+		expect(#steps).toBe(#summit.treads)
+		expect(#steps > 20).toBe(true)
+		for i, t in summit.treads do
+			local p = steps[i]
+			expect(p.cframe[1]).toBeCloseTo(summit.low.x + ux * t.cz, EPS)
+			expect(p.cframe[3]).toBeCloseTo(summit.low.z + uz * t.cz, EPS)
+			expect(p.cframe[2] + p.size[2] / 2).toBeCloseTo(t.top, EPS)
+			-- Its own Z runs up the flight, its X across: the third and first columns of the turn.
+			expect(math.abs(p.cframe[6] * ux + p.cframe[12] * uz)).toBeCloseTo(1, EPS)
+			expect(math.abs(p.cframe[4] * ux + p.cframe[10] * uz)).toBeCloseTo(0, EPS)
+			-- No ground over a step where it is walked, but what the voxels round off beside a cut.
+			local at = column(p.cframe[1], p.cframe[3])
+			expect(ground.ground[at] <= t.top + 2 + EPS).toBe(true)
+		end
+	end)
+
+	it("give the entrance its arch, over the road and facing it", function()
+		local board = only("Camp/Sign/Board")
+		expect(board.cframe[1]).toBeCloseTo(Sites.GATE.x, 1)
+		expect(board.cframe[3]).toBeCloseTo(Sites.GATE.z, 3)
+		expect(bottom(board) - Heightmap.height(Sites.GATE.x, Sites.GATE.z) > 10).toBe(true)
+		local faces = {}
+		for _, s in shown.surfaces do
+			if s.path == "Camp/Sign/Board" then
+				expect(s.text).toBe("Camp Ann")
+				expect(s.pixelsPerStud).toBe(35)
+				expect(s.size[1]).toBeCloseTo(board.size[1], EPS)
+				faces[s.face] = true
+			end
+		end
+		expect(faces.Front and faces.Back).toBe(true)
+	end)
+
+	it("draw a mesh in its real box, and say it is one", function()
+		local art = WorldArt.PROPS.lampPost
+		local lamps = {}
+		for _, e in Decor.world() do
+			if e.kind == "lampPost" then
+				table.insert(lamps, e)
+			end
+		end
+		local drawn = {}
+		for _, p in shown.parts do
+			if p.mesh and p.mesh.id == art.id then
+				table.insert(drawn, p)
+			end
+		end
+		expect(#drawn).toBe(#lamps)
+		for i, p in drawn do
+			expect(p.mesh.stands).toBe("box")
+			expect(p.size[2]).toBeCloseTo(art.size.y * art.scale, EPS)
+			local near = math.huge
+			for _, e in lamps do
+				near = math.min(near, math.abs(p.cframe[1] - e.x) + math.abs(p.cframe[3] - e.z))
+			end
+			expect(near).toBeCloseTo(0, EPS)
+			expect(bottom(p)).toBeCloseTo(Heightmap.height(p.cframe[1], p.cframe[3]), 0.5)
+		end
+		local trees = 0
+		for _, p in shown.parts do
+			trees += if p.mesh and p.mesh.stands == "tree" then 1 else 0
+		end
+		expect(trees > 300).toBe(true)
+	end)
+
+	it("keep a car's wheels on the car, and the car on the road", function()
+		local cars, wheels = parts("Camp/Car/Root"), parts("Camp/Car/Wheel")
+		expect(#cars > 0).toBe(true)
+		expect(#wheels).toBe(4 * #cars)
+		for _, w in wheels do
+			local near, root = math.huge, nil
+			for _, c in cars do
+				local far = math.abs(w.cframe[1] - c.cframe[1]) + math.abs(w.cframe[3] - c.cframe[3])
+				if far < near then
+					near, root = far, c
+				end
+			end
+			expect(near < 8).toBe(true)
+			-- How far under the car's middle its tyres reach, up the car's own Y: that is where the road should be.
+			local r = root.cframe
+			local under = (r[1] - w.cframe[1]) * r[5] + (r[2] - w.cframe[2]) * r[8] + (r[3] - w.cframe[3]) * r[11]
+			expect(r[2] - under - w.size[2] / 2).toBeCloseTo(Heightmap.drawn(r[1], r[3]), 0.05)
+		end
+	end)
+
+	it("leave no visible part out without saying so", function()
+		expect(#shown.warnings).toBe(0)
+		local seen = 0
+		for _, thing in shown.world.workspace:GetDescendants() do
+			if thing:IsA("BasePart") and thing.ClassName ~= "Terrain" then
+				seen += 1
+			end
+		end
+		local told = 0
+		for _, left in shown.leftOut do
+			told += if left.parts then left.parts else 0
+		end
+		expect(#shown.parts + told).toBe(seen)
+	end)
+end)
+
+describe("the labels tools/look draws", function()
+	it("keep their size in pixels, their lift and how far off they show", function()
+		local name = billboard("Flagpole Green")
+		local pole = only("Camp/Greybox/flagpole_green/Flagpole")
+		expect(name.size[2]).toBe(220)
+		expect(name.size[4]).toBe(40)
+		expect(name.size[1] + name.size[3]).toBe(0)
+		expect(name.range).toBeCloseTo(Sites.labelRange(sites.flagpole_green.x, sites.flagpole_green.z), EPS)
+		expect(name.at[1]).toBeCloseTo(pole.cframe[1], EPS)
+		expect(name.at[2]).toBeCloseTo(pole.cframe[2], EPS)
+		expect(name.wrapped).toBe(false)
+		expect(name.onTop).toBe(false)
+		local lot = billboard("Swim Dock\nFor sale $8,000")
+		expect(lot.size[4]).toBe(44)
+		expect(lot.offset[2]).toBe(3)
+		expect(lot.range).toBeCloseTo(Decor.labelRange("waterfront_dock"), EPS)
+	end)
+
+	it("float over campers' heads, not at their feet", function()
+		expect(#shown.figures > 0).toBe(true)
+		for _, f in shown.figures do
+			expect(f.feet).toBeCloseTo(f.cframe[2] - f.lift, EPS)
+			local label = nil
+			for _, b in shown.billboards do
+				if b.text == f.name then
+					label = b
+				end
+			end
+			if label then
+				expect(label.at[2] > f.cframe[2] + 0.5).toBe(true)
+				expect(label.at[2] < f.cframe[2] + 3).toBe(true)
+			end
+		end
+	end)
+end)
+
+describe("the light and the views", function()
+	it("are the hour's", function()
+		expect(shown.lighting.clock).toBeCloseTo(HOUR, 0.05)
+		local lamps = 0
+		for _, l in shown.lights do
+			lamps += if l.kind == "PointLight" and l.enabled then 1 else 0
+		end
+		expect(lamps > 14).toBe(true)
+	end)
+
+	it("look from where a player's camera can be, over the ground and at the thing", function()
+		local names = {}
+		for _, v in Views.all() do
+			names[v.name] = v
+			local at = column(v.from[1], v.from[3])
+			if at >= 1 and at <= #ground.ground then
+				expect(v.from[2] > ground.ground[at] + 2).toBe(true)
+			end
+		end
+		for _, name in
+			{
+				"county-road",
+				"arch",
+				"flagpole-green",
+				"stairs-foot",
+				"stairs-top",
+				"footbridge",
+				"blob-tower",
+				"lake",
+				"overview",
+			}
+		do
+			expect(`{name} {names[name] ~= nil}`).toBe(`{name} true`)
+		end
+		expect(names["stairs-top"].from[2] > names["stairs-foot"].from[2] + 20).toBe(true)
+	end)
+end)
+
+describe("a world nobody draws", function()
+	it("records nothing", function()
+		expect(Roblox.new(1).drawing).toBe(nil)
+	end)
+end)

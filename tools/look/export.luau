@@ -1,0 +1,42 @@
+--!nocheck
+-- Writes one scene for tools/look's page: lune run tools/look/export <season> <hour> <full: true|false> <file.json>.
+-- Not --!strict: Scene's tables hold whatever the stand-ins gave.
+
+local Heightmap = require("../../src/shared/Heightmap")
+local Scene = require("./scene")
+local Views = require("./views")
+local fs = require("@lune/fs")
+local process = require("@lune/process")
+local serde = require("@lune/serde")
+
+local season, hour, full, file = unpack(process.args)
+assert(file, "usage: export <season> <hour> <full: true|false> <file.json>")
+
+local shown = Scene.capture({
+	season = assert(tonumber(season), "the season is a number"),
+	hour = assert(tonumber(hour), "the hour is a number, 0 to 24"),
+	full = full == "true",
+})
+shown.world = nil
+shown.views = Views.all()
+shown.eye = Views.EYE
+shown.bounds = { Heightmap.X_HALF, Heightmap.Z_MIN, Heightmap.Z_MAX }
+
+-- Five places are plenty, and the page is a third the size for it.
+local function round(value: any): any
+	if type(value) == "number" then
+		return math.round(value * 1e5) / 1e5
+	elseif type(value) ~= "table" then
+		return value
+	end
+	local out = {}
+	for k, v in value do
+		out[k] = round(v)
+	end
+	return out
+end
+
+for _, warning in shown.warnings do
+	print(`the server warned: {warning}`)
+end
+fs.writeFile(file, serde.encode("json", round(shown)))
