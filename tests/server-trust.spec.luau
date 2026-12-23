@@ -114,6 +114,8 @@ describe("a game pass a client says it bought", function()
 		world.passPrompt(buyer, CASH2X, true)
 		at.run(600)
 		expect(buyer:GetAttribute("Cash2x")).toBe(false)
+		local told = table.concat(world.told[buyer], "\n")
+		expect(select(2, string.gsub(told, "hasn't confirmed", ""))).toBe(1) -- said once, not every minute
 		world.passes[id] = { [CASH2X] = true }
 		at.run(61)
 		expect(buyer:GetAttribute("Cash2x")).toBe(true)
@@ -266,8 +268,10 @@ describe("what a client asks the server to buy", function()
 
 		local before = at.owned()
 		for _, outfit in Outfits.CATALOG do
-			ask(at.ben, "outfit", outfit.id)
-			ask(at.ben, "wear", outfit.id)
+			for _, kind in { "outfit", "wear" } do
+				ask(at.ben, kind, outfit.id)
+				expect(at.owned()).toBe(before) -- after each: a second change could undo the first
+			end
 		end
 		ask(at.ben, "staffSpend", false)
 		ask(at.ben, "rebirth")
