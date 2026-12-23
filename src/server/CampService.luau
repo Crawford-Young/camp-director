@@ -176,7 +176,7 @@ type Camper = {
 	-- "Call back" while straying, "Bring back" while missing.
 	prompt: ProximityPrompt?,
 	marker: BillboardGui?,
-	-- 0..1 (MissingRules.restless); full, it slips away. Never put on the model: clients would see who is about to go.
+	-- 0..1 (MissingRules.restless); full, it slips away. Never put on the model, where any client could read it.
 	restless: number,
 	-- The standing spot it holds at spotSite (Shared.Spots), from when it sets off for an activity until it sets off
 	-- again; a spot is free while no camper in the camp holds it.
@@ -1140,6 +1140,7 @@ local function coolOff(camp: Camp, camper: Camper, seconds: number, siteId: stri
 	camper.state = "coolingOff"
 	camper.activityId = nil
 	camper.coolLeft = seconds
+	camper.restless = 0
 	setFightState(camper, "coolingOff")
 	setStatus(camper, `Cooling off at the {Seasons.siteName(siteId)}`)
 	local spot = activitySpot(camp, camper, siteId)
@@ -2362,7 +2363,7 @@ local function tickCamp(camp: Camp, dt: number)
 					z = camper.root.Position.Z,
 					supervised = supervised,
 				})
-			-- It holds on the walk back from a rescue and on a water toy, which nobody leaves half way.
+			-- It holds on the walk back from a rescue, on a water toy and in a fight, which nobody leaves half way.
 			if not returning and not riding then
 				camper.restless =
 					MissingRules.restless(camper.restless, dt, camper.mood, supervised, camper.state == "asleep")
