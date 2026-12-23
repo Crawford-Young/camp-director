@@ -1,18 +1,22 @@
 --!nocheck
 -- Runs a whole camp through the real server code (src/server) on the stand-ins in tests/roblox.luau. Ann directs and
 -- Ben works for them: days of arrivals and bells, buildings bought and a counselor hired, fights, campers lost and
--- brought back, a new season, and a change of director. It fails on any script error or warning, a camper who gets
--- stuck, or a cash total that the prices don't explain. It can't show what the engine or the client does: physics,
--- collisions, how anything looks or sounds, frame rate, the HUD.
+-- brought back, a new season, and a change of director. It fails on any script error or warning, a camper or counselor
+-- who gets stuck, a cash total that the prices don't explain, or stars out of the range the camp can have earned. It
+-- can't show what the engine or the client does: physics, collisions, how anything looks or sounds, frame rate, the
+-- HUD. Not --!strict, unlike the other specs: the stand-ins take any property.
 
 local CampDay = require("../src/shared/CampDay")
 local Economy = require("../src/shared/Economy")
+local Fights = require("../src/shared/Fights")
 local Harness = require("./harness")
 local Rating = require("../src/shared/Rating")
 local Roblox = require("./roblox")
 local Seasons = require("../src/shared/Seasons")
+local Sites = require("../src/shared/Sites")
 local Speed = require("../src/shared/Speed")
 local Team = require("../src/shared/Team")
+local Timetable = require("../src/shared/Timetable")
 
 local describe, it, expect = Harness.describe, Harness.it, Harness.expect
 local config = Economy.DEFAULT
@@ -33,9 +37,16 @@ local function check(ok: boolean, text: string)
 end
 
 world.start()
-while not world.ReplicatedStorage:FindFirstChild("OutfitPreviews") do
-	assert(#world.errors == 0 and world.now < 60, `the server didn't start: {world.errors[1]}`)
+while not world.ReplicatedStorage:FindFirstChild("OutfitPreviews") and #world.errors == 0 and world.now < 60 do
 	world.step(FRAME)
+end
+if not world.ReplicatedStorage:FindFirstChild("OutfitPreviews") then
+	describe("a whole camp", function()
+		it("starts", function()
+			error(`the server didn't start: {world.errors[1] or "no error in a minute"}`)
+		end)
+	end)
+	return
 end
 local opened = world.now -- the camp day starts here
 local state = world.ReplicatedStorage.CampState
@@ -80,6 +91,43 @@ local function goingHome(status: string): boolean
 	return status == "Going home" or status == "Waiting for a ride"
 end
 
+local fightsSince: { [any]: number } = {} -- when each running fight was first seen
+
+-- The least and most stars the camp can have earned, from what shows. A camper's needs aren't published, only whether
+-- one is under Timetable.LOW ("Feeling"), so how happy each is has a range.
+local function starRange(present: number, missing: number): (number, number)
+	local least, most = 0, 0 -- happiness, summed
+	for _, model in camp.Campers:GetChildren() do
+		if not model:GetAttribute("Missing") and not goingHome(model:GetAttribute("Status")) then
+			local s = seen[model]
+			local low = model:GetAttribute("Feeling") ~= nil
+			local lowOne = Timetable.LOW / 100
+			most += if low then (2 + lowOne) / 3 else 1
+			-- One topped up this tick was low as the stars were worked out.
+			least += if low or s.low then 0 else lowOne
+			s.low = low
+		end
+	end
+	local surely, maybe = 0, 0 -- stars the fights take, give or take a second on when each began
+	for _, fight in camp.Fights:GetChildren() do
+		fightsSince[fight] = fightsSince[fight] or world.now
+		local elapsed = world.now - fightsSince[fight]
+		surely += if elapsed >= Fights.COSTLY_AT + 1 then Fights.STAR_PENALTY else 0
+		maybe += if elapsed >= Fights.COSTLY_AT - 1 then Fights.STAR_PENALTY else 0
+	end
+	local function stars(happiness: number, penalty: number): number
+		return Rating.stars({
+			happiness = if present > 0 then happiness / present else 1,
+			present = present,
+			missing = missing,
+			activitiesOwned = owned(),
+			activitiesTotal = Seasons.activitiesTotal(published("Rebirths"), {}),
+			penalty = penalty,
+		})
+	end
+	return stars(least, maybe), stars(most, surely)
+end
+
 -- Runs as the server publishes a tick's figures: every camper in camp paid tuition for it, and the staff were paid.
 world.onSet(state, "Activities", function()
 	countArrivals()
@@ -92,6 +140,7 @@ world.onSet(state, "Activities", function()
 			present += 1
 		end
 	end
+	local least, most = starRange(present, missing)
 	local perMinute, multiplier = published("IncomePerMinute"), published("Multiplier")
 	check(multiplier == Economy.incomeMultiplier(config, published("Rebirths"), false), `income is x{multiplier}`)
 	if perMinute > 0 then
@@ -103,14 +152,12 @@ world.onSet(state, "Activities", function()
 			`${perMinute} a minute from {present} campers is not {published("Stars")} stars' worth`
 		)
 	else
-		books.stars = Rating.stars({
-			happiness = 1,
-			present = 0,
-			missing = missing,
-			activitiesOwned = owned(),
-			activitiesTotal = Seasons.activitiesTotal(published("Rebirths"), {}),
-		})
+		books.stars = most -- with nobody there, nothing has a range
 	end
+	check(
+		books.stars >= least - 1e-6 and books.stars <= most + 1e-6,
+		`{books.stars} stars, not {least} to {most}: {present} campers, {missing} missing`
+	)
 	books.camp += perMinute / 60 * TICK
 	local cash = published("Cash")
 	check(shows(cash, books.camp), `${cash}, not ${books.camp}`)
@@ -132,11 +179,14 @@ end)
 local WALKING = { "Arriving", "Going ", "Heading back", "Storming off", "Squaring up" }
 local STATUS_SECONDS = 200 -- longer than any block of the day, with the walk to it
 local RIDE_SECONDS = 60
+local COUNSELOR_SECONDS = 90 -- longer than a stop on a counselor's round, or a fight it stands at
 local STAY_SECONDS = 2.5 * DAY -- a stay is up to 900 s, held up by fights, straying and the night
 
-local wentHome, returned, cooledOff, stormedOff = 0, 0, 0, 0
+local wentHome, returned, cooledOff, stormedOff, mostAsleep = 0, 0, 0, 0, 0
+local counselors: { [any]: any } = {} -- where each last stood and since when
 local block, blockLeft = "", 0
-local blocks: { [string]: number } = {} -- how many times each bell rang
+local canGo = false -- whether both places in PLACE have been there since the bell rang
+local blocks: { [string]: number } = {} -- how many times the camp's clock showed each block
 -- By block, of the campers free to answer its bell, how many were where it sends them, or on the way, as it ended.
 local answered: { [string]: { there: number, all: number } } = {}
 local PLACE = {
@@ -160,11 +210,22 @@ end
 local function watchCampers()
 	countArrivals()
 	local now = world.now
+	for _, model in camp.Counselors:GetChildren() do
+		local c = counselors[model] or {}
+		counselors[model] = c
+		local at = model.PrimaryPart.Position
+		if at ~= c.at then
+			c.at, c.moved = at, now
+		end
+		check(now - c.moved < COUNSELOR_SECONDS, `{model} is stuck at {at}`)
+	end
 	local here = {}
+	local asleep = 0
 	for _, model in camp.Campers:GetChildren() do
 		here[model] = true
 		local s = seen[model]
 		local at, status = model.PrimaryPart.Position, model:GetAttribute("Status")
+		asleep += if status == "Asleep" then 1 else 0
 		if status ~= s.status then
 			if s.status == "Heading back to camp" then
 				returned += 1
@@ -187,13 +248,17 @@ local function watchCampers()
 			end
 		end
 		local limit = if status == "Waiting for a ride" then RIDE_SECONDS else STATUS_SECONDS
-		check(model:GetAttribute("Missing") or now - s.since < limit, `{who} has done nothing else for {limit} s`)
+		-- With nothing built, wandering about is all there is to do, all day.
+		local from = if string.find(status, "^Bored") or string.find(status, "^Hungry") then s.moved else s.since
+		check(model:GetAttribute("Missing") or now - from < limit, `{who} has done nothing else for {limit} s`)
 		check(now - s.came < STAY_SECONDS, `{who} never went home`)
 	end
+	mostAsleep = math.max(mostAsleep, asleep)
 	for model, s in seen do
 		if not here[model] then
 			seen[model] = nil
-			if s.status == "Waiting for a ride" then
+			-- One whose car is there already gets straight in.
+			if s.status == "Waiting for a ride" or s.status == "Going home" then
 				wentHome += 1
 				check(nearestCar(s.at) < 10, `{s.name} went home with no car there`)
 			else
@@ -214,19 +279,24 @@ local function watchBells()
 	blockLeft = now.left
 	if now.block.id ~= block then
 		block = now.block.id
-		blocks[block] = (blocks[block] or 0) + 1
+		canGo = true
 	elseif blockLeft == 1 then
 		local shown = world.workspace:GetAttribute("CampTime")
-		check(string.find(shown, now.block.name, 1, true) ~= nil, `the clock says "{shown}" at {now.block.name}`)
+		local right = string.find(shown, now.block.name, 1, true) ~= nil
+		check(right, `the clock says "{shown}" at {now.block.name}`)
+		blocks[block] = (blocks[block] or 0) + (if right then 1 else 0)
 	end
+	canGo = canGo and owns("messHall") and owns("campfire")
 	local place = PLACE[block]
-	if place and blockLeft == 1 and owns("messHall") and owns("campfire") then
+	if place and blockLeft == 1 and canGo then
 		local count = answered[block] or { there = 0, all = 0 }
 		answered[block] = count
 		for _, model in camp.Campers:GetChildren() do
 			local status = model:GetAttribute("Status")
 			local busy = goingHome(status)
+				or status == "Arriving"
 				or status == "Heading back to camp"
+				or status == "Storming off"
 				or model:GetAttribute("FightState")
 				or model:GetAttribute("Missing")
 			if not busy then
@@ -253,17 +323,27 @@ local function prompt(folder: any, action: string, title: string?): any
 end
 
 local ann, ben
-local brokenUp, rescues = 0, 0
+local brokenUp, rescues, calledBack = 0, 0, 0
+local onCounselor = false -- whether fights are left to the counselor
 local since: { [any]: number } = {} -- when a prompt was first seen
 
--- Ann breaks up fights, but leaves the second to run its course. She brings back the first camper lost for a while, and
--- Ben, who is paid for it, the rest.
+local function paidBonus(by: any)
+	local own = books.staff[by]
+	if own then
+		own.cash += Team.DEFAULT.rescueBonus * Economy.incomeMultiplier(config, own.rebirths, false)
+	end
+end
+
+-- Ann breaks up the first fight and the second runs its course; Ben breaks up the rest. She brings back the first camper
+-- lost for a while, and Ben, who is paid for it, the rest. Ben also calls back campers on their way out: one after two
+-- rescues, and all of them once the camp has its campfire.
 local function keepWatch()
 	local fight = ann.Parent and prompt(camp.Fights, "Break up")
-	if fight and brokenUp + stormedOff ~= 1 then
-		world.press(ann, fight)
+	if fight and brokenUp + stormedOff ~= 1 and not onCounselor then
+		local by = if brokenUp == 0 then ann else ben
+		world.press(by, fight)
 		brokenUp += 1
-		check(fight.Parent == nil, "a fight went on after it was broken up")
+		check(fight.Parent == nil, `{by} didn't break up a fight`)
 	end
 	local lost = prompt(camp.Campers, "Bring back")
 	if lost then
@@ -271,12 +351,17 @@ local function keepWatch()
 		if world.now - since[lost] >= 20 then
 			local by = if rescues == 0 then ann else ben
 			world.press(by, lost)
+			check(lost.Parent == nil, `{by} brought nobody back`)
 			rescues += 1
-			local own = books.staff[by]
-			if own then
-				own.cash += Team.DEFAULT.rescueBonus * Economy.incomeMultiplier(config, own.rebirths, false)
-			end
+			paidBonus(by)
 		end
+	end
+	local straying = rescues > 1 and (calledBack == 0 or owns("campfire")) and prompt(camp.Campers, "Call back")
+	if straying then
+		world.press(ben, straying)
+		check(straying.Parent == nil, "a camper called back strayed on")
+		calledBack += 1
+		paidBonus(ben)
 	end
 end
 
@@ -332,6 +417,19 @@ local function told(player: any, text: string): boolean
 	end
 	return false
 end
+-- Whether the site stands built: no lot with its for-sale sign.
+local function stands(site: string): boolean
+	local model = camp.Sites:FindFirstChild(site)
+	return model ~= nil and not model:FindFirstChild("ForSale")
+end
+local function cabinSite(slot: number): string
+	for _, site in Sites.all() do
+		if site.w > 0 and site.x == Sites.CABINS[slot].x and site.z == Sites.CABINS[slot].z then
+			return site.id
+		end
+	end
+	error(`no site for cabin {slot}`)
+end
 
 -- The story --------------------------------------------------------------------------------------
 
@@ -346,6 +444,8 @@ local function story()
 	ann = world.join("Ann", ANN)
 	play(60)
 	did.annDirects = ann:GetAttribute("Role") == "director"
+	local at = ann.Character.PrimaryPart.Position
+	did.annSpawned = at.X == Sites.SPAWN.x and at.Z == Sites.SPAWN.z
 	ben = world.join("Ben", BEN)
 	books.staff[ben] = { cash = config.startingCash, rebirths = 0 }
 	play(1)
@@ -368,18 +468,13 @@ local function story()
 		and published("Activities") == ""
 
 	-- With nothing to eat or do, campers wander off and fight.
-	did.trouble = play(2 * DAY, keepWatch, function()
-		return brokenUp > 0 and stormedOff > 0 and rescues > 1
+	did.trouble = play(4 * DAY, keepWatch, function()
+		return brokenUp > 1 and stormedOff > 0 and rescues > 1 and calledBack > 0
 	end)
 
-	-- The first season's buildings and a counselor.
-	did.built = play(3 * DAY, function()
-		keepWatch()
-		build(ann, { "messHall", "hammocks", "campfire" })
-	end, function()
-		return owns("messHall") and owns("hammocks") and owns("campfire")
-	end)
-	did.hired = play(DAY, function()
+	-- A counselor, who breaks up the next fight.
+	onCounselor = true
+	did.hired = play(2 * DAY, function()
 		keepWatch()
 		if published("Counselors") == 0 then
 			buy(Economy.counselorCost(config, 0, 0), function()
@@ -387,13 +482,30 @@ local function story()
 			end)
 		end
 	end, function()
-		return published("Counselors") == 1 and #camp.Counselors:GetChildren() == 1
+		return published("Counselors") == 1
+			and #camp.Counselors:GetChildren() == 1
+			and told(ann, "A counselor broke up")
 	end)
+	onCounselor = false
+
+	-- The first season's buildings.
+	did.built = play(3 * DAY, function()
+		keepWatch()
+		build(ann, { "messHall", "hammocks", "campfire" })
+	end, function()
+		return owns("messHall") and owns("hammocks") and owns("campfire")
+	end)
+	for _, id in { "messHall", "hammocks", "campfire" } do
+		did.built = did.built and stands(Sites.activitySite(id))
+	end
 
 	-- Season 2: the camp starts over, and Ben earns it too.
 	did.saved = play(2 * DAY, keepWatch, function()
 		return books.camp >= Economy.rebirthCost(config, 0)
 	end)
+	did.full = mostCampers
+	-- Nothing but the autosave has written this.
+	did.autosaved = #saved(ANN).activities == 3 and saved(ANN).counselors == 1 and saved(ANN).lock ~= nil
 	world.press(ann, prompt(camp.Dynamic, "Start (resets camp)"))
 	books.camp = config.startingCash
 	books.staff[ben].rebirths = 1
@@ -404,6 +516,7 @@ local function story()
 		and published("Counselors") == 0
 		and #camp.Counselors:GetChildren() == 0
 		and told(ben, "You earned this season too")
+	did.seasonSaved = saved(ANN).rebirths == 1
 
 	-- Ben buys shoes with his own pay and, once Ann lets staff spend, the Mess Hall with the camp's cash. Ann adds a
 	-- second cabin.
@@ -411,7 +524,9 @@ local function story()
 	world.ask(ben, "shoes")
 	world.ask(ann, "staffSpend", true)
 	play(1)
-	did.shoes = ben:GetAttribute("TrailShoes") == true and published("StaffCanSpend") == true
+	did.shoes = ben:GetAttribute("TrailShoes") == true
+		and ben.Character.Humanoid.WalkSpeed == Speed.walkSpeed(Speed.DEFAULT, false, true)
+		and published("StaffCanSpend") == true
 	did.cabin = play(DAY, function()
 		keepWatch()
 		if build(ben, { "messHall" }) and published("Capacity") == Economy.capacity(config, { 1 }) then
@@ -422,8 +537,17 @@ local function story()
 	end, function()
 		return published("CabinLevels") == "1,1"
 	end)
+	-- With something to do again, campers stay in at night: more sleep than the first cabin has beds.
+	did.slept = play(3 * DAY, function()
+		keepWatch()
+		build(ann, { "hammocks", "campfire" })
+	end, function()
+		return mostAsleep > Economy.capacity(config, { 1 })
+	end)
+	did.cabin = did.cabin and stands(cabinSite(2)) and not stands(cabinSite(3))
 
 	-- Ann leaves, and Ben runs the camp from his own save.
+	did.annOwned = published("Activities")
 	local annLeft, benOwn = books.camp, books.staff[ben].cash
 	books.staff[ben] = nil
 	books.camp = benOwn
@@ -475,21 +599,27 @@ describe("a whole camp", function()
 	end)
 
 	it("fills up, keeps the rest waiting and sends campers home by car", function()
-		expect(mostCampers).toBe(Economy.capacity(config, { 1 }))
+		expect(did.full).toBe(Economy.capacity(config, { 1 }))
 		expect(mostWaiting > 0).toBe(true)
 		expect(wentHome > 0).toBe(true)
-		expect(arrivals > mostCampers).toBe(true)
+		expect(arrivals > did.full).toBe(true)
 	end)
 
+	-- Most, not all: one may finish a meal first, or have slipped away. In a short game every camper can be busy as a
+	-- block or two end.
 	it("sends campers where the bell says", function()
+		local unseen = 0
 		for id in PLACE do
 			local count = answered[id] or { there = 0, all = 0 }
-			expect(`{id} {count.all > 0 and count.there == count.all}`).toBe(`{id} true`)
+			unseen += if count.all == 0 then 1 else 0
+			expect(`{id} {count.all == 0 or count.there > count.all / 2}`).toBe(`{id} true`)
 		end
+		expect(unseen <= 2).toBe(true)
 	end)
 
-	it("makes the first to join the director and the next staff", function()
+	it("makes the first to join the director and the next staff, at the camp's spawn", function()
 		expect(did.annDirects).toBe(true)
+		expect(did.annSpawned).toBe(true)
 		expect(did.benStaff).toBe(true)
 	end)
 
@@ -499,24 +629,26 @@ describe("a whole camp", function()
 
 	it("sees fights broken up and fought out, both sides cooling off", function()
 		expect(did.trouble).toBe(true)
-		expect(brokenUp > 0 and stormedOff > 0).toBe(true)
+		expect(brokenUp > 1 and stormedOff > 0).toBe(true)
 		expect(cooledOff >= 2).toBe(true)
 	end)
 
-	it("brings lost campers back inside", function()
+	it("brings lost campers back inside, and calls back one on its way out", function()
+		expect(calledBack > 0).toBe(true)
 		expect(rescues > 1).toBe(true)
 		expect(returned > 0).toBe(true)
 	end)
 
-	it("builds the first season's activities and hires a counselor", function()
-		expect(did.built).toBe(true)
+	it("hires a counselor, who breaks up a fight, and builds the first season's activities", function()
 		expect(did.hired).toBe(true)
+		expect(did.built).toBe(true)
 	end)
 
-	it("starts a new season for the director and the staff who earned it, then sells the second cabin", function()
+	it("starts a new season for the director and the staff who earned it, then fills a second cabin", function()
 		expect(did.saved).toBe(true)
 		expect(did.season).toBe(true)
 		expect(did.cabin).toBe(true)
+		expect(did.slept).toBe(true)
 	end)
 
 	it("sells staff shoes for their own pay and lets them spend the camp's cash when the director says so", function()
@@ -529,11 +661,16 @@ describe("a whole camp", function()
 		expect(did.annBack).toBe(true)
 	end)
 
+	it("saves while playing, and at each new season", function()
+		expect(did.autosaved).toBe(true)
+		expect(did.seasonSaved).toBe(true)
+	end)
+
 	it("saves everyone's camp to the cent and lets go of the save", function()
 		expect(did.annSave.cash).toBeCloseTo(did.annCash, 1e-6)
 		expect(did.annSave.lock).toBe(nil)
 		expect(did.annSave.cabinLevels).toEqual({ 1, 1 })
-		expect(did.annSave.activities).toEqual({ "messHall" })
+		expect(table.concat(did.annSave.activities, ",")).toBe(did.annOwned)
 		expect(did.annSave.rebirths).toBe(1)
 		expect(saved(ANN).cash).toBeCloseTo(did.annOwn, 1e-6)
 		expect(saved(ANN).lock).toBe(nil)
