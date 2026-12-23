@@ -223,6 +223,7 @@ describe("BlobPhysics trajectories", function()
 					if Heightmap.water(lx, lz) ~= W or Heightmap.height(lx, lz) > W - 8 then
 						error(`launch ({rx}, {rz}, p={power}) missed deep water at ({lx}, {lz})`)
 					end
+					expect(BlobPhysics.inWater(lx, W, lz)).toBe(true)
 
 					for _, c in chute do
 						expect(math.sqrt((lx - c.x) ^ 2 + (lz - c.z) ^ 2) > 10).toBe(true)
@@ -247,6 +248,46 @@ describe("BlobPhysics trajectories", function()
 				end
 			end
 		end
+	end)
+end)
+
+describe("BlobPhysics.inWater", function()
+	local W, STAND = Heightmap.LAKE_WATER_Y, BlobPhysics.STAND
+	local out = BlobPhysics.BLOB.zMin - 8
+
+	it("is true once a rider's feet are in the lake, not while they are still over it", function()
+		expect(BlobPhysics.inWater(BlobPhysics.BLOB.cx, W + STAND - 0.6, out)).toBe(true)
+		expect(BlobPhysics.inWater(BlobPhysics.BLOB.cx, W - 2, out)).toBe(true)
+		expect(BlobPhysics.inWater(BlobPhysics.BLOB.cx, W + STAND, out)).toBe(false)
+		expect(BlobPhysics.inWater(BlobPhysics.BLOB.cx, W + 30, out)).toBe(false)
+	end)
+
+	it("is false for someone standing on the blob or a deck over the lake", function()
+		local tops = 0
+		for _, q in Waterfront.PARTS do
+			local top = q.cy + q.sy / 2
+			if q.solid and top > W then
+				tops += 1
+				expect(`{q.piece}.{q.name} {BlobPhysics.inWater(q.cx, top + STAND, q.cz)}`).toBe(
+					`{q.piece}.{q.name} false`
+				)
+			end
+		end
+		expect(tops > 5).toBe(true)
+	end)
+
+	it("is false on dry ground, however low", function()
+		local low = 0
+		for x = -300, 300, 5 do
+			for z = -300, 300, 5 do
+				if Heightmap.water(x, z) == nil then
+					local y = Heightmap.height(x, z) + STAND
+					low += if y <= W + BlobPhysics.WADE then 1 else 0
+					expect(BlobPhysics.inWater(x, y, z)).toBe(false)
+				end
+			end
+		end
+		expect(low > 0).toBe(true)
 	end)
 end)
 
