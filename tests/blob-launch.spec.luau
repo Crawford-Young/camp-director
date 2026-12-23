@@ -158,15 +158,29 @@ describe("players on the water blob", function()
 		end)).toEqual({ "Ben launch", "Ben launch" })
 	end)
 
-	it("keeps the prompt out of a swimmer's reach, and refuses one who sends it anyway", function()
+	it("shows the prompt all over its pad, not to a swimmer or from the deck, and refuses a swimmer", function()
 		local prompt = promptOf(model)
 		local blob = BlobPhysics.BLOB
-		local anchor = prompt.Parent.Position
+		local function shownAt(x: number, y: number, z: number): boolean
+			return (prompt.Parent.Position - lune.Vector3.new(x, y, z)).Magnitude <= prompt.MaxActivationDistance
+		end
+		local pad = model.LaunchZonePad
+		for _, dx in { -pad.Size.X / 2, 0, pad.Size.X / 2 } do
+			for _, dz in { -pad.Size.Z / 2, 0, pad.Size.Z / 2 } do
+				expect(shownAt(pad.Position.X + dx, top + STAND, pad.Position.Z + dz)).toBe(true)
+			end
+		end
 		-- A swimmer's root is at the water, a stud or more off the blob's side.
 		local water = top - 3.5
 		for _, at in { { blob.xMin - 1, launch.z }, { blob.xMax + 1, launch.z }, { launch.x, blob.zMin - 1 } } do
-			local gap = (anchor - lune.Vector3.new(at[1], water, at[2])).Magnitude
-			expect(gap > prompt.MaxActivationDistance).toBe(true)
+			expect(shownAt(at[1], water, at[2])).toBe(false)
+		end
+		for _, q in Waterfront.partsOf("water_blob") do
+			if q.name == "SwimDeck" then
+				for z = q.cz - q.sz / 2, q.cz + q.sz / 2, 0.5 do
+					expect(shownAt(q.cx + q.sx / 2, q.cy + q.sy / 2 + STAND, z)).toBe(false)
+				end
+			end
 		end
 		local where = prompt.Parent.CFrame
 		expect(during(function()

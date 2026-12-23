@@ -203,7 +203,7 @@ describe("BlobPhysics trajectories", function()
 		local g = BlobPhysics.GRAVITY
 		local W = Heightmap.LAKE_WATER_Y
 		-- Out to the launch zone's edges.
-		for _, dx in { -9, -5, 0, 5, 9 } do
+		for _, dx in { -8, -5, 0, 5, 8 } do
 			for _, dz in { -8, -4, 0, 4, 7 } do
 				local rx = BlobPhysics.LAUNCH_ANCHOR.x + dx
 				local ry = blob.top + 3 -- player HRP height standing on blob

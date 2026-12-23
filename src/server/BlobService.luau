@@ -78,9 +78,10 @@ end
 
 type AnimTarget = { part: BasePart, baseSize: Vector3, baseCFrame: CFrame }
 
--- The prompt hangs at a standing player's root, and reaches far enough for one anywhere on the launch pad but not for a
--- swimmer beside it, who can't be launched.
+-- The prompt hangs PROMPT_RISE over a standing player's root, and reaches far enough for one anywhere on the launch pad,
+-- but not for a swimmer beside it or someone on the swim deck, who can't be launched.
 local PROMPT_REACH = 10
+local PROMPT_RISE = 4
 
 -- Where the player's character is, while it lives.
 local function whereIs(player: Player): Vector3?
@@ -156,7 +157,7 @@ local function attach(model: Model)
 	promptAnchor.Size = Vector3.one
 	promptAnchor.CFrame = CFrame.new(
 		BlobPhysics.LAUNCH_ANCHOR.x,
-		BlobPhysics.LAUNCH_ANCHOR.y + BlobPhysics.STAND,
+		BlobPhysics.LAUNCH_ANCHOR.y + BlobPhysics.STAND + PROMPT_RISE,
 		BlobPhysics.LAUNCH_ANCHOR.z
 	)
 	promptAnchor.Parent = model
