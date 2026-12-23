@@ -18,6 +18,9 @@ local LOOP_OUTER = { cx = 0, cz = 208, rx = 32, rz = 24 }
 local JOIN = 0.5 -- legs join where one's end stands within this of the other's centreline
 local WALL_CLEAR = 2 -- a strip's edge keeps this far off every walk-in's walls: 1 off its footprint (walls + 1)
 local DOOR_LEG = { min = 4, max = 10 }
+local PAINT_PAST = 1 -- Paths.raster paints this far past a strip's edge
+-- A lodge's upgrade pad (CampService: PAD_STANDOFF out of the front wall, UPGRADE_PAD_SIDE along it, PAD_HALF each way).
+local UPGRADE_PAD = { out = 4, side = 11, half = 3 }
 -- Open sites a trail may cross: the flagpole green is a plaza, a bridge carries its trail over the creek, the road
 -- runs through the entrance arch and the parking bay is the spur's end.
 local CROSSABLE = { hub = true, bridge = true, landmark = true, road = true }
@@ -392,6 +395,32 @@ describe("Paths: the network", function()
 		report(problems)
 	end)
 
+	it("keeps every strip off the lodges' upgrade pads", function()
+		local problems = {}
+		for id, kind in WALK_INS do
+			if kind == "lodge" then
+				local site = siteById(id)
+				local yaw = site.yaw or 0
+				local fx, fz = -math.sin(yaw), -math.cos(yaw)
+				local reach = Scale.BUILDINGS.lodge.depth / 2 + Scale.WALL + UPGRADE_PAD.out
+				local x = site.x + fx * reach - fz * UPGRADE_PAD.side
+				local z = site.z + fz * reach + fx * UPGRADE_PAD.side
+				local half = UPGRADE_PAD.half
+				local pad = { id = id, xMin = x - half, xMax = x + half, zMin = z - half, zMax = z + half }
+				for i, s in Paths.BUILT do
+					for _, p in samples(s, 0.5) do
+						local d = toBox(p[1], p[2], pad) - s.width / 2
+						if d < -1e-6 then
+							table.insert(problems, `leg {i} ({name(s)}) runs {-d} over {id}'s upgrade pad`)
+							break
+						end
+					end
+				end
+			end
+		end
+		report(problems)
+	end)
+
 	it("keeps every leg dry, sampled every 2 studs, except over a bridge's deck", function()
 		local problems = {}
 		for i, s in Paths.BUILT do
@@ -542,7 +571,9 @@ describe("Paths: the network", function()
 						table.insert(problems, `{id}'s door leg is {len} long`)
 					end
 					for _, leg in door.segments do
-						expect(leg.width).toBe(Scale.FOOTPATH_WIDTH)
+						-- lodge 2's flight passes between two hammock posts 9.2 apart
+						local narrow = id == "lodge_2" and leg.kind == "stairs"
+						expect(leg.width).toBe(if narrow then 8 else Scale.FOOTPATH_WIDTH)
 						expect(table.find(Paths.BUILT, leg) ~= nil).toBe(true)
 					end
 					local joined = false
@@ -701,6 +732,270 @@ describe("Paths.surface and Paths.raster", function()
 				end
 			end
 		end
+	end)
+
+	-- A trail reads as one walk when a square two columns wide can slide along it: every spot of its centreline lies
+	-- in a painted 2 x 2 block, and each block shares an edge pair with the next.
+	it("paints every trail as one run at least two columns wide, joined by edges", function()
+		local problems = {}
+		for li, s in Paths.BUILT do
+			if s.kind == "path" or s.kind == "street" then
+				local function own(i: number, k: number): boolean
+					local x, z = centre(i, k)
+					return raster()[Paths.columnKey(i, k)] ~= nil
+						and Paths.pointToSegment(x, z, s.a, s.b) <= s.width / 2 + PAINT_PAST + 1e-6
+				end
+				local function block(i: number, k: number): boolean
+					return own(i, k) and own(i + 1, k) and own(i, k + 1) and own(i + 1, k + 1)
+				end
+				local spots = {}
+				for _, p in samples(s, 0.5) do
+					local i = math.floor((p[1] + GRID.xHalf) / GRID.size) + 1
+					local k = math.floor((p[2] - GRID.zMin) / GRID.size) + 1
+					local found: { number } = {}
+					for _, d in { { 0, 0 }, { -1, 0 }, { 0, -1 }, { -1, -1 } } do
+						if block(i + d[1], k + d[2]) then
+							table.insert(found, Paths.columnKey(i + d[1], k + d[2]))
+						end
+					end
+					if #found == 0 then
+						table.insert(problems, `leg {li} ({name(s)}) is under two columns at ({p[1]}, {p[2]})`)
+						break
+					end
+					table.insert(spots, found)
+				end
+				local seen, queue = { [spots[1] and spots[1][1] or 0] = true }, { spots[1] and spots[1][1] }
+				while #queue > 0 do
+					local key = table.remove(queue) :: number
+					local i, k = key // 65536, key % 65536
+					for _, d in { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } } do
+						local near = Paths.columnKey(i + d[1], k + d[2])
+						if not seen[near] and block(i + d[1], k + d[2]) then
+							seen[near] = true
+							table.insert(queue, near)
+						end
+					end
+				end
+				for _, found in spots do
+					local reached = false
+					for _, key in found do
+						reached = reached or seen[key] == true
+					end
+					if not reached then
+						table.insert(problems, `leg {li} ({name(s)})'s paint breaks in two`)
+						break
+					end
+				end
+			end
+		end
+		report(problems)
+	end)
+
+	-- A strip's own end may reach under a flight's first tread, which stands solid on it; the paint past its edge may not.
+	it("spills no paint onto an open pad no leg lands on, nor past a strip's edge under a flight", function()
+		local entered: { [string]: boolean } = {}
+		for _, site in openSites() do
+			for _, s in Paths.BUILT do
+				if s.kind ~= "stairs" then
+					for _, p in samples(s, 0.5) do
+						entered[site.id] = entered[site.id] or onPad(site, p[1], p[2], -1e-6)
+					end
+				end
+			end
+		end
+		local problems = {}
+		for i = 1, NX do
+			for k = 1, NZ do
+				local x, z = centre(i, k)
+				if raster()[Paths.columnKey(i, k)] ~= nil then
+					for _, site in openSites() do
+						if not CROSSABLE[site.kind] and not entered[site.id] and onPad(site, x, z, 1e-6) then
+							table.insert(problems, `({x}, {z}) is painted on {site.id}`)
+						end
+					end
+					for li, s in Paths.BUILT do
+						if s.kind == "stairs" then
+							local len = length(s)
+							local ux, uz = (s.b.x - s.a.x) / len, (s.b.z - s.a.z) / len
+							local along = (x - s.a.x) * ux + (z - s.a.z) * uz
+							local side = math.abs((x - s.a.x) * uz - (z - s.a.z) * ux)
+							if along > 0 and along < len and side < s.width / 2 and Paths.surface(x, z) == nil then
+								table.insert(problems, `({x}, {z}) is painted under flight {li} ({name(s)})`)
+							end
+						end
+					end
+				end
+			end
+		end
+		report(problems)
+	end)
+end)
+
+describe("Paths: where flights meet", function()
+	type Tread = { x: number, z: number, ux: number, uz: number, hx: number, hz: number, top: number }
+	type Flight = { index: number, leg: Seg, low: Sites.Point, high: Sites.Point, run: number, treads: { Tread } }
+
+	-- Each flight's treads as CampBuilder lays them: climbing from the low end's ground, the last carried on to the end.
+	local flights: { Flight } = {}
+	for index, s in Paths.BUILT do
+		if s.kind == "stairs" then
+			local low, high = s.a, s.b
+			if Heightmap.height(high.x, high.z) < Heightmap.height(low.x, low.z) then
+				low, high = s.b, s.a
+			end
+			local base, top = Heightmap.height(low.x, low.z), Heightmap.height(high.x, high.z)
+			local len = length(s)
+			local ux, uz = (high.x - low.x) / len, (high.z - low.z) / len
+			local boxes, run = Greybox.stairs(top - base, s.width)
+			local treads: { Tread } = {}
+			local function tread(cz: number, sz: number, y: number)
+				table.insert(treads, {
+					x = low.x + ux * cz,
+					z = low.z + uz * cz,
+					ux = ux,
+					uz = uz,
+					hx = s.width / 2,
+					hz = sz / 2,
+					top = y,
+				})
+			end
+			for _, b in boxes do
+				tread(b.cz, b.sz, base + b.cy + b.sy / 2)
+			end
+			if run < len then
+				tread((run + len) / 2, len - run, top)
+			end
+			table.insert(flights, { index = index, leg = s, low = low, high = high, run = run, treads = treads })
+		end
+	end
+
+	-- Whether two treads overlap in plan: no side of either parts them.
+	local function overlap(a: Tread, b: Tread): boolean
+		local dx, dz = b.x - a.x, b.z - a.z
+		for _, axis in { { a.ux, a.uz }, { a.uz, -a.ux }, { b.ux, b.uz }, { b.uz, -b.ux } } do
+			local reach = 0
+			for _, t in { a, b } do
+				reach += t.hz * math.abs(t.ux * axis[1] + t.uz * axis[2])
+				reach += t.hx * math.abs(t.uz * axis[1] - t.ux * axis[2])
+			end
+			if math.abs(dx * axis[1] + dz * axis[2]) >= reach - 1e-6 then
+				return false
+			end
+		end
+		return true
+	end
+
+	it("ends every flight at its landing: no tread runs past the end of its leg", function()
+		local problems = {}
+		for _, f in flights do
+			if f.run > length(f.leg) + 1e-6 then
+				table.insert(problems, `flight {f.index} ({name(f.leg)}) runs {f.run} over {length(f.leg)}`)
+			end
+		end
+		report(problems)
+	end)
+
+	it("lays no tread over or under another flight's", function()
+		local problems = {}
+		for i, f in flights do
+			for j = i + 1, #flights do
+				local o = flights[j]
+				local worst: number? = nil
+				for _, a in f.treads do
+					for _, b in o.treads do
+						if overlap(a, b) then
+							worst = math.max(worst or 0, math.abs(a.top - b.top))
+						end
+					end
+				end
+				if worst then
+					table.insert(problems, `flights {f.index} and {o.index} overlap, treads up to {worst} apart`)
+				end
+			end
+		end
+		report(problems)
+	end)
+
+	-- Ground joins the flights: a landing is a painted leg or a flat pad, never the first tread of the next flight.
+	it("lands both ends of every flight on ground that a leg or a pad carries on from", function()
+		local problems = {}
+		for _, f in flights do
+			for _, p in { f.low, f.high } do
+				local lands = false
+				for _, s in Paths.BUILT do
+					lands = lands or (s.kind ~= "stairs" and Paths.pointToSegment(p.x, p.z, s.a, s.b) <= JOIN)
+				end
+				for _, site in openSites() do
+					lands = lands or onPad(site, p.x, p.z, -1e-6)
+				end
+				if not lands then
+					table.insert(problems, `flight {f.index} ({name(f.leg)}) ends in the air at ({p.x}, {p.z})`)
+				end
+			end
+		end
+		report(problems)
+	end)
+
+	it("steps at most RISER_MAX between a flight's end and every leg that leaves it, and through no flight", function()
+		local RISER_MAX = 1
+		local problems = {}
+		for _, f in flights do
+			for i, s in Paths.BUILT do
+				if s.kind ~= "stairs" then
+					local before, wasDeck = Heightmap.height(s.a.x, s.a.z), false
+					for _, p in samples(s, 0.5) do
+						-- a bridge's deck carries its trail over the creek bed
+						local deck = onBridge(p[1], p[2])
+						local here = Heightmap.height(p[1], p[2])
+						for _, t in f.treads do
+							local dx, dz = p[1] - t.x, p[2] - t.z
+							if
+								math.abs(dx * t.ux + dz * t.uz) < t.hz - 1e-6
+								and math.abs(dx * t.uz - dz * t.ux) < t.hx - 1e-6
+							then
+								here = math.max(here, t.top)
+							end
+						end
+						if not deck and not wasDeck and math.abs(here - before) > RISER_MAX then
+							table.insert(problems, `leg {i} ({name(s)}) steps {here - before} at ({p[1]}, {p[2]})`)
+							break
+						end
+						before, wasDeck = here, deck
+					end
+				end
+			end
+		end
+		report(problems)
+	end)
+
+	-- Staircase C: the way up from cabin 6 lands, and the flights to cabins 7 and 8 leave from the same landing.
+	it("joins the flights at staircase C over its level pad", function()
+		local pad = siteById("stair_c")
+		local up = 0
+		for _, f in flights do
+			if onPad(pad, f.low.x, f.low.z, -1e-6) then
+				up += 1
+				expect(Heightmap.height(f.low.x, f.low.z)).toBeCloseTo(pad.y, 1e-6)
+			end
+		end
+		expect(up).toBe(2)
+		-- the flight up from cabin 6 reaches the pad over legs alone
+		local arrives = false
+		for _, f in flights do
+			local at, seen = { f.high }, {}
+			while #at > 0 do
+				local p = table.remove(at) :: Sites.Point
+				arrives = arrives or (not onPad(pad, f.low.x, f.low.z, -1e-6) and onPad(pad, p.x, p.z, -1e-6))
+				for _, s in Paths.BUILT do
+					if s.kind ~= "stairs" and not seen[s] and Paths.pointToSegment(p.x, p.z, s.a, s.b) <= JOIN then
+						seen[s] = true
+						table.insert(at, s.a)
+						table.insert(at, s.b)
+					end
+				end
+			end
+		end
+		expect(arrives).toBe(true)
 	end)
 end)
 

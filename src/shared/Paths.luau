@@ -87,40 +87,41 @@ Paths.DROP_OFF = apex(-1)
 line("drive", LOOP.width, { apex(1), { 0, 232 } })
 
 -- Main street: from the drop-off down to the mess hall's porch, east along it and down the corridor between the hall
--- and lodge 1, back west along the hall's back wall and down to the lake shore.
+-- and lodge 1 (13.5 wall to wall, so 9 wide), back west along the hall's back wall and down to the lake shore.
 line("street", Scale.MAIN_STREET_WIDTH, { Paths.DROP_OFF, { 0, 114 } })
 line("street", 10, { { 0, 114 }, { 40, 114 } })
-line("street", 8, { { 40, 114 }, { 44, 110 }, { 44, 47 }, { 41, 44 } })
+line("street", 9, { { 40, 114 }, { 44, 110 }, { 44, 47 }, { 41, 44 } })
 line("street", 10, { { 41, 44 }, { 4, 44 }, { -1, 38 }, { -2, 17 }, { -6, 12 }, { -24, 4 } })
 
--- The trails, 8 wide.
-local TRAILS: { { pts: { { number } }, stairs: { number }? } } = {
+-- The trails, FOOT wide but where `width` says a gap is too tight for it.
+local TRAILS: { { pts: { { number } }, stairs: { number }?, width: number? } } = {
 	-- the camp office, along the flagpole green's north side
 	{ pts = { { 0, 166 }, { 44, 166 } } },
 	-- the athletics: over the welcome bridge, past the snack shack, across the basketball pavilion (between its side posts) to the soccer pitch
 	{ pts = { { 0, 114 }, { -40, 116 }, { -48, 116 }, { -55, 111 }, { -109, 111 }, { -115, 111 }, { -122, 116 } } },
 	{ pts = { { -115, 111 }, { -115, 88 }, { -122, 81 } } },
 	-- arts & crafts, east off the corridor into the pavilion between its west posts
-	{ pts = { { 44, 93 }, { 62, 93 } } },
+	{ pts = { { 44, 93 }, { 62, 93 } }, width = 8 },
 	-- terrace 1: lodge 1's front and on to lodge 2's
-	{ pts = { { 44, 66 }, { 70, 66 }, { 92, 66 }, { 102, 57 }, { 112, 55 } } },
+	{ pts = { { 44, 68 }, { 48, 68 } }, width = 9 },
+	{ pts = { { 48, 68 }, { 70, 68 }, { 92, 68 }, { 104, 59 }, { 112, 55 } } },
 	-- the washhouse, between lodge 1's back and its porch
 	{ pts = { { 44, 47 }, { 44, 25 }, { 48, 21 }, { 82, 21 } } },
 	-- lodge 3's front, and on south past it to archery and staircase B
-	{ pts = { { 44, 25 }, { 43, -4 }, { 47, -8 }, { 64, -8 } } },
-	{ pts = { { 43, -4 }, { 40, -14 }, { 40, -52 }, { 48, -62 }, { 68, -72 } } },
+	{ pts = { { 44, 25 }, { 43, -2 }, { 47, -6 }, { 62, -6 } } },
+	{ pts = { { 43, -2 }, { 40, -14 }, { 40, -52 }, { 48, -62 }, { 68, -72 } } },
 	{ pts = { { 68, -72 }, { 80, -78 } } },
 	-- the south loop round lodge 4 up to staircase A, and back down to lodge 4's front from the north; its front sits in
 	-- a cut below cabin 3's bank, so from the east a flight climbs out of it to the loop
 	{
-		pts = { { 68, -72 }, { 90, -64 }, { 136, -64 }, { 140, -60 }, { 140, 2 }, { 138, 10 }, { 148, 22 } },
+		pts = { { 68, -72 }, { 90, -64 }, { 136, -64 }, { 140, -60 }, { 140, 1 }, { 138, 10 }, { 148, 22 } },
 		stairs = { 6 },
 	},
-	{ pts = { { 140, 2 }, { 108, 2 }, { 100, -4 }, { 100, -10 }, { 104, -14 }, { 112, -14 } } },
+	{ pts = { { 140, 1 }, { 108, 1 }, { 100, -4 }, { 100, -10 }, { 104, -14 }, { 112, -14 } } },
 	{ pts = { { 112, -14 }, { 126, -14 }, { 140, -14 } }, stairs = { 2 } },
 	-- terrace 2A: cabins 1 and 2 face each other across one trail; cabin 3's front
 	{ pts = { { 148, 22 }, { 154, 24 }, { 168, 24 } } },
-	{ pts = { { 148, 22 }, { 150, 16 }, { 150, -3 }, { 154, -7.5 }, { 158, -7.5 } } },
+	{ pts = { { 148, 22 }, { 150, 16 }, { 150, -4 }, { 154, -8 }, { 158, -8 } } },
 	-- staircase B up to terrace 2B and along cabin 4's and cabin 5's fronts
 	{
 		pts = {
@@ -137,22 +138,28 @@ local TRAILS: { { pts: { { number } }, stairs: { number }? } } = {
 		stairs = { 5 },
 	},
 	-- off staircase B's pad, between it and cabin 4 (the terrace above holds no grade down to it), to the guitar clearing
-	-- and cabin 6's front; then staircase C up to cabin 7
-	{ pts = { { 56, -148 }, { 64, -156 }, { 68, -162 }, { 68, -172 }, { 72, -178 }, { 94, -178 } } },
-	{ pts = { { 68, -172 }, { 64, -176 } } },
+	-- and cabin 6's front, 9 wide between the clearing and cabin 4
 	{
-		pts = { { 76, -178 }, { 76, -208 }, { 96, -222 }, { 116, -214 } },
-		stairs = { 2, 3 },
+		pts = { { 56, -148 }, { 57, -153.5 }, { 64, -157 }, { 68.5, -162 }, { 68.5, -173.5 }, { 72.5, -178 } },
+		width = 9,
 	},
+	{ pts = { { 68.5, -172 }, { 64, -176 } }, width = 9 },
+	{ pts = { { 72.5, -178 }, { 94, -178 } } },
+	-- staircase C: a flight up to its level pad, and from there one on to cabin 7 and (DOOR_FLIGHTS) one to cabin 8
+	{
+		pts = { { 76, -178 }, { 76, -190 }, { 76, -209 }, { 80, -214 }, { 93, -215 }, { 97, -215 }, { 116, -214 } },
+		stairs = { 2, 6 },
+	},
+	{ pts = { { 93, -215 }, { 97, -225 } } },
 	-- the summit: from cabin 8's door leg along its terrace to the flight up to the stargazing deck
 	{ pts = { { 82, -233 }, { 72, -232 }, { 33, -268 } }, stairs = { 2 } },
 	-- the lake shore: past the dock to the creek mouth, facing the waterslide; and the campfire ring's trail
-	{ pts = { { -24, 4 }, { -34, 2 }, { -39, -4 }, { -42, -55 }, { -43, -88 }, { -48, -100 } } },
-	{ pts = { { -42, -55 }, { -44, -55 } } },
-	{ pts = { { -2, 17 }, { 0, -3 } } },
+	{ pts = { { -24, 4 }, { -34, 2 }, { -39, -4 }, { -42.5, -55 }, { -43, -88 }, { -48, -100 } } },
+	{ pts = { { -42.5, -55 }, { -44.5, -55 } } },
+	{ pts = { { -2, 17 }, { 0, -3 } }, width = 8 },
 }
 for _, trail in TRAILS do
-	line("path", FOOT, trail.pts, trail.stairs)
+	line("path", trail.width or FOOT, trail.pts, trail.stairs)
 end
 
 -- Every walk-in shell's site and footprint: its outer walls grown by MARGIN, axis-aligned (every yaw is 0 or pi).
@@ -179,14 +186,14 @@ local DOOR_ENDS: { [string]: { number } } = {
 	mess_hall = { 7, 114 },
 	camp_office = { 44, 166 },
 	snack_shack = { -40, 116 },
-	lodge_1 = { 70, 66 },
+	lodge_1 = { 70, 68 },
 	lodge_2 = { 112, 55 },
 	washhouse = { 82, 21 },
-	lodge_3 = { 64, -8 },
+	lodge_3 = { 62, -6 },
 	lodge_4 = { 112, -14 },
 	cabin_1 = { 156, 24 },
 	cabin_2 = { 168, 24 },
-	cabin_3 = { 158, -7.5 },
+	cabin_3 = { 158, -8 },
 	cabin_4 = { 86, -142 },
 	cabin_5 = { 118, -152 },
 	cabin_6 = { 94, -178 },
@@ -194,11 +201,11 @@ local DOOR_ENDS: { [string]: { number } } = {
 	cabin_8 = { 82, -233 },
 }
 -- Doors on a terrace too close to another for the walk grade: a flight runs on from the door leg's end to a point on
--- that terrace (lodge 2 up to the hammock grove's south edge; cabin 8 down to staircase C's pad, where the summit and
--- terrace 3 trails meet).
-local DOOR_FLIGHTS: { [string]: { number } } = {
-	lodge_2 = { 144, 57 }, -- slanted so its strip clears the grove's south hammock posts
-	cabin_8 = { 96, -222 },
+-- that terrace (lodge 2 up to the hammock grove's south edge; cabin 8 down to staircase C's pad).
+type DoorFlight = { to: { number }, width: number? }
+local DOOR_FLIGHTS: { [string]: DoorFlight } = {
+	lodge_2 = { to = { 144, 57 }, width = 8 }, -- slanted and narrower to pass between the grove's south hammock posts
+	cabin_8 = { to = { 97, -225 } },
 }
 
 -- The point `out` studs straight out of a walk-in shell's door (local -Z turned by its yaw).
@@ -216,7 +223,7 @@ for _, w in walkIns do
 	local legs = { seg("path", start, approach, FOOT) }
 	local flight = DOOR_FLIGHTS[id]
 	if flight then
-		table.insert(legs, seg("stairs", approach, point(flight[1], flight[2]), FOOT))
+		table.insert(legs, seg("stairs", approach, point(flight.to[1], flight.to[2]), flight.width or FOOT))
 	end
 	table.insert(doors, table.freeze({ id = id, start = start, approach = approach, segments = table.freeze(legs) }))
 end
@@ -316,6 +323,22 @@ function Paths.surface(x: number, z: number): Kind?
 	return best
 end
 
+-- Whether (x, z) is under a flight's treads.
+local function underFlight(x: number, z: number): boolean
+	for _, s in built do
+		if s.kind == "stairs" then
+			local dx, dz = s.b.x - s.a.x, s.b.z - s.a.z
+			local len2 = dx * dx + dz * dz
+			local along = (x - s.a.x) * dx + (z - s.a.z) * dz
+			local side = math.abs((x - s.a.x) * dz - (z - s.a.z) * dx) / math.sqrt(len2)
+			if along > 0 and along < len2 and side < s.width / 2 then
+				return true
+			end
+		end
+	end
+	return false
+end
+
 -- The key raster() files column (i, k) under: i counts columns along x from 1, k along z.
 function Paths.columnKey(i: number, k: number): number
 	return i * 65536 + k
@@ -323,7 +346,8 @@ end
 
 -- Every grid column whose centre (x = -xHalf + (i - 0.5) * size, z = zMin + (k - 0.5) * size) is within a strip's
 -- half width + PAINT_PAST, by columnKey, with the kind surface() names there (the highest RANK within PAINT_PAST
--- otherwise). Each strip visits only the columns round it; a column inside a walk-in footprint is never painted.
+-- otherwise, but never under a flight's side). Each strip visits only the columns round it; a column inside a walk-in
+-- footprint is never painted.
 function Paths.raster(grid: Grid): { [number]: Kind }
 	local size = grid.size
 	local nx, nz = (2 * grid.xHalf) // size, (grid.zMax - grid.zMin) // size
@@ -342,7 +366,7 @@ function Paths.raster(grid: Grid): { [number]: Kind }
 				for k = k0, k1 do
 					local z = grid.zMin + (k - 0.5) * size
 					local d = pointToSegment(x, z, s.a, s.b)
-					if d <= reach then
+					if d <= s.width / 2 or (d <= reach and not underFlight(x, z)) then
 						-- a strip covering the centre outranks every strip that only comes within PAINT_PAST
 						local value = rank + (if d <= s.width / 2 then 10 else 0)
 						local key = Paths.columnKey(i, k)

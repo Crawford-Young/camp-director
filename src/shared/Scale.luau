@@ -19,7 +19,7 @@ Scale.MESS_HALL_CEILING = 20
 Scale.PAVILION_CEILING = 24
 
 Scale.MAIN_STREET_WIDTH = 14
-Scale.FOOTPATH_WIDTH = 8
+Scale.FOOTPATH_WIDTH = 10
 Scale.ROAD_WIDTH = 24
 
 -- Stairs climb 1:2: a 0.75 riser on a 1.5 tread, a 6 stud landing after at most 12 steps.

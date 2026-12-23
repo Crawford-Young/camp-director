@@ -27,7 +27,7 @@ local SAMPLE = 0.5 -- spacing of the points round a footprint's edge that are ch
 local STEP, REACH = 0.5, 20 -- a free spot is searched for on a STEP grid up to REACH from where it is wanted
 local BELL_GAP = 6 -- the bell post's near edge this far beside the porch's side
 -- How far its near edge stands out of the door wall, tried in order: out past the porch, then against the wall.
-local BELL_OUTS = { 6, 8, 10, 2 }
+local BELL_OUTS = { 6, 8, 10, 1.5 }
 local LAMP_EVERY, LAMP_SPACING, LAMP_MAX = 36, 25, 24
 -- A lamp stands LAMP_MARGIN past CLEAR off its strip: exactly CLEAR off fails the clearance checks on rounding.
 local LAMP_MARGIN = 0.25
@@ -37,10 +37,10 @@ local LAMP_SHIFTS = { 0, 4, -4, LAMP_SLIDE, -LAMP_SLIDE } -- tried along the str
 -- along the lodges' fronts and past the washhouse to lodge 3, the waterfront trail past the dock to the creek mouth,
 -- and the campfire ring's trail.
 local LAMP_TRAILS: { { { number } } } = {
-	{ { 44, 66 }, { 70, 66 }, { 92, 66 }, { 102, 57 }, { 112, 55 } },
+	{ { 44, 68 }, { 48, 68 }, { 70, 68 }, { 92, 68 }, { 104, 59 }, { 112, 55 } },
 	{ { 44, 47 }, { 44, 25 }, { 48, 21 }, { 82, 21 } },
-	{ { 44, 25 }, { 43, -4 }, { 47, -8 }, { 64, -8 } },
-	{ { -24, 4 }, { -34, 2 }, { -39, -4 }, { -42, -55 }, { -43, -88 }, { -48, -100 } },
+	{ { 44, 25 }, { 43, -2 }, { 47, -6 }, { 62, -6 } },
+	{ { -24, 4 }, { -34, 2 }, { -39, -4 }, { -42.5, -55 }, { -43, -88 }, { -48, -100 } },
 	{ { -2, 17 }, { 0, -3 } },
 }
 -- The drop-off's map stands on the walk from the drop-off into camp, beside main street's start; the other where the
