@@ -20,12 +20,16 @@ local JUMP_CLEAR = 8
 local SHOP_WIDTH, SHOP_HEIGHT = 300, 380
 -- The open shop's bottom edge, above the Shop button.
 local SHOP_RISE = 64
+local SOUND_WIDTH = 110
+local PANEL_WIDTH, PANEL_FOLDED = 300, 48 -- folded: high enough for the title alone
+-- The least height the test panel is any use at.
+local PANEL_LEAST = 200
 
 local function rect(x: number, y: number, width: number, height: number): Rect
 	return { x = x, y = y, width = math.max(0, width), height = math.max(0, height) }
 end
 
--- Roblox's own jump button (PlayerScripts, TouchJump's ResizeJumpButton).
+-- Roblox's own jump button (PlayerScripts, TouchJump's ResizeJumpButton), as it is without avatar abilities.
 function HudLayout.jumpButton(width: number, height: number): Rect
 	local small = math.min(width, height) <= 500
 	local size = if small then 70 else 120
@@ -33,7 +37,7 @@ function HudLayout.jumpButton(width: number, height: number): Rect
 	return rect(width - (size * 1.5 - 10), y, size, size)
 end
 
--- The camp's figures and team: as tall as their lines, so only the most they can be is given.
+-- The camp's figures and team: they grow with their lines, so the height is only the screen left for them.
 function HudLayout.column(_width: number, height: number): Rect
 	return rect(EDGE, EDGE, 250, height - EDGE)
 end
@@ -60,8 +64,26 @@ function HudLayout.shopToggle(width: number, height: number): Rect
 end
 
 -- Beside the Shop button: the left column can be as tall as a phone, and the bottom corners are for the thumbs.
-function HudLayout.sound(width: number, height: number): Rect
-	return rect(width // 2 + 88, height - EDGE - 32, 110, 32)
+-- Narrower where the jump button is close, on the smallest phones.
+function HudLayout.sound(width: number, height: number, touch: boolean): Rect
+	local x = width // 2 + 88
+	local wide = if touch then HudLayout.jumpButton(width, height).x - JUMP_CLEAR - x else SOUND_WIDTH
+	return rect(x, height - EDGE - 32, math.min(SOUND_WIDTH, wide), 32)
+end
+
+-- Whether the test panel (Studio only) fits in the corner under the camper list at its longest.
+function HudLayout.testPanelFits(height: number): boolean
+	return height - ROSTER_MAX - 3 * EDGE >= PANEL_LEAST
+end
+
+-- In that corner, or on a screen too low for it, over the left of the HUD, clear of the camper list and jump button.
+function HudLayout.testPanel(width: number, height: number, open: boolean): Rect
+	if HudLayout.testPanelFits(height) then
+		local tall = if open then height - ROSTER_MAX - 3 * EDGE else PANEL_FOLDED
+		return rect(width - EDGE - PANEL_WIDTH, height - EDGE - tall, PANEL_WIDTH, tall)
+	end
+	local tall = if open then height - EDGE - SHOP_RISE else PANEL_FOLDED
+	return rect(width - EDGE - ROSTER_WIDTH - JUMP_CLEAR - PANEL_WIDTH, EDGE, PANEL_WIDTH, tall)
 end
 
 -- A long notice wraps and grows down from this height.
