@@ -11,6 +11,7 @@ local Props = require("./Props")
 local Scale = require("./Scale")
 local Sites = require("./Sites")
 local ToyTrip = require("./ToyTrip")
+local Treads = require("./Treads")
 local Waterfront = require("./Waterfront")
 
 type Point = Sites.Point
@@ -650,15 +651,25 @@ end
 -- Sides of a fight Spots.openBeside tries.
 local OPEN_SIDES = 12
 
--- Whether the straight walk from (ax, az) to (bx, bz) stays on open ground: dry, and off every raised floor (a deck, a
--- walk-in shell).
+-- The most a walker steps up or down where a hop gets on or off the stairs or the bridge.
+local HOP_STEP = 1.5
+
+-- Whether the straight walk from (ax, az) to (bx, bz) stays on open ground: dry or on the bridge, off every raised
+-- floor (a deck, a walk-in shell), and not over the side of the stairs or the bridge.
 function Spots.openHop(ax: number, az: number, bx: number, bz: number): boolean
 	local studs = math.max(1, math.ceil(dist(ax, az, bx, bz)))
+	local wasBuilt: boolean?, wasY = nil, 0
 	for k = 0, studs do
 		local x, z = ax + (bx - ax) * k / studs, az + (bz - az) * k / studs
-		if Heightmap.water(x, z) or Spots.siteAt(x, z) then
+		local tread = Treads.height(x, z)
+		if (not tread and Heightmap.water(x, z)) or Spots.siteAt(x, z) then
 			return false
 		end
+		local built, y = tread ~= nil, tread or Heightmap.height(x, z)
+		if wasBuilt ~= nil and built ~= wasBuilt and math.abs(y - wasY) > HOP_STEP then
+			return false
+		end
+		wasBuilt, wasY = built, y
 	end
 	return true
 end
