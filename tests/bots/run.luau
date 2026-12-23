@@ -17,10 +17,23 @@ local Players = require("./players")
 local Report = require("./report")
 local Switches = require("./switches") :: any
 
+local OPTIONS = table.freeze({
+	"players",
+	"seeds",
+	"jobs",
+	"out",
+	"resume",
+	"switches",
+	"variants",
+	"variantSeeds",
+	"one",
+	"seed",
+})
 local options: { [string]: string } = {}
 for _, arg in process.args do
 	local key, value = string.match(arg, "^(%w+)=(.*)$")
 	assert(key and value, `what is {arg}?`)
+	assert(table.find(OPTIONS, key), `no option {key}; there are {table.concat(OPTIONS, ", ")}`)
 	options[key] = value
 end
 
@@ -69,6 +82,9 @@ local variants: { string } = if options.variants
 	then string.split(options.variants, ";")
 	elseif options.switches then Switches.VARIANTS
 	else {}
+for _, name in variants do
+	assert(table.find(Switches.VARIANTS, name), `no switch {name}; there are {table.concat(Switches.VARIANTS, "; ")}`)
+end
 local seeds = tonumber(options.seeds) or 5
 local variantSeeds = math.min(tonumber(options.variantSeeds) or 3, seeds)
 

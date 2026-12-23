@@ -11,9 +11,11 @@ local Harness = require("./harness")
 local Heightmap = require("../src/shared/Heightmap")
 local Legs = require("./bots/legs")
 local MissingRules = require("../src/shared/MissingRules")
+local Pacing = require("../src/shared/Pacing")
 local Play = require("./bots/play")
 local Players = require("./bots/players")
 local Report = require("./bots/report")
+local Roblox = require("./roblox")
 local Routes = require("../src/shared/Routes")
 local SaveData = require("../src/shared/SaveData")
 local Seasons = require("../src/shared/Seasons")
@@ -21,6 +23,7 @@ local Sites = require("../src/shared/Sites")
 local Speed = require("../src/shared/Speed")
 local Spots = require("../src/shared/Spots")
 local Switches = require("./bots/switches")
+local process = require("@lune/process")
 
 local describe, it, expect = Harness.describe, Harness.it, Harness.expect
 local config = Economy.DEFAULT
@@ -107,6 +110,30 @@ describe("bots: players", function()
 		}
 		expect(Players.choose("cheapest", seen, offers).key).toBe("slow")
 		expect(Players.choose("payback", seen, offers).key).toBe("fast")
+	end)
+
+	it("leaves out what won't pay for itself this season, but never what the season needs", function()
+		-- The season is 3100 away (2800 and the hammocks). The upgrade pays back in 600 s, the hammocks in 3000.
+		local offers = {
+			{ key = "upgrade 1", price = 600, gain = 1 },
+			{ key = "hammocks", price = 300, gain = 0.1, site = "hammocks" },
+		}
+		expect(Players.choose("payback", camp({ income = 60 }), offers).key).toBe("upgrade 1") -- 3100 s to go
+		expect(Players.choose("payback", camp({ income = 600 }), offers).key).toBe("hammocks") -- 310 s to go
+	end)
+
+	it("counts on a bed's tuition and fee, for a new cabin as for an upgrade", function()
+		-- One bed's income at 3 stars, and its fee once a stay and the hold after it.
+		local bed = Economy.incomePerMinute(config, 1, 3, 1.8) / 60
+			+ Economy.fee(config, 3, 1.8) / (Pacing.DEFAULTS.staySeconds + Pacing.DEFAULTS.bedHeldSeconds)
+		local found = {}
+		for _, offer in Players.offers(camp({ rebirths = 1, multiplier = 1.8 })) do
+			found[offer.key] = offer.gain
+		end
+		expect(found.cabin).toBeCloseTo(Economy.beds(config, 2, 1) * bed, 1e-6)
+		local more = Economy.beds(config, 1, 2) - Economy.beds(config, 1, 1)
+		expect(more > 0).toBe(true)
+		expect(found["upgrade 1"]).toBeCloseTo(more * bed, 1e-6)
 	end)
 
 	it("guesses a counselor's gain below that of the beds it watches", function()
@@ -275,6 +302,14 @@ describe("bots: legs", function()
 	end)
 end)
 
+describe("bots: a long slope", function()
+	it("is as walkable as its steepest step", function()
+		-- 7 studs down over 30: far more than one step may drop, but never in one step.
+		expect(Heightmap.drawn(0, -170) - Heightmap.drawn(0, -140) > 5).toBe(true)
+		expect(Legs.clear(0, -170, 0, -140)).toBe(true)
+	end)
+end)
+
 describe("bots: a season's book", function()
 	local shown = { cash = 0, stars = 3, present = 3, missing = 1, beds = 4 }
 	local function tick(book, now, changes)
@@ -408,6 +443,91 @@ describe("bots: report", function()
 	it("keeps the two meanings of rebuilding apart", function()
 		expect(met({ run(GOOD, 10, { missingShare = 1 }) })).toEqual({ true, true, true, true, true, false })
 		expect(met({ run(GOOD, 10, { rebuyShare = 0.3 }) })).toEqual({ true, true, true, true, false, true })
+	end)
+
+	it("takes a money wait of 15 minutes, not more, and the worst of every season", function()
+		expect(met({ run(GOOD, 15) })[4]).toBe(true)
+		expect(met({ run(GOOD, 15.5) })[4]).toBe(false)
+		local long = run(GOOD, 5)
+		long.seasons[2].moneyWait = 12
+		expect(string.find(Report.limits({ long })[4].found, "worst 12.0", 1, true) ~= nil).toBe(true)
+	end)
+
+	it("puts every number of a season under its own heading", function()
+		local filled = {
+			longestWait = 21,
+			longestWaitFor = "soccer",
+			stars = 4,
+			lowest = 1.5,
+			missing = 2,
+			bedCount = 8,
+			bedsPaid = 0.62,
+			lost = 31,
+			broughtBack = 23,
+			fights = 47,
+			brokeUp = 17,
+			counselorBrokeUp = 19,
+			rebuyShare = 0.11,
+			missingShare = 0.13,
+			walkPads = 240,
+			walkTroubles = 120,
+			purchases = 14,
+			hired = 3,
+		}
+		local one, two = run({ 40 }, 9, filled), run({ 40 }, 9, filled)
+		two.seasons[1].lowest = 0.5
+		for _, each in { one, two } do
+			each.problems, each.refused = {}, 0
+		end
+		two.problems = { "odd" }
+		local text = Report.player("sharp", { { name = "cheapest first", runs = { one, two } } })
+		local function cells(line)
+			return string.split((string.gsub(string.match(line, "^%s*(.-)%s*$"), "%s%s+", "|")), "|")
+		end
+		local found, heads = {}, nil
+		for _, line in string.split(text, "\n") do
+			local row = cells(line)
+			if row[1] == "season" and row[2] == "money wait/worst" then
+				heads = row
+			elseif heads and row[1] == "1" and #row == #heads then
+				for i, head in heads do
+					found[head] = row[i]
+				end
+			end
+		end
+		expect(found["stars/lowest"]).toBe("4.0/0.5")
+		expect(found["gone at once"]).toBe("2.0 of 8")
+		expect(found["beds %"]).toBe("62")
+		expect(found["lost/back"]).toBe("31/23")
+		expect(found["fights/ended"]).toBe("47/17+19")
+		expect({ found["rebuy %"], found["unbuilt %"], found["walking %"] }).toEqual({ "11", "13", "15" })
+		expect({ found.bought, found.hired }).toEqual({ "14", "3" })
+		expect(string.find(found["money wait/worst"], "^9%.0") ~= nil).toBe(true)
+		expect(string.find(found["whole wait/worst"], "^21%.0") ~= nil).toBe(true)
+		expect(string.find(text, "PROBLEM seed 1, odd", 1, true) ~= nil).toBe(true)
+	end)
+
+	it("sets a variant against the same seeds of its player, and claims no more than they show", function()
+		local function hours(seed, count, finished)
+			local made = run({ count * 60 }, 5)
+			made.seed, made.finished = seed, finished ~= false
+			return made
+		end
+		local function has(text, part)
+			expect(`{text}: {string.find(text, part, 1, true) ~= nil}`).toBe(`{text}: true`)
+		end
+		local base = { hours(1, 10), hours(2, 20), hours(3, 90) }
+		has(Report.against("no fights", { hours(1, 13), hours(2, 23) }, "sharp", base), "sharp 15.0 h, so +3.0 h")
+		-- Seed 9 has no other side, so it is in neither.
+		local odd = Report.against("no fights", { hours(1, 8), hours(9, 99) }, "sharp", base)
+		has(odd, "sharp 10.0 h, so -2.0 h")
+		expect(string.find(odd, "99", 1, true)).toBe(nil)
+		has(Report.against("no fights", { hours(9, 9) }, "sharp", base), "no seed in common")
+		local stopped = { hours(1, 14, false) }
+		has(Report.against("no fights", stopped, "sharp", base), "sharp 10.0 h, so at least +4.0 h")
+		-- A base that stopped would have taken longer, so the difference can only shrink.
+		has(Report.against("no fights", { hours(1, 9) }, "sharp", stopped), "sharp at least 14.0 h, so at most -5.0 h")
+		has(Report.against("no fights", stopped, "sharp", stopped), "sharp at least 14.0 h, difference unknown")
 	end)
 
 	it("says where a run got stuck, and never calls its hours met", function()
@@ -550,5 +670,189 @@ describe("bots: a real camp", function()
 
 	it("plays the same camp twice from the same seed", function()
 		expect(Report.encode(short("sharp", "payback", 1))).toBe(Report.encode(runs.sharp))
+	end)
+end)
+
+describe("bots: the runner's options", function()
+	local function refused(...)
+		local result = process.exec("lune", { "run", "tests/bots/run", ... })
+		expect(result.ok).toBe(false)
+		expect(result.stdout).toBe("") -- stopped before it played or planned anything
+		return result.stderr
+	end
+
+	-- No such run and no such player, so a runner that misses the mistake stops there instead of playing for hours.
+	it("names an option or a switch it doesn't know, before it plays", function()
+		expect(string.find(refused("one=nobody", "seedz=9"), "seedz", 1, true) ~= nil).toBe(true)
+		local text = refused("players=nobody", "variants=no fights;middling, payback")
+		expect(string.find(text, "no switch middling, payback", 1, true) ~= nil).toBe(true)
+	end)
+end)
+
+describe("bots: a camp watched from outside", function()
+	-- Play.run on a save, with a second pair of eyes: what the server told the player, and each step the camp's state and
+	-- whether the character moved.
+	local function watched(options, saved)
+		local save = SaveData.default(saved.cash, config.startingCabins)
+		for key, value in saved do
+			save[key] = value
+		end
+		local knobs = table.clone(Players.ROWS.sharp)
+		knobs.idleShare, knobs.noticeCash, knobs.tap, knobs.noticeTrouble = 0, 0, 0, 0
+		for knob, value in options.knobs do
+			knobs[knob] = value
+		end
+		options.knobs, options.save = knobs, save
+		local seen = { told = {}, moved = 0, missing = 0, beds = 0, steps = 0 }
+		local make, world = Roblox.new, nil
+		Roblox.new = function(...)
+			world = make(...)
+			local step, at = world.step, nil
+			world.step = function(dt)
+				step(dt)
+				local state = world.ReplicatedStorage:FindFirstChild("CampState")
+				local player = next(world.told)
+				local root = player and player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+				if state and root then
+					-- The character is put a tick further, one step in two.
+					seen.moved += if at and (root.Position - at).Magnitude > 0.5 then 2 * dt else 0
+					at = root.Position
+					seen.steps += 1
+					seen.missing += state:GetAttribute("Missing") or 0
+					seen.beds += state:GetAttribute("Capacity") or 0
+				end
+			end
+			return world
+		end
+		local ok, run = pcall(Play.run, options)
+		Roblox.new = make
+		assert(ok, run)
+		for _, lines in world.told do
+			for _, text in lines do
+				table.insert(seen.told, text)
+			end
+		end
+		expect(run.problems).toEqual({})
+		return run, seen
+	end
+	local function sum(run, key)
+		local all = 0
+		for _, season in run.seasons do
+			all += season[key]
+		end
+		return all
+	end
+	-- How many of the lines the player was told hold `part`.
+	local function said(seen, part)
+		local count = 0
+		for _, text in seen.told do
+			count += if string.find(text, part) then 1 else 0
+		end
+		return count
+	end
+
+	local slow = watched({
+		knobs = { noticeCash = 60, tap = 10, shopPanel = 1, goes = 0, shoesMinutes = 0 },
+		order = "payback",
+		seed = 1,
+		minutes = 4,
+	}, { cash = 1e5 })
+	local onFoot = { shopPanel = 0, goes = 0, shoesMinutes = 1e9 }
+	local banks, banksSeen = watched(
+		{ knobs = onFoot, order = "cheapest", seed = 1, minutes = 3, walk = "banks" },
+		{ cash = 1e5 }
+	)
+	local trails = watched(
+		{ knobs = onFoot, order = "cheapest", seed = 1, minutes = 1, walk = "trails" },
+		{ cash = 1e5 }
+	)
+
+	it("takes its own time over the first purchase, and only the panel's over the next", function()
+		local bought = slow.seasons[1].bought
+		expect(#bought >= 3).toBe(true)
+		local first = (bought[1].wait - bought[1].money) * 60
+		expect(first >= 30 + 5 and first <= 90 + 15 + 3).toBe(true)
+		for i = 2, #bought do
+			local next = (bought[i].wait - bought[i].money) * 60
+			expect(next >= 5 and next <= 15 + 3).toBe(true) -- a tap job, no second look at the cash
+		end
+		expect({ sum(slow, "walkPads"), slow.fastest }).toEqual({ 0, 0 }) -- the panel and nothing else
+	end)
+
+	it("buys in the order it is given", function()
+		-- Season 2 starts with a mess hall for less than a cabin, and the cabin pays back first.
+		expect({ slow.seasons[2].bought[1].key, banks.seasons[2].bought[1].key }).toEqual({ "cabin 2", "messHall" })
+	end)
+
+	it("walks to the pads in its shoes, and longer when kept to the trails", function()
+		local pace = Speed.DEFAULT.baseWalkSpeed * (1 + Speed.DEFAULT.shoesBonus) / Players.ROWS.sharp.detour
+		expect(banks.fastest).toBeCloseTo(pace, 1e-6)
+		expect(sum(banks, "walkPads")).toBeCloseTo(banksSeen.moved, 5)
+		expect(trails.seasons[1].bought[1].at > banks.seasons[1].bought[1].at).toBe(true)
+	end)
+
+	-- Campers who are always angry, so there is a fight for everyone to end.
+	local function angry(swaps)
+		local rules = table.clone(swaps.Fights or Fights)
+		rules.step = function()
+			return 0
+		end
+		swaps.Fights = rules
+		return swaps
+	end
+	local crowded = { rebirths = 1, cabinLevels = { 2, 2, 2, 2 }, counselors = 1, cash = 3000 }
+	local function troubled(first, notice)
+		return watched({
+			knobs = { noticeTrouble = notice, goes = 1, first = first, shopPanel = 1 },
+			order = "cheapest",
+			seed = 2,
+			minutes = 5,
+			swaps = angry({}),
+		}, crowded)
+	end
+	local busy, busySeen = troubled("trouble", 8)
+	local eager = troubled("shop", 8)
+
+	it("counts each fight, loss and return the player was told of, once", function()
+		local wanted = {
+			fights = said(busySeen, "are fighting"),
+			brokeUp = said(busySeen, "^Player broke up"),
+			counselorBrokeUp = said(busySeen, "^A counselor broke up"),
+			lost = said(busySeen, "wandered off!") + said(busySeen, "ran off!"),
+		}
+		for key, count in wanted do
+			expect(`{key} {count > 0}`).toBe(`{key} true`)
+			expect(`{key} {sum(busy, key)}`).toBe(`{key} {count}`)
+		end
+		expect(sum(busy, "broughtBack") > 0).toBe(true)
+		expect(sum(busy, "broughtBack") + sum(busy, "calledBack")).toBe(said(busySeen, "is back at camp"))
+	end)
+
+	it("books the beds, the missing and the walking the camp showed", function()
+		local season = busy.seasons[1]
+		expect(season.bedCount).toBeCloseTo(busySeen.beds / busySeen.steps, 0.2)
+		expect(season.missing > 0.5).toBe(true)
+		expect(season.missing).toBeCloseTo(busySeen.missing / busySeen.steps, 0.1)
+		expect(season.walkTroubles > 30).toBe(true)
+		expect(season.walkTroubles).toBeCloseTo(busySeen.moved, 0.2 * busySeen.moved)
+	end)
+
+	it("plays by its own answer to what goes first", function()
+		-- Which one waits is Players.next's; here only that the player asks with its own knob.
+		expect(Report.encode(eager) ~= Report.encode(busy)).toBe(true)
+	end)
+
+	it("doesn't call a fight the switch ended a counselor's", function()
+		local swaps, forced = Switches.swaps("nobody leaves")
+		local run, seen = watched({
+			knobs = { goes = 0, shopPanel = 1 },
+			order = "cheapest",
+			seed = 1,
+			minutes = 3,
+			swaps = angry(swaps),
+			forced = forced,
+		}, { rebirths = 1, cabinLevels = { 2, 2, 2, 2 }, cash = 0 })
+		expect(said(seen, "^A counselor broke up") > 0).toBe(true)
+		expect(sum(run, "counselorBrokeUp")).toBe(0)
 	end)
 end)
