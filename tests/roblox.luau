@@ -3,7 +3,9 @@
 -- on a clock the test moves. Instances, datatypes and enums are Lune's own (@lune/roblox), so a misspelt property, a
 -- wrong type or a class that doesn't exist still errors. Added here: what only the engine does, that is signals, the
 -- task scheduler, players and characters, remotes, prompts, DataStores and passes. Not here: physics, pathfinding,
--- rendering, replication, the client. A method or property not listed errors, so a gap can't pass unseen.
+-- rendering, replication, the client. A method, signal or property that neither Lune nor CLASS below has for that class
+-- errors, so a gap can't pass unseen, but the arguments of the methods that do nothing here (terrain, ScaleTo) aren't
+-- checked. Not --!strict, unlike the rest of tests/: no type describes a stand-in that takes any property.
 
 local fs = require("@lune/fs")
 local luau = require("@lune/luau")
@@ -34,6 +36,62 @@ end
 local Roblox = {}
 
 local REAL = newproxy() -- the key of a stand-in instance's Lune instance
+
+-- What the stand-ins add to Lune's instances, by the class that has it in Roblox: signals, properties Lune doesn't have
+-- or only reads from a file, and methods.
+local SIGNALS = {
+	CharacterAdded = "Player",
+	Destroying = "Instance",
+	Died = "Humanoid",
+	Heartbeat = "RunService",
+	OnServerEvent = "RemoteEvent",
+	PlayerAdded = "Players",
+	PlayerRemoving = "Players",
+	PromptGamePassPurchaseFinished = "MarketplaceService",
+	Triggered = "ProximityPrompt",
+}
+local EXTRA = {
+	AssemblyLinearVelocity = "BasePart",
+	JobId = "DataModel",
+	Occupant = "Seat",
+	ProcessReceipt = "MarketplaceService",
+	TextureID = "MeshPart",
+	WorldPivot = "Model",
+}
+local CLASS = {
+	AddTag = "CollectionService",
+	BindToClose = "DataModel",
+	Clear = "Terrain",
+	ClearAllChildren = "Instance",
+	Clone = "Instance",
+	CreateHumanoidModelFromDescription = "Players",
+	CreateMeshPartAsync = "InsertService",
+	Destroy = "Instance",
+	FillBlock = "Terrain",
+	FireClient = "RemoteEvent",
+	GenerateGUID = "HttpService",
+	GetAttributeChangedSignal = "Instance",
+	GetBoundingBox = "Model",
+	GetDataStore = "DataStoreService",
+	GetInstanceAddedSignal = "CollectionService",
+	GetPlayerByUserId = "Players",
+	GetPlayers = "Players",
+	GetPropertyChangedSignal = "Instance",
+	GetTagged = "CollectionService",
+	IsStudio = "RunService",
+	Kick = "Player",
+	LoadAnimation = "Animator",
+	LoadAsset = "InsertService",
+	PivotTo = "Model",
+	Play = "Sound",
+	ScaleTo = "Model",
+	SetAttribute = "Instance",
+	SetMaterialColor = "Terrain",
+	UserOwnsGamePassAsync = "MarketplaceService",
+	WaitForChild = "Instance",
+	WriteVoxelChannels = "Terrain",
+}
+local CLOSE_SECONDS = 30 -- how long Roblox gives BindToClose
 
 -- A copy of a saved value, which must be what a DataStore takes: strings, finite numbers, booleans, and tables that are
 -- lists or string-keyed.
@@ -190,45 +248,21 @@ function Roblox.new(seed: number, store: { [string]: any }?): World
 		return wrap(made)
 	end
 
-	local SIGNALS = {}
-	for _, name in
-		{
-			"CharacterAdded",
-			"Destroying",
-			"Died",
-			"Heartbeat",
-			"OnServerEvent",
-			"PlayerAdded",
-			"PlayerRemoving",
-			"PromptGamePassPurchaseFinished",
-			"Triggered",
-		}
-	do
-		SIGNALS[name] = true
-	end
-
-	-- Properties Lune doesn't have or only reads from a file, by stand-in.
+	-- The EXTRA properties' values, by stand-in.
 	local extra: { [any]: { [string]: any } } = {}
-	local EXTRA = {
-		AssemblyLinearVelocity = true,
-		Occupant = true,
-		ProcessReceipt = true,
-		TextureID = true,
-		WorldPivot = true,
-	}
 
 	local METHODS = {}
 	local destroyed: { [any]: boolean } = {}
 
 	function meta.__index(self, key: string)
-		if METHODS[key] then
+		local real = self[REAL]
+		if METHODS[key] and real:IsA(CLASS[key]) then
 			return METHODS[key]
-		elseif SIGNALS[key] then
+		elseif SIGNALS[key] and real:IsA(SIGNALS[key]) then
 			return signal(self, key)
-		elseif EXTRA[key] then
+		elseif EXTRA[key] and real:IsA(EXTRA[key]) then
 			return extra[self] and extra[self][key]
 		end
-		local real = self[REAL]
 		if key == "Position" and real:IsA("BasePart") then
 			return real.CFrame.Position
 		end
@@ -246,7 +280,9 @@ function Roblox.new(seed: number, store: { [string]: any }?): World
 	end
 	function meta.__newindex(self, key: string, value: any)
 		local real = self[REAL]
-		if EXTRA[key] then
+		local watchers = signals[self] and signals[self][`property {key}`]
+		local before = watchers and self[key]
+		if EXTRA[key] and real:IsA(EXTRA[key]) then
 			extra[self] = extra[self] or {}
 			extra[self][key] = value
 		elseif key == "Position" and real:IsA("BasePart") then
@@ -255,7 +291,9 @@ function Roblox.new(seed: number, store: { [string]: any }?): World
 			assert(key ~= "Parent" or not destroyed[self], `the Parent of {self} is locked: it was destroyed`)
 			real[key] = unwrap(value)
 		end
-		fire(self, `property {key}`)
+		if watchers and self[key] ~= before then
+			fire(self, `property {key}`)
+		end
 	end
 	function meta.__tostring(self)
 		return tostring(self[REAL])
@@ -352,7 +390,6 @@ function Roblox.new(seed: number, store: { [string]: any }?): World
 	create("Terrain", "Terrain", Workspace)
 	world.game, world.workspace, world.ReplicatedStorage = game, Workspace, ReplicatedStorage
 
-	EXTRA.JobId = true
 	game.JobId = "test-server"
 	local closing: { () -> () } = {}
 	function METHODS:BindToClose(f)
@@ -385,7 +422,7 @@ function Roblox.new(seed: number, store: { [string]: any }?): World
 		return create("MeshPart")
 	end
 
-	function METHODS:AddTag(instance: any, tag: string) -- CollectionService's, the only one the server calls
+	function METHODS:AddTag(instance: any, tag: string)
 		instance[REAL]:AddTag(tag)
 		if instance:IsDescendantOf(game) then
 			fire(self, `added {tag}`, instance)
@@ -408,7 +445,11 @@ function Roblox.new(seed: number, store: { [string]: any }?): World
 		local dataStore = {}
 		function dataStore:UpdateAsync(key: string, change)
 			task.wait(0.2)
-			local new = change(saved(world.store[key]))
+			-- Roblox doesn't let the callback yield.
+			local thread = coroutine.create(change)
+			local ok, new = coroutine.resume(thread, saved(world.store[key]))
+			assert(ok, new)
+			assert(coroutine.status(thread) == "dead", "an UpdateAsync callback yielded")
 			if new ~= nil then
 				world.store[key] = saved(new)
 			end
@@ -440,17 +481,24 @@ function Roblox.new(seed: number, store: { [string]: any }?): World
 		return rig(description.HeightScale)
 	end
 	function METHODS:LoadAnimation()
-		local track = { IsPlaying = false }
+		local track = { IsPlaying = false, Looped = false, Priority = lune.Enum.AnimationPriority.Core }
 		function track:Play()
 			self.IsPlaying = true
 		end
 		function track:Stop()
 			self.IsPlaying = false
 		end
-		return track
+		return setmetatable(track, {
+			__index = function(_, key)
+				error(`no {key} in an AnimationTrack here`)
+			end,
+			__newindex = function(_, key)
+				error(`no {key} in an AnimationTrack here`)
+			end,
+		})
 	end
 
-	function METHODS:Play() end -- a Sound's
+	function METHODS:Play() end
 
 	function METHODS:GetPlayers()
 		return Players:GetChildren()
@@ -501,6 +549,10 @@ function Roblox.new(seed: number, store: { [string]: any }?): World
 	-- What the client's HUD sends.
 	function world.ask(player: any, ...)
 		fire(ReplicatedStorage.Remotes.Buy, "OnServerEvent", player, ...)
+	end
+
+	for name in METHODS do
+		assert(CLASS[name], `which class has {name}?`)
 	end
 
 	-- The server's scripts ----------------------------------------------------------------------
@@ -605,17 +657,20 @@ function Roblox.new(seed: number, store: { [string]: any }?): World
 		runDeferred()
 	end
 
-	-- The server shuts down: BindToClose runs to its end.
+	-- The server shuts down: BindToClose runs to its end, an error, or the time Roblox gives it.
 	function world.close(frame: number)
-		local left = #closing
+		local left, before, ends = #closing, #world.errors, world.now + CLOSE_SECONDS
 		for _, f in closing do
 			task.spawn(function()
 				f()
 				left -= 1
 			end)
 		end
-		while left > 0 do
+		while left > 0 and #world.errors == before and world.now < ends do
 			world.step(frame)
+		end
+		if left > 0 and #world.errors == before then
+			table.insert(world.errors, `BindToClose was still running after {CLOSE_SECONDS} s`)
 		end
 	end
 
