@@ -96,11 +96,12 @@ export type Boulder = {
 local BOULDER_SEED = 7
 local BOULDER_STEP = 10 -- studs down the river between tries, on both banks
 local BOULDER_SCALE, BOULDER_VARIES = 1.3, 0.7
-local BOULDER_OUT = { 5, 7, 9 } -- studs past the river's bed, nearest first
+local BOULDER_OUT = { 5, 7, 9, 11, 13 } -- studs past the river's bed, nearest first
 local BOULDER_SINK = 0.3 -- its foot goes this far under the lowest ground it covers
 local OVER_WATER, OVER_GROUND = 1, 1 -- how far its top must show
 
--- The height a boulder's foot stands at, or nil where the water or the slope would swallow it.
+-- The height a boulder's foot stands at on the ground as drawn, or nil where it would reach into the water or the slope
+-- would swallow it.
 local function footing(x: number, z: number, radius: number, tall: number): number?
 	local lowest, highest, wettest = math.huge, -math.huge, -math.huge
 	local reach = radius + Heightmap.GRID
@@ -108,7 +109,10 @@ local function footing(x: number, z: number, radius: number, tall: number): numb
 		for dz = -reach, reach do
 			local away = math.sqrt(dx * dx + dz * dz)
 			if away <= radius then
-				local ground = Heightmap.height(x + dx, z + dz)
+				if Heightmap.water(x + dx, z + dz) then
+					return nil
+				end
+				local ground = Heightmap.drawn(x + dx, z + dz)
 				lowest, highest = math.min(lowest, ground), math.max(highest, ground)
 			end
 			if away <= reach then

@@ -752,14 +752,14 @@ describe("Heightmap river as built", function()
 					push(i + step[1], k + step[2])
 				end
 			end
-			for _, f in Heightmap.FALLS do
-				local fi, fk = indexAt(f.top.x, f.top.z)
-				if fi == i and fk == k then
-					push(indexAt(f.foot.x, f.foot.z))
-				end
-			end
 		end
 		expect(reached).toBe(true)
+	end)
+
+	it("is drawn straight between its columns", function()
+		for _, p in { { -14.3, -240.1 }, { 3.7, -221.9 }, { 101.2, 45.6 } } do
+			expect(Heightmap.drawn(p[1], p[2])).toBeCloseTo(builtGround(p[1], p[2]))
+		end
 	end)
 
 	it("hangs every waterfall from water to lower water, over the ground between", function()

@@ -6,6 +6,7 @@ local HidingSpots = require("../src/shared/HidingSpots")
 local MissingRules = require("../src/shared/MissingRules")
 local Paths = require("../src/shared/Paths")
 local Routes = require("../src/shared/Routes")
+local Scatter = require("../src/shared/Scatter")
 local Sites = require("../src/shared/Sites")
 
 local describe, it, expect = Harness.describe, Harness.it, Harness.expect
@@ -240,6 +241,28 @@ describe("MissingRules.walkOut", function()
 					local wet = wades(route[i - 1], route[i])
 					if wet then
 						error(`{name} -> {h.x}, {h.z} wades at {wet.x}, {wet.z}`)
+					end
+				end
+			end
+		end
+	end)
+	it("goes round the headwall's crag and the river's boulders", function()
+		for name, s in starts do
+			for _, h in HidingSpots.spots() do
+				local route = MissingRules.walkOut(s.x, s.z, h)
+				for i = 2, #route do
+					local a, b = route[i - 1], route[i]
+					for _, r in Scatter.riverBoulders() do
+						if Paths.pointToSegment(r.x, r.z, a, b) < r.radius then
+							error(`{name} -> {h.x}, {h.z} walks through the boulder at {r.x}, {r.z}`)
+						end
+					end
+					local n = math.max(1, math.ceil(math.sqrt((b.x - a.x) ^ 2 + (b.z - a.z) ^ 2)))
+					for k = 0, n do
+						local x, z = a.x + (b.x - a.x) * k / n, a.z + (b.z - a.z) * k / n
+						if math.abs(x + 10) < 40 and z < -225 then
+							error(`{name} -> {h.x}, {h.z} climbs the crag at {x}, {z}`)
+						end
 					end
 				end
 			end

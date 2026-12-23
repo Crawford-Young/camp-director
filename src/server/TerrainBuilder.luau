@@ -1,7 +1,7 @@
 --!strict
 -- Builds the valley on Workspace.Terrain from Shared.Heightmap at server start: one smooth column per 4-stud
 -- voxel over x in [-X_HALF, X_HALF], z in [Z_MIN, Z_MAX] (the height band's material on top, rock below), with
--- water from Heightmap.water (the lake and the creek) filling each column's air up to its surface. The walkable
+-- the water Heightmap.column gives (the lake, the river's pools and the creek) filling each column's air up to its surface. The walkable
 -- network is painted in: a dry column Paths.raster marks takes its kind's Paths.MATERIAL as topsoil. Written in
 -- chunks with Terrain:WriteVoxelChannels (resolution 4, grid-aligned regions under 4,194,304 voxels).
 
