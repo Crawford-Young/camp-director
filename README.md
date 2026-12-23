@@ -90,24 +90,24 @@ Two settings live in the place, not the code: **Lighting → Technology** is `Fu
 
 ## See the camp without Studio
 
-`tools/look` runs the real server on the tests' stand-ins and draws the camp it builds, to find labels on top of each other, floating or buried parts, and steps that don't meet a path. Every CI run uploads the page as the artifact `look`: download it and open `index.html` (no network needed). Fly with the mouse and W A S D, pick a scene and a viewpoint, and click a thing to see its name, place and size.
+`tools/look` runs the real server on the tests' stand-ins and draws the camp it builds, to find labels on top of each other, floating or buried parts, and steps that don't meet a path. Every CI run uploads the page as the artifact `look`: download it and open `index.html` (no network needed). Fly with the mouse and W A S D, pick a scene and a viewpoint, and click a part to see its name, place and size.
 
 - `just look` builds the page and a picture of four scenes (opening season, season 3, a full camp by day and at night) from each viewpoint in `tools/look/views.luau`, into `build/look/`. `just look 3 21.5` does one scene, by season and hour; add `full` for a full camp. It needs Node, and Playwright with its Chromium; it is written for Linux.
 - `just look-at "24,34,318" "0,24,280"` takes one picture, from the first point towards the second (keep the quotes: PowerShell splits bare commas). `x,z` means a player's eye over the ground there. A season, an hour and `full` can follow, and `--no-labels`, `--boxes` (labels' edges), `--unseen` (invisible parts) and `--bright`. The page shows the command for the view you have flown to.
 - `just look-page` builds the page alone, with no browser.
 
-True in the pictures, and checked: `tests/look.spec.luau` holds the parts, ground and labels read out of the server to the modules the camp is built from (but not the colours of labels' words, campers or water), and `just look` fails if what the page draws differs from that in any of these:
+Checked, in two steps. `tests/look.spec.luau` compares what is read out of the server with the server's own world: every part, camper, counselor and label, and the ground with `Heightmap`. `just look` then fails if the page draws any of these differently from what was read out (CI runs only the first step, and uploads the page without the second):
 
 - **Parts**: every one's place, size, turn, colour and see-through, and that no part is drawn that the server never made; the figures that stand for campers and counselors; the hatching on every kind of stand-in. A tree's or rock's stand-in is held to its real size only within a third, and not to a colour.
 - **Ground and water**: each column's height and colour, and one of each kind as it looks from above.
 - **The camera**: that each picture is taken from its viewpoint.
-- **Labels**: how many there are and which are in range from one viewpoint; every floating label's size in pixels and place; every sign's corners, which way it faces and how dark it gets at night; that a wall hides those it should; and that at least 70% of the ink of each one's words is in place, which can miss one wrong digit.
+- **Labels**: how many there are and which are in range from one viewpoint; every floating label's size in pixels and place; every sign's corners, which way it faces and how dark it gets at night; that a wall right in front of the camera hides those it should; and that at least 70% of the ink of each one's words is in place, which can miss one wrong digit.
 
 A picture is a 1280x720 window, so a label is as large in it as on a player's screen of that size.
 
 Not true, or not there:
 
-- **Light** is only like the hour's: not Roblox's own, and which way the sun stands is a guess. Nothing checks it, nor the waterfalls, nor the outline and backing of a label's words.
+- **Light** is only like the hour's: not Roblox's own, and which way the sun stands is a guess. Nothing checks it, nor the waterfalls, nor the outline and backing of a label's words, nor that near parts hide far ones.
 - **Hatched shapes stand in for meshes**, which can't be downloaded: a cone for a tree, a lump for a rock, otherwise a box, each the size of the real thing. A gap or an overlap smaller than the box may not be real.
 - **Campers and counselors** are hatched figures in their colours, their name about where it hangs.
 - **Surface textures**, particles, prompts and everything the client draws (the HUD) are missing.
