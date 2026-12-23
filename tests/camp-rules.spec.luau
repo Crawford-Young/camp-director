@@ -2,14 +2,16 @@
 -- Rules a player would miss first, run through the real server code (src/server) on the stand-ins in tests/roblox.luau:
 -- a camp in its third season, with cash to spare. A long fight takes stars and gives them back; a counselor's outfit is
 -- the director's pick, on every counselor and the ones hired later; a bed rests the tired; 2x Cash scales the
--- director's camp and its owner's own pay, nobody else's. tests/whole-camp.spec.luau plays the whole game. Not
--- --!strict: the stand-ins take any property.
+-- director's camp and its owner's own pay, nobody else's; a camper who storms off a fight walks out of camp; the Head
+-- Counselor beam goes with each player's own pass. tests/whole-camp.spec.luau plays the whole game. Not --!strict: the
+-- stand-ins take any property.
 
 local CampDay = require("../src/shared/CampDay")
 local Economy = require("../src/shared/Economy")
 local Fights = require("../src/shared/Fights")
 local Harness = require("./harness")
 local Looks = require("../src/shared/Looks")
+local MissingRules = require("../src/shared/MissingRules")
 local Needs = require("../src/shared/Needs")
 local Outfits = require("../src/shared/Outfits")
 local Products = require("../src/shared/Products")
@@ -65,12 +67,38 @@ world.onSet(state, "CanHire", function()
 	ticked = true
 end)
 
+-- What the story saw, for the checks at the end.
+local did: { [string]: any } = {}
+
+-- The first camper to storm off a fight, followed until it counts as missing or is put to something else. It is only
+-- watched: nobody in the story calls it back.
+local stormer: any, stormed = nil, false
+local function followStormer()
+	if not stormed then
+		for _, model in camp.Campers:GetChildren() do
+			if model:GetAttribute("Status") == "Storming off" then
+				stormer, stormed = model, true
+				local at = model.PrimaryPart.Position
+				did.stormedInCamp = not MissingRules.isOutside(at.X, at.Z)
+			end
+		end
+	elseif stormer then
+		local status, missing = stormer:GetAttribute("Status"), stormer:GetAttribute("Missing")
+		if missing or status ~= "Storming off" then
+			local at = stormer.PrimaryPart.Position
+			did.stormerEnd = { status = status, outside = MissingRules.isOutside(at.X, at.Z) }
+			stormer = nil
+		end
+	end
+end
+
 -- Steps until `done` or for `seconds`, whichever is first; `each` runs every step.
 local function play(seconds: number, done: (() -> boolean)?, each: (() -> ())?): boolean
 	local ends = world.now + seconds
 	while world.now < ends and #world.errors + #world.warnings == 0 do
 		ticked = false
 		world.step(FRAME)
+		followStormer()
 		if each then
 			each()
 		end
@@ -80,9 +108,6 @@ local function play(seconds: number, done: (() -> boolean)?, each: (() -> ())?):
 	end
 	return false
 end
-
--- What the story saw, for the checks at the end.
-local did: { [string]: any } = {}
 
 -- Fights: stars -----------------------------------------------------------------------------------
 
@@ -110,8 +135,8 @@ local function bringBack(by: any)
 	end
 end
 
--- Each time the stars moved by more than half a penalty: how much, how long the latest fight had run by then, and whether
--- it was over.
+-- Each time the stars moved by more than half a penalty: how much, how long the latest fight had run by then, and
+-- whether it was over.
 local steps: { { by: number, at: number, over: boolean } } = {}
 -- The most stars that activities alone can add in a tick: every camper filling one of its three needs, and happiness
 -- worth three stars.
@@ -292,6 +317,48 @@ end
 
 local ok, err = pcall(story)
 
+-- The Head Counselor beam -------------------------------------------------------------------------
+
+-- The player's own client draws the beam (src/client, not run here), going by the HeadCounselor attribute on that
+-- player. A server of its own, with Ann directing and Ben on her staff, where only `owner` has the pass, from before
+-- joining or, with `buys`, bought once both are in: their roles and attributes.
+local function beams(owner: number, buys: boolean): { [string]: any }
+	local pass = Products.gamePasses.headCounselor
+	local server = Roblox.new(1)
+	local function run(seconds: number)
+		local ends = server.now + seconds
+		while server.now < ends do
+			server.step(FRAME)
+		end
+	end
+	local function own()
+		server.passes[owner] = { [pass] = true }
+	end
+	if not buys then
+		own()
+	end
+	server.start()
+	while not server.ReplicatedStorage:FindFirstChild("OutfitPreviews") and #server.errors == 0 and server.now < 60 do
+		server.step(FRAME)
+	end
+	local ann = server.join("Ann", ANN)
+	run(2) -- the first whose save has loaded directs
+	local ben = server.join("Ben", BEN)
+	run(2)
+	if buys then
+		own()
+		server.passPrompt(if owner == ANN then ann else ben, pass, true)
+		run(2)
+	end
+	return {
+		annRole = ann:GetAttribute("Role"),
+		annBeam = ann:GetAttribute("HeadCounselor"),
+		benRole = ben:GetAttribute("Role"),
+		benBeam = ben:GetAttribute("HeadCounselor"),
+		troubles = #server.errors + #server.warnings,
+	}
+end
+
 describe("camp rules on the server", function()
 	it("plays through without a script error or warning", function()
 		expect(world.errors).toEqual({})
@@ -307,6 +374,10 @@ describe("camp rules on the server", function()
 			expect(step.over).toBe(step.by > 0)
 			expect(math.abs(step.by)).toBeCloseTo(Fights.STAR_PENALTY, ACTIVITIES_MOVE)
 		end
+	end)
+	it("walks a camper who storms off a fight out past the camp's boundary", function()
+		expect(did.stormedInCamp).toBe(true)
+		expect(did.stormerEnd).toEqual({ status = "Missing: unhappy", outside = true })
 	end)
 	it("dresses every counselor in the director's pick, later hires too", function()
 		expect(did.startOutfit).toBe(true)
@@ -330,5 +401,18 @@ describe("camp rules on the server", function()
 		expect(did.annStaff).toBe("staff")
 		expect(did.annPay).toBeCloseTo(pay(true), 1)
 		expect(did.benCampStill).toBe(did.benCamp)
+	end)
+	it("gives the Head Counselor beam to whoever owns the pass, director or staff, and not to the other", function()
+		for _, buys in { false, true } do
+			for _, owner in { ANN, BEN } do
+				expect(beams(owner, buys)).toEqual({
+					annRole = "director",
+					annBeam = owner == ANN,
+					benRole = "staff",
+					benBeam = owner == BEN,
+					troubles = 0,
+				})
+			end
+		end
 	end)
 end)
