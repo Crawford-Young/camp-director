@@ -16,6 +16,10 @@ lint:
 test:
     lune run tests/run
 
+# Three headless players through six seasons of the real server code, and how long each took. Many minutes: not in check.
+season-bots *args:
+    lune run tests/bots/run {{args}}
+
 build:
     rojo build -o place.rbxl
 
