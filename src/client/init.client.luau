@@ -743,13 +743,16 @@ for _, item in Workspace:GetDescendants() do
 end
 
 local soundToggle: TextButton
-soundToggle = button(column, "Sound: on", GREEN, 3, function()
+soundToggle = button(gui, "Sound: on", GREEN, 1, function()
 	local on = soundGroup.Volume == 0
 	soundGroup.Volume = if on then 1 else 0
 	soundToggle.Text = if on then "Sound: on" else "Sound: off"
 	soundToggle.BackgroundColor3 = if on then GREEN else MUTED
 end)
-soundToggle.Size = UDim2.fromOffset(130, 32)
+-- Beside the Shop button: the left column can be as tall as a phone's screen, and the bottom corners are for the thumbs.
+soundToggle.AnchorPoint = Vector2.new(0, 1)
+soundToggle.Position = UDim2.new(0.5, 88, 1, -12)
+soundToggle.Size = UDim2.fromOffset(110, 32)
 soundToggle.TextSize = 16
 
 -- Camper list and tracker --------------------------------------------------------------------

@@ -104,6 +104,12 @@ describe("the camp's sounds", function()
 		end
 		return false
 	end
+	local function hearBell()
+		for _ = rung + 1, world.played.Bell or 0 do
+			table.insert(rings, world.now - opened)
+		end
+		rung = world.played.Bell or 0
+	end
 	while #world.errors == 0 do
 		if world.now >= opened + days * DAY then
 			if days == 4 or not unheard() then
@@ -117,10 +123,7 @@ describe("the camp's sounds", function()
 			block = now
 			table.insert(changes, world.now - opened)
 		end
-		for _ = rung + 1, world.played.Bell or 0 do
-			table.insert(rings, world.now - opened)
-		end
-		rung = world.played.Bell or 0
+		hearBell()
 		local at: { [string]: number } = {}
 		-- Standing there for two frames, which is one of the server's ticks, or for one: a rider moves again after one.
 		local settled: { [string]: number } = {}
@@ -227,6 +230,11 @@ describe("the camp's sounds", function()
 		end
 	end
 
+	-- The last block's bell may be a frame or so behind it too.
+	for _ = 1, BELL_SLACK / FRAME do
+		world.step(FRAME)
+		hearBell()
+	end
 	-- Each bell answers one new block close by, and each new block gets one.
 	local unrung = table.clone(changes)
 	local offBeat: { string } = {}
