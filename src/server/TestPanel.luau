@@ -32,8 +32,7 @@ local function go(player: Player, at: TestChecks.Go)
 	end)
 	local character = player.Character
 	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-	local root = character and character:FindFirstChild("HumanoidRootPart")
-	if not character or not humanoid or not root or not root:IsA("BasePart") then
+	if not character or not humanoid then
 		return
 	end
 	Furnishings.getUp(player)
@@ -41,7 +40,6 @@ local function go(player: Player, at: TestChecks.Go)
 		humanoid.Sit = false -- a seat would hold on to them
 		task.wait(0.2)
 	end
-	root.AssemblyLinearVelocity = Vector3.zero -- they may be flying off the blob
 	character:PivotTo(CFrame.lookAt(to, Vector3.new(at.look.x, to.Y, at.look.z)))
 end
 

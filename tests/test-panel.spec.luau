@@ -248,14 +248,17 @@ describe("the test panel in Studio", function()
 		press("lightsOut") -- a camper in every bunk
 		press("rush") -- and up again, so the bunks are free
 		run(world, 5)
-		local bunk
+		local bunks = {}
 		for _, found in world.workspace:GetDescendants() do
 			if found.ClassName == "ProximityPrompt" and found.ActionText == "Lie down" and found.Enabled then
-				bunk = found
-				break
+				table.insert(bunks, found)
 			end
 		end
+		local bunk, other = bunks[1], bunks[#bunks]
+		local ben = world.join("Ben", 22)
+		run(world, 1)
 		world.press(ann, bunk)
+		world.press(ben, other)
 		local root, humanoid = ann.Character.PrimaryPart, ann.Character:FindFirstChildOfClass("Humanoid")
 		expect(root.Anchored).toBe(true)
 		press("arch")
@@ -263,6 +266,10 @@ describe("the test panel in Studio", function()
 		expect(root.Anchored).toBe(false)
 		expect(humanoid.PlatformStand).toBe(false)
 		expect(bunk.ActionText).toBe("Lie down")
+		expect(ben.Character.PrimaryPart.Anchored).toBe(true) -- only whoever pressed gets up
+		expect(other.ActionText).toBe("Get up")
+		world.leave(ben)
+		run(world, 1)
 	end)
 
 	it("fills the camp first when a place isn't built", function()
@@ -327,7 +334,11 @@ describe("the test panel in Studio", function()
 		end
 		expect(string.find(shown(camp, "Activities"), "messHall", 1, true) ~= nil).toBe(true)
 		local receipt = { PurchaseId = "p1", ProductId = Products.developerProducts.cashPack, PlayerId = ANN }
-		local answer = camp.game:GetService("MarketplaceService").ProcessReceipt(receipt)
+		local answer
+		coroutine.wrap(function() -- a grant would wait on the store
+			answer = camp.game:GetService("MarketplaceService").ProcessReceipt(receipt)
+		end)()
+		run(camp, 2)
 		expect(string.find(tostring(answer), "NotProcessedYet", 1, true) ~= nil).toBe(true)
 		run(camp, 70)
 		camp.close(FRAME)
