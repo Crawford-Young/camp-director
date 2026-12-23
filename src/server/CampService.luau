@@ -1,5 +1,5 @@
 --!strict
--- Runs the server's one camp: who directs it and who visits, camper arrivals, needs and activities,
+-- Runs the server's one camp: who directs it and who is on staff, camper arrivals, needs and activities,
 -- missing campers and rescues, rating, income, purchases and rebirth. All game math lives in the pure
 -- modules under ReplicatedStorage.Shared; this file wires them to parts, prompts and attributes.
 -- World coordinates: the valley of Shared.Sites (+Z the mouth and the drop-off, -Z the summit); every position comes
@@ -54,7 +54,6 @@ local WALK_STEP = 2
 local STAY_SECONDS = { 540, 900 }
 -- Each camper answers the bell up to this many seconds after it rings, so a camp never turns as one.
 local BELL_DELAY = 4
-local STAFF_CAMP_STARS = 3 -- the rating a staff member's closed camp is taken to have (incomePerMinute)
 local ACTION_COOLDOWN = 0.2
 -- Idle campers wander the open valley floor of these stretches: main street and the athletics meadow.
 local WANDER_STRETCHES: { [string]: boolean } = { ["Main St"] = true, Athletic = true }
@@ -1839,15 +1838,16 @@ local function buyShoes(camp: Camp, by: Player)
 	end
 end
 
--- Gives the season that just ended to the staff who were here for enough of it (Team.endSeason), in their own saves.
-local function shareSeason()
-	for _, userId in Team.endSeason(roles, Team.DEFAULT) do
+-- Gives the season that just ended to the staff who earned it (Team.endSeason), in their own saves.
+local function shareSeason(earned: { number })
+	for _, userId in earned do
 		local player = Players:GetPlayerByUserId(userId)
 		local member = if player then members[player] else nil
 		if player and member then
 			SaveData.earnSeason(member.own)
 			local season = Seasons.season(member.own.rebirths)
-			tell(player, `You earned this season too: your own camp is now in Season {season}`)
+			local kept = if member.persistent then "" else ", for this session only"
+			tell(player, `You earned this season too: your own camp is now in Season {season}{kept}`)
 			if CampService.onRebirth then
 				CampService.onRebirth(player)
 			end
@@ -1873,7 +1873,9 @@ local function rebirth(camp: Camp, by: Player)
 		return
 	end
 	-- The camp rebuilds from its starting buildings; the new season's tier appears with the rest (showSites).
+	-- Both season clocks end together, so an error in the rebuild can't carry the old times into the new season.
 	SaveData.applyRebirth(camp.profile, config.startingCabins, config.startingCash)
+	local earned = Team.endSeason(roles, Team.DEFAULT)
 	for i = #camp.campers, 1, -1 do
 		removeCamper(camp, camp.campers[i])
 	end
@@ -1889,7 +1891,7 @@ local function rebirth(camp: Camp, by: Player)
 		then `Now open: {Seasons.andList(Seasons.siteNames(opened.sites))}`
 		else "Nothing new opens: every building is open"
 	notify(`Season {season} begins: income x{multiplier(camp)}. {news}`)
-	shareSeason()
+	shareSeason(earned)
 	if CampService.onRebirth then
 		CampService.onRebirth(camp.player)
 	end
@@ -2088,13 +2090,13 @@ local function runTeam(camp: Camp, dt: number)
 	Team.tick(roles, dt)
 	SaveData.setSeasonTimes(camp.profile, roles.seasonSeconds, roles.staffSeconds)
 	for player, member in members do
+		player:SetAttribute("CashPack", CampService.cashPackAmount(player))
 		if player ~= camp.player then
 			local boost = ownMultiplier(player, member)
 			member.own.cash += Team.pay(roles, Team.DEFAULT, player.UserId, dt, boost)
 			local cash = math.floor(member.own.cash)
 			player:SetAttribute("OwnCash", cash)
 			player:SetAttribute("PayPerMinute", Team.DEFAULT.payPerSecond * 60 * boost)
-			player:SetAttribute("OwnIncome", CampService.incomePerMinute(player))
 			setStat(player, "Cash", cash)
 		end
 	end
@@ -2398,7 +2400,7 @@ local function startCamp(player: Player, member: Member)
 		stars.Name = "Stars"
 		stars.Parent = leaderstats
 	end
-	for _, name in { "OwnCash", "OwnIncome", "PayPerMinute" } do
+	for _, name in { "OwnCash", "PayPerMinute" } do
 		player:SetAttribute(name, nil) -- staff only (runTeam)
 	end
 
@@ -2455,7 +2457,9 @@ local function promote(userId: number?)
 			startCamp(heir, member)
 			for player in members do
 				local news = if player == heir
-					then "you now run the camp, from your own save"
+					then if member.persistent
+						then "you now run the camp, from your own save"
+						else "you now run the camp, a new one that won't be saved"
 					else `{heir.DisplayName} now runs the camp`
 				tell(player, `The director left: {news}`)
 			end
@@ -2488,19 +2492,10 @@ function CampService.isReady(player: Player): boolean
 	return members[player] ~= nil
 end
 
--- What the player's camp earns, for a Cash Pack: the running camp's income for its director. A staff member's own camp
--- is closed, so theirs is what it earns full at STAFF_CAMP_STARS.
-function CampService.incomePerMinute(player: Player): number
-	local camp = running
-	if camp and camp.player == player then
-		return camp.income
-	end
-	local member = members[player]
-	if not member then
-		return 0
-	end
-	local beds = Economy.capacity(config, member.own.cabinLevels)
-	return Economy.incomePerMinute(config, beds, STAFF_CAMP_STARS, ownMultiplier(player, member))
+-- What a Cash Pack pays the player: by their own save, whether they direct the camp or work at it.
+function CampService.cashPackAmount(player: Player): number
+	local member = assert(members[player], "the player's save is not open yet")
+	return Economy.cashPackAmount(config, member.own.cabinLevels, ownMultiplier(player, member))
 end
 
 function CampService.notify(player: Player, text: string)
@@ -2542,7 +2537,7 @@ local function buildOutfitPreviews()
 	folder.Parent = ReplicatedStorage
 end
 
--- Joins the player to the server's one camp: the first to join directs it, later joiners are its staff, paid into their
+-- Joins the player to the server's one camp: the first whose save loads directs it, the rest are its staff, paid into their
 -- own save, and keep their profile for a later promotion.
 function CampService.open(player: Player, profile: Profile, persistent: boolean)
 	local debugging = debugFullCamp or debugSeason ~= nil
@@ -2554,6 +2549,7 @@ function CampService.open(player: Player, profile: Profile, persistent: boolean)
 	}
 	members[player] = member
 	player:SetAttribute("Saving", persistent)
+	player:SetAttribute("CashPack", CampService.cashPackAmount(player))
 	local leaderstats = Instance.new("Folder")
 	leaderstats.Name = "leaderstats"
 	local cash = Instance.new("IntValue")

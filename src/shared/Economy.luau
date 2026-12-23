@@ -24,6 +24,7 @@ export type Config = {
 	rebirthGrowth: number, -- each rebirth costs this many times the previous one
 	rebirthBonus: number, -- income bonus per rebirth (0.8 = +80%)
 	cashPackMinutes: number, -- minutes of income a cash pack pays
+	cashPackStars: number, -- the rating those minutes are taken at
 	cashPackMinimum: number, -- a cash pack never pays less than this
 }
 
@@ -53,6 +54,7 @@ Economy.DEFAULT = table.freeze({
 	rebirthGrowth = 2.65,
 	rebirthBonus = 0.8,
 	cashPackMinutes = 10,
+	cashPackStars = 3,
 	cashPackMinimum = 250,
 }) :: Config
 
@@ -227,12 +229,12 @@ function Economy.incomePerMinute(config: Config, present: number, stars: number,
 	return Economy.tuitionPerSecond(config, present, stars, multiplier) * 60
 end
 
--- Cash a cash-pack purchase grants: a few minutes of income, never below the minimum.
-function Economy.cashPackAmount(config: Config, incomePerMinute: number): number
-	assert(
-		incomePerMinute >= 0 and incomePerMinute < math.huge,
-		`incomePerMinute must be >= 0 and finite, got {incomePerMinute}`
-	)
+-- Cash a cash-pack purchase grants: a few minutes of what the buyer's own camp earns with every bed full, never below
+-- the minimum. It reads the buyer's save and not the camp of the moment, so the price button, a late receipt and a
+-- change of director all give the same figure.
+function Economy.cashPackAmount(config: Config, cabinLevels: { number }, multiplier: number): number
+	local beds = Economy.capacity(config, cabinLevels)
+	local incomePerMinute = Economy.incomePerMinute(config, beds, config.cashPackStars, multiplier)
 	return math.max(config.cashPackMinimum, math.floor(incomePerMinute * config.cashPackMinutes))
 end
 

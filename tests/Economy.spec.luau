@@ -39,6 +39,7 @@ describe("Economy.DEFAULT", function()
 		expect(config.rebirthGrowth).toBe(2.65)
 		expect(config.rebirthBonus).toBe(0.8)
 		expect(config.cashPackMinutes).toBe(10)
+		expect(config.cashPackStars).toBe(3)
 		expect(config.cashPackMinimum).toBe(250)
 	end)
 end)
@@ -384,27 +385,27 @@ describe("Economy.incomePerMinute", function()
 end)
 
 describe("Economy.cashPackAmount", function()
-	it("pays cashPackMinutes of income, rounded down", function()
-		-- 100 * 10 = 1000
-		expect(Economy.cashPackAmount(config, 100)).toBe(1000)
-		-- 33.37 * 10 = 333.7
-		expect(Economy.cashPackAmount(config, 33.37)).toBe(333)
+	it("pays cashPackMinutes of a full camp's income at cashPackStars, rounded down", function()
+		local lodges = { 3, 2, 1 }
+		local perMinute = Economy.incomePerMinute(config, Economy.capacity(config, lodges), 3, 1.8)
+		expect(Economy.cashPackAmount(config, lodges, 1.8)).toBe(math.floor(perMinute * 10))
+		assert(perMinute * 10 > 250, "the case must be over the minimum")
 	end)
 	it("never pays less than cashPackMinimum", function()
-		-- 10 * 10 = 100 < 250
-		expect(Economy.cashPackAmount(config, 10)).toBe(250)
-		expect(Economy.cashPackAmount(config, 0)).toBe(250)
+		expect(Economy.cashPackAmount(config, {}, 1)).toBe(250)
 	end)
-	it("rejects negative and non-finite income", function()
+	it("never pays less after another lodge level or a higher multiplier", function()
+		local last = 0
+		for _, case in { { { 1 }, 1 }, { { 2 }, 1 }, { { 2, 1 }, 1 }, { { 2, 1 }, 1.8 }, { { 2, 1 }, 3.6 } } do
+			local amount = Economy.cashPackAmount(config, case[1] :: { number }, case[2] :: number)
+			assert(amount >= last, `{amount} after {last}`)
+			last = amount
+		end
+	end)
+	it("rejects a bad multiplier", function()
 		expect(function()
-			Economy.cashPackAmount(config, -1)
-		end).toThrow("incomePerMinute must be >= 0")
-		expect(function()
-			Economy.cashPackAmount(config, math.huge)
-		end).toThrow("incomePerMinute must be >= 0")
-		expect(function()
-			Economy.cashPackAmount(config, 0 / 0)
-		end).toThrow("incomePerMinute must be >= 0")
+			Economy.cashPackAmount(config, { 1 }, 0 / 0)
+		end).toThrow("multiplier")
 	end)
 end)
 

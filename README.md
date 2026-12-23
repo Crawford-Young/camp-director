@@ -88,7 +88,7 @@ Game passes and developer products are created on the [Creator Dashboard](https:
 |---|---|---|
 | `cash2x` | Game pass | Doubles all income: the camp's for its director, their own pay for staff |
 | `headCounselor` | Game pass | One extra counselor, and a beam pointing at the nearest missing camper |
-| `cashPack` | Developer product | Cash equal to 10 minutes of current income (at least $250); for staff, into their own save, by what their own camp earns full at 3 stars |
+| `cashPack` | Developer product | Cash into the buyer's own save: 10 minutes of what their own camp earns with every bed full at 3 stars (at least $250), the same whether they direct or are on staff |
 | `outfitCampChef` | Game pass | The Camp Chef counselor outfit (`Shared.Outfits`), worn at once and kept for good; not created yet |
 | `outfitHeadGold` | Game pass | The Head Counselor Gold counselor outfit, the same way; not created yet |
 | `trailRunner` | Game pass | Walk 60% faster (`Shared.Speed`), at once and in any camp; not created yet |

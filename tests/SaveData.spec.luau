@@ -27,7 +27,7 @@ describe("SaveData constants", function()
 end)
 
 describe("SaveData.default", function()
-	it("is a fresh v4 profile in Classic Green, owning no bought outfits", function()
+	it("is a fresh v5 profile in Classic Green, owning no bought outfits", function()
 		local p = SaveData.default(30, 1)
 		expect(p.version).toBe(5)
 		expect(#p.outfits).toBe(0)
@@ -505,12 +505,12 @@ describe("SaveData: the season's times", function()
 	end)
 	it("brings back the times it wrote, by user id", function()
 		local p = SaveData.default(25, 1)
-		SaveData.setSeasonTimes(p, 100.4, { [12] = 60.6, [9007199254] = 3 })
+		SaveData.setSeasonTimes(p, 100.4, { [12] = 60.6, [9007199254] = 3, [-2] = 5 })
 		expect(p.seasonSeconds).toBe(100)
-		expect(p.staffSeconds).toEqual({ ["12"] = 61, ["9007199254"] = 3 })
+		expect(p.staffSeconds).toEqual({ ["12"] = 61, ["9007199254"] = 3, ["-2"] = 5 })
 		local back = ok(p)
 		expect(back.seasonSeconds).toBe(100)
-		expect(SaveData.staffTimes(back)).toEqual({ [12] = 61, [9007199254] = 3 })
+		expect(SaveData.staffTimes(back)).toEqual({ [12] = 61, [9007199254] = 3, [-2] = 5 })
 	end)
 	it("drops times that are not whole seconds under a user id", function()
 		local p = ok({
@@ -523,7 +523,7 @@ describe("SaveData: the season's times", function()
 				["8"] = 0 / 0,
 				bob = 4,
 				["1.5"] = 4,
-				["-3"] = 4,
+				["-3.5"] = 4,
 				[4] = 4,
 			},
 		} :: any)
