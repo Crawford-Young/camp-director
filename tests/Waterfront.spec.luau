@@ -281,13 +281,21 @@ describe("Waterfront sizes", function()
 			expect(#pts >= 4).toBe(true) -- three legs, two turns
 			expect(math.abs(pts[1].y - (W + 36)) < EPS).toBe(true)
 			expect(math.abs(pts[#pts].y - (W + 2)) < EPS).toBe(true)
-			local run = 0
+			local run, legs = 0, 0
 			for i = 2, #pts do
-				run += math.sqrt((pts[i].x - pts[i - 1].x) ^ 2 + (pts[i].z - pts[i - 1].z) ^ 2)
-				expect(pts[i].y <= pts[i - 1].y).toBe(true)
+				local len = math.sqrt((pts[i].x - pts[i - 1].x) ^ 2 + (pts[i].z - pts[i - 1].z) ^ 2)
+				run += len
+				local fall = pts[i - 1].y - pts[i].y
+				if len > 4 + EPS then
+					legs += 1
+					expect(fall / len > 0.2).toBe(true) -- every leg falls
+				else
+					expect(math.abs(fall) < EPS).toBe(true) -- a half of a turn's square is level
+				end
 				expect(pts[i].x == pts[i - 1].x or pts[i].z == pts[i - 1].z).toBe(true) -- no corner cut
 			end
 			expect(run >= 100).toBe(true)
+			expect(legs).toBe(3)
 		end
 	)
 end)
@@ -319,12 +327,12 @@ describe("Waterfront.CHUTE", function()
 		local u = ((x - q.a.x) * dx + (z - q.a.z) * dz) / (dx * dx + dz * dz)
 		return q.a.y + (q.b.y - q.a.y) * u
 	end
-	-- Calls `visit` every half stud of the ride, with the way it heads there.
+	-- Calls `visit` every tenth of a stud of the ride (a wall is 0.4 thick), with the way it heads there.
 	local function ride(visit: (x: number, y: number, z: number, dx: number, dz: number) -> ())
 		for i = 2, #pts do
 			local a, b = pts[i - 1], pts[i]
 			local len = math.abs(b.x - a.x) + math.abs(b.z - a.z)
-			for d = 0.25, len - 0.25, 0.5 do
+			for d = 0.05, len - 0.05, 0.1 do
 				local u = d / len
 				visit(
 					a.x + (b.x - a.x) * u,
@@ -339,7 +347,7 @@ describe("Waterfront.CHUTE", function()
 
 	it("puts no wall in the way of the ride", function()
 		ride(function(x, _, z, dx, dz)
-			for across = -2, 2, 0.5 do
+			for across = -3.5, 3.5, 0.5 do
 				local wall = under("ChuteWall", x - dz * across, z + dx * across, 0)
 				if wall then
 					error(`a wall crosses the ride at ({x}, {z})`)
@@ -363,7 +371,7 @@ describe("Waterfront.CHUTE", function()
 
 	it("walls every edge of the floor but the way in and the way out", function()
 		local first, last = pts[1], pts[#pts]
-		local open = 0
+		local wayIn, wayOut = 0, 0
 		for x = -164.1, -80, 0.2 do
 			for z = -145.1, -95, 0.2 do
 				-- just off the floor's edge
@@ -376,16 +384,20 @@ describe("Waterfront.CHUTE", function()
 						expect(up).toBeCloseTo(wall.height / 2, 0.1)
 						expect(wall.height).toBe(2)
 					else
-						open += 1
-						local atEnd = math.abs(x - first.x) < 0.2 or math.abs(x - last.x) < 0.2
-						if not atEnd then
+						if math.abs(x - first.x) < 0.2 and math.abs(z - first.z) < 4.2 then
+							wayIn += 1
+						elseif math.abs(x - last.x) < 0.2 and math.abs(z - last.z) < 4.2 then
+							wayOut += 1
+						else
 							error(`the chute's edge is open at ({x}, {z})`)
 						end
 					end
 				end
 			end
 		end
-		expect(open > 0).toBe(true)
+		-- both ends are open across the 7.6 between the walls (whose own ends count too)
+		expect(wayIn * 0.2 > 7).toBe(true)
+		expect(wayOut * 0.2 > 7).toBe(true)
 	end)
 end)
 

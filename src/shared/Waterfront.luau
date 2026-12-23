@@ -401,8 +401,8 @@ do
 			table.insert(chute, corner)
 			local far = table.freeze({ x = corner.x + hx, y = corner.y, z = corner.z + hz })
 			bar("Chute", b, far, 2 * CHUTE_HALF, CHUTE_FLOOR)
-			local next = plan[i + 2]
-			local nx, nz = math.sign(next.x - corner.x) * CHUTE_HALF, math.sign(next.z - corner.z) * CHUTE_HALF
+			local after = plan[i + 2]
+			local nx, nz = math.sign(after.x - corner.x) * CHUTE_HALF, math.sign(after.z - corner.z) * CHUTE_HALF
 			wall(b, far, -nx, -nz)
 			local past = 1 + CHUTE_WALL_WIDTH / 2 / CHUTE_HALF -- as far as the other wall's outer face
 			wall(
