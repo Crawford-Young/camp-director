@@ -89,14 +89,15 @@ local function cleanStrings(value: any): { string }
 	return out
 end
 
--- Copies whole seconds kept under whole user ids written as text; drops the rest.
+-- Copies whole seconds kept under whole user ids written as text (Studio's test players have negative ones); drops the
+-- rest.
 local function cleanTimes(value: any): { [string]: number }
 	local out: { [string]: number } = {}
 	if type(value) ~= "table" then
 		return out
 	end
 	for key, seconds in value do
-		if type(key) == "string" and string.match(key, "^%d+$") and isWhole(seconds) then
+		if type(key) == "string" and string.match(key, "^-?%d+$") and isWhole(seconds) then
 			out[key] = seconds
 		end
 	end

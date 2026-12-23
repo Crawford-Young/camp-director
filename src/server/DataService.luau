@@ -234,16 +234,12 @@ function DataService.start()
 	Players.PlayerRemoving:Connect(DataService.close)
 
 	game:BindToClose(function()
-		local pending = 0
 		for player in sessions do
-			pending += 1
-			task.spawn(function()
-				DataService.close(player)
-				pending -= 1
-			end)
+			task.spawn(DataService.close, player)
 		end
+		-- A session goes once its last write ends, including one PlayerRemoving had already started.
 		local deadline = os.clock() + 25
-		while pending > 0 and os.clock() < deadline do
+		while next(sessions) ~= nil and os.clock() < deadline do
 			task.wait(0.1)
 		end
 	end)

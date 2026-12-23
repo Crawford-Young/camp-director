@@ -1,6 +1,6 @@
 --!strict
 -- Server entry: builds the world, then for each joining player loads their profile, checks their
--- game passes and joins them to the camp (the first player directs it, later ones visit). Game rules
+-- game passes and joins them to the camp (the first one ready directs it, the rest are staff). Game rules
 -- live in ReplicatedStorage.Shared.
 
 local Players = game:GetService("Players")

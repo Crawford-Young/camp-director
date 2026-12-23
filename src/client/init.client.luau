@@ -116,12 +116,6 @@ local function isDirector(): boolean
 	return player:GetAttribute("Role") == "director"
 end
 
--- What a Cash Pack is worth: minutes of the camp's income for its director, of their own camp's for staff.
-local function packAmount(): number
-	local income = if isDirector() then number(CampState, "IncomePerMinute") else number(player, "OwnIncome")
-	return Economy.cashPackAmount(config, income)
-end
-
 local function starText(stars: number): string
 	local full = math.floor(stars)
 	local half = stars - full >= 0.5
@@ -270,6 +264,7 @@ local function ownedActivities(): { [string]: boolean }
 	local owned = {}
 	local raw = CampState:GetAttribute("Activities")
 	if type(raw) == "string" then
+		-- Studio's test players have negative ids.
 		for id in string.gmatch(raw, "[^,]+") do
 			owned[id] = true
 		end
@@ -282,7 +277,7 @@ local function cabinLevels(): { number }
 	local levels = {}
 	local raw = CampState:GetAttribute("CabinLevels")
 	if type(raw) == "string" then
-		for level in string.gmatch(raw, "%d+") do
+		for level in string.gmatch(raw, "-?%d+") do
 			table.insert(levels, tonumber(level) :: number)
 		end
 	end
@@ -298,6 +293,7 @@ local function ownedOutfits(): { [string]: boolean }
 	local owned = {}
 	local raw = CampState:GetAttribute("Outfits")
 	if type(raw) == "string" then
+		-- Studio's test players have negative ids.
 		for id in string.gmatch(raw, "[^,]+") do
 			owned[id] = true
 		end
@@ -482,7 +478,7 @@ local function addOwnRows(add: Add)
 	end
 	local pack = Products.developerProducts.cashPack
 	if Products.isEnabled(pack) then
-		packButton = add(`Cash Pack: {Format.cash(packAmount())}`, ROBUX_BLUE, function()
+		packButton = add(`Cash Pack: {Format.cash(number(player, "CashPack"))}`, ROBUX_BLUE, function()
 			MarketplaceService:PromptProductPurchase(player, pack)
 		end)
 	end
@@ -674,7 +670,8 @@ local function refreshTeam()
 
 	local names = {}
 	local raw = CampState:GetAttribute("Staff")
-	for id in string.gmatch(if type(raw) == "string" then raw else "", "%d+") do
+	-- Studio's test players have negative ids.
+	for id in string.gmatch(if type(raw) == "string" then raw else "", "-?%d+") do
 		local member = Players:GetPlayerByUserId(tonumber(id) :: number)
 		if member then
 			table.insert(names, member.DisplayName)
@@ -826,7 +823,7 @@ while true do
 		warn(`[CampHud] refresh failed: {err}`)
 	end
 	if packButton and packButton.Parent then
-		packButton.Text = `Cash Pack: {Format.cash(packAmount())}`
+		packButton.Text = `Cash Pack: {Format.cash(number(player, "CashPack"))}`
 	end
 	task.wait(0.5)
 end

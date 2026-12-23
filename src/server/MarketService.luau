@@ -8,7 +8,6 @@ local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
-local Economy = require(Shared:WaitForChild("Economy") :: ModuleScript)
 local Format = require(Shared:WaitForChild("Format") :: ModuleScript)
 local Outfits = require(Shared:WaitForChild("Outfits") :: ModuleScript)
 local PassCheck = require(Shared:WaitForChild("PassCheck") :: ModuleScript)
@@ -82,7 +81,7 @@ local function processReceipt(receipt: { [string]: any }): Enum.ProductPurchaseD
 	inFlight[purchaseId] = true
 	local amount = 0
 	local ok, saved = pcall(function()
-		amount = Economy.cashPackAmount(Economy.DEFAULT, CampService.incomePerMinute(player))
+		amount = CampService.cashPackAmount(player)
 		return DataService.saveWith(player, function(profile)
 			profile.cash += amount
 			profile.receipts = ReceiptLedger.record(profile.receipts, purchaseId)
