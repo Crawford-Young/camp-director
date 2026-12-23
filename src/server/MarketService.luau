@@ -19,7 +19,7 @@ local DataService = require(script.Parent:WaitForChild("DataService") :: ModuleS
 
 local PASS_ATTRIBUTES: { [string]: string } = Products.passAttributes
 local WARN_AT = 3 -- failed checks of one pass before a warning
-local CONFIRM_ANSWERS = 8 -- "not owned" answers before a purchase isn't believed: 2 minutes of asking (PassCheck.delay)
+local SLOW_ANSWERS = 8 -- "not owned" answers before the buyer is told it isn't confirmed: 2 minutes (PassCheck.delay)
 
 local MarketService = {}
 
@@ -64,7 +64,7 @@ end
 
 -- Gives the pass `key` to a player whose purchase prompt closed as bought, once Roblox says they own it. The prompt's
 -- own word isn't enough: it may come from their client. Roblox can take a moment to know, so "not owned" is asked again
--- for a while. Yields.
+-- until they leave, a minute apart at most. Yields.
 local function confirmPass(player: Player, key: string, passId: number)
 	local pending = confirming[player] or {}
 	if pending[key] then
@@ -77,18 +77,20 @@ local function confirmPass(player: Player, key: string, passId: number)
 		ask = function(): boolean
 			if not MarketplaceService:UserOwnsGamePassAsync(player.UserId, passId) then
 				denied += 1
+				if denied == SLOW_ANSWERS then
+					CampService.notify(
+						player,
+						"Roblox hasn't confirmed that purchase yet. It starts working once it does"
+					)
+				end
 				error("not owned yet")
 			end
 			return true
 		end,
 		wanted = function(): boolean
-			return player.Parent ~= nil and denied < CONFIRM_ANSWERS
+			return player.Parent ~= nil
 		end,
-		wait = function(seconds: number)
-			if denied < CONFIRM_ANSWERS then
-				task.wait(seconds)
-			end
-		end,
+		wait = task.wait,
 		failed = function(failures: number, message: string)
 			if failures == 1 then
 				CampService.notify(player, "Roblox is confirming your purchase: it starts working in a moment")
@@ -101,10 +103,7 @@ local function confirmPass(player: Player, key: string, passId: number)
 	if next(pending) == nil then
 		confirming[player] = nil
 	end
-	if player.Parent == nil then
-		return
-	elseif not owns then
-		CampService.notify(player, "Roblox hasn't confirmed that purchase. If you bought it, it works when you rejoin")
+	if not owns or player.Parent == nil then
 		return
 	end
 	player:SetAttribute(PASS_ATTRIBUTES[key], true)

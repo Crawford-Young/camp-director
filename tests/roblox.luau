@@ -136,6 +136,7 @@ function Roblox.new(seed: number, store: { [string]: any }?, swaps: { [string]: 
 		-- Pass ids a player owns, by user id.
 		passes = {} :: { [number]: { [number]: boolean } },
 		passesDown = false, -- asking who owns a pass errors
+		passAsks = {} :: { [number]: number }, -- how often the server asked, by user
 	}
 
 	-- The task scheduler ------------------------------------------------------------------------
@@ -471,6 +472,7 @@ function Roblox.new(seed: number, store: { [string]: any }?, swaps: { [string]: 
 	end
 
 	function METHODS:UserOwnsGamePassAsync(userId: number, passId: number): boolean
+		world.passAsks[userId] = (world.passAsks[userId] or 0) + 1
 		task.wait(0.2)
 		assert(not world.passesDown, "the pass service is down")
 		return (world.passes[userId] or {})[passId] == true

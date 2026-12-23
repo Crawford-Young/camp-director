@@ -17,9 +17,13 @@ local ANN, BEN = 11, 22
 local CASH2X = Products.gamePasses.cash2x
 local RICH = 1e9
 
--- A server with Ann directing a rich camp of the first season and Ben on her staff.
-local function open(): any
+-- A server with Ann directing a rich camp and Ben on her staff. `with` replaces fields of her save; without it the camp
+-- is in its first season.
+local function open(with: { [string]: any }?): any
 	local profile = SaveData.default(RICH, 1)
+	for field, value in with or {} do
+		profile[field] = value
+	end
 	local world = Roblox.new(1, { [`player_{ANN}`] = profile })
 	world.start()
 	while not world.ReplicatedStorage:FindFirstChild("OutfitPreviews") do
@@ -38,8 +42,9 @@ local function open(): any
 			world.step(FRAME)
 		end
 	end
-	-- All the camp shows for what its director owns.
+	-- All the camp shows for what its director owns, once it has caught up (twice a second).
 	function here.owned(): string
+		here.run(1)
 		local list = {}
 		for _, name in { "Activities", "CabinLevels", "Counselors", "Outfit", "Outfits", "Rebirths" } do
 			table.insert(list, `{name}={here.state:GetAttribute(name)}`)
@@ -67,7 +72,8 @@ describe("a game pass a client says it bought", function()
 	end
 
 	it("isn't given to a player who doesn't own it, however often they say so", function()
-		local liar = join()
+		local liar, id = join()
+		local asked = world.passAsks[id]
 		for _ = 1, 20 do
 			world.passPrompt(at.ann, CASH2X, true) -- the director
 			world.passPrompt(liar, CASH2X, true)
@@ -78,6 +84,8 @@ describe("a game pass a client says it bought", function()
 		expect(liar:GetAttribute("Cash2x")).toBe(false)
 		expect(at.state:GetAttribute("Multiplier")).toBe(1)
 		expect(heard(liar, "hasn't confirmed")).toBe(true)
+		-- Twenty claims are one question, asked again with growing waits.
+		expect(world.passAsks[id] - asked <= 10).toBe(true)
 	end)
 
 	it("is given at once to a player who does own it now", function()
@@ -99,6 +107,16 @@ describe("a game pass a client says it bought", function()
 		at.run(70)
 		expect(buyer:GetAttribute("Cash2x")).toBe(true)
 		expect(heard(buyer, "hasn't confirmed")).toBe(false)
+	end)
+
+	it("is given even when Roblox takes ten minutes to know", function()
+		local buyer, id = join()
+		world.passPrompt(buyer, CASH2X, true)
+		at.run(600)
+		expect(buyer:GetAttribute("Cash2x")).toBe(false)
+		world.passes[id] = { [CASH2X] = true }
+		at.run(61)
+		expect(buyer:GetAttribute("Cash2x")).toBe(true)
 	end)
 
 	it("is given once Roblox answers again after minutes of errors", function()
@@ -125,11 +143,14 @@ describe("a game pass a client says it bought", function()
 	end)
 
 	it("stops being asked about once the player has left", function()
-		local player = join()
+		local player, id = join()
 		world.passPrompt(player, CASH2X, true)
-		at.run(1)
+		at.run(1.5)
 		world.leave(player)
+		local asked = world.passAsks[id]
+		world.passes[id] = { [CASH2X] = true }
 		at.run(130)
+		expect(world.passAsks[id]).toBe(asked)
 		expect(player:GetAttribute("Cash2x")).toBe(false)
 		expect(world.errors).toEqual({})
 	end)
@@ -158,12 +179,14 @@ local NONSENSE = {
 	true,
 	false,
 }
+-- Not "shoes" and "rebirth", which take no value, so there is nothing to get wrong in them.
 local KINDS =
-	{ "cabin", "upgrade", "counselor", "activity", "outfit", "wear", "rebirths", "cash", "", 1, 0 / 0, {}, true }
+	{ "cabin", "upgrade", "counselor", "activity", "outfit", "wear", "staffSpend", "cash", "", 1, 0 / 0, {}, true }
 
 describe("what a client asks the server to buy", function()
 	it("gets nothing for nonsense, from a director who could pay for anything", function()
-		local at = open()
+		-- The second season: the camp's next cabin and its lodge's next level are for sale.
+		local at = open({ rebirths = 1 })
 		local before = at.owned()
 		local function ask(...)
 			at.world.ask(at.ann, ...)
@@ -172,8 +195,10 @@ describe("what a client asks the server to buy", function()
 		for _, kind in KINDS do
 			ask(kind)
 			for _, value in NONSENSE do
-				ask(kind, value)
-				ask(kind, value, value)
+				if kind ~= "staffSpend" or type(value) ~= "boolean" then
+					ask(kind, value)
+					ask(kind, value, value)
+				end
 			end
 		end
 		for _, value in NONSENSE do
@@ -182,8 +207,14 @@ describe("what a client asks the server to buy", function()
 		end
 		ask()
 		expect(at.owned()).toBe(before)
+		expect(at.state:GetAttribute("StaffCanSpend")).toBe(false)
 		expect(at.world.errors).toEqual({})
 		expect(at.state:GetAttribute("Cash") >= RICH).toBe(true)
+		-- The real values do buy.
+		ask("cabin", 2)
+		ask("upgrade", 1, 2)
+		at.run(1)
+		expect(at.state:GetAttribute("CabinLevels")).toBe("2,1")
 	end)
 
 	it("gets staff nothing of the camp's while the director hasn't said they may", function()
@@ -211,6 +242,49 @@ describe("what a client asks the server to buy", function()
 			end
 		end
 		expect(at.owned() ~= before).toBe(true)
+	end)
+
+	it("keeps the season and the outfits the director's, also when staff may spend", function()
+		-- Everything the first season asks for is built, so the next one could start.
+		local at = open({ activities = { "messHall", "campfire", "hammocks" } })
+		local function ask(player: any, ...)
+			at.world.ask(player, ...)
+			at.world.step(FRAME)
+		end
+		local cash = {}
+		for _, outfit in Outfits.CATALOG do
+			if outfit.how.kind == "cash" then
+				table.insert(cash, outfit.id)
+			end
+		end
+		ask(at.ann, "outfit", cash[1]) -- so there is one to change back from, and one still for sale
+		expect(at.state:GetAttribute("Outfit")).toBe(cash[1])
+		ask(at.ann, "staffSpend", true)
+		ask(at.ben, "counselor", 1)
+		at.run(1)
+		expect(at.state:GetAttribute("Counselors")).toBe(1)
+
+		local before = at.owned()
+		for _, outfit in Outfits.CATALOG do
+			ask(at.ben, "outfit", outfit.id)
+			ask(at.ben, "wear", outfit.id)
+		end
+		ask(at.ben, "staffSpend", false)
+		ask(at.ben, "rebirth")
+		local pad
+		for _, found in at.world.workspace.Camp:GetDescendants() do
+			if found.ClassName == "ProximityPrompt" and found.ActionText == "Start (resets camp)" then
+				pad = found
+			end
+		end
+		at.world.press(at.ben, pad)
+		at.world.step(FRAME)
+		expect(at.owned()).toBe(before)
+		expect(at.state:GetAttribute("StaffCanSpend")).toBe(true)
+
+		ask(at.ann, "rebirth")
+		at.run(1)
+		expect(at.state:GetAttribute("Rebirths")).toBe(1)
 	end)
 
 	it("sells one thing for a burst of asks in the same moment", function()
@@ -251,6 +325,11 @@ describe("a bunk", function()
 		end
 		at.world.press(at.ben, bunk)
 		expect(bunk.ActionText).toBe("Get up")
+		local cat = at.world.join("Cat", 33)
+		at.run(2)
+		at.world.leave(cat)
+		at.run(1)
+		expect(bunk.ActionText).toBe("Get up") -- someone else leaving doesn't get Ben up
 		at.world.leave(at.ben)
 		at.run(1)
 		expect(bunk.ActionText).toBe("Lie down")
