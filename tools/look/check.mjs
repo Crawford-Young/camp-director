@@ -170,9 +170,19 @@ export async function check(browser, scene, view, size) {
 
 	partsRight();
 	await looksRight();
-	groundRight();
+	const lit = groundRight();
+	if (lit) await groundLooksRight(lit);
 	await labelsRight();
 	return { wrong, say };
+
+	// The colour most of the pixels in an area have, black aside, and all of them, when all there is to see is thing `n`.
+	async function seen(n, instance, area, light = 1) {
+		const all = each(await ask((a) => look.alone(...a), [n, instance, area, light]), (...rgb) => rgb.slice(0, 3));
+		const tally = new Map();
+		for (const rgb of all) if (rgb.some((v) => v > 0)) tally.set(`${rgb}`, (tally.get(`${rgb}`) ?? 0) + 1);
+		const [most] = [...tally].sort((a, b) => b[1] - a[1])[0] ?? ["0,0,0"];
+		return { most: most.split(",").map(Number), all };
+	}
 
 	// Every part and camper once, no more and no fewer: its box, colour, see-through share and whether it shows.
 	function partsRight() {
@@ -217,6 +227,9 @@ export async function check(browser, scene, view, size) {
 			if (part.shape !== "Ball" && !isLump(part)) turnRight(part, mine.points);
 		}
 		const extra = [...drawn.values()].flat().length;
+		const known = ["the ground", "water", "a waterfall"];
+		for (const thing of things.filter((t) => !t.instances && !t.label && !known.includes(t.what)))
+			wrong.push(`something is drawn that the server never made: ${thing.what ?? "it has no name"}`);
 		if (extra > 0) wrong.push(`${extra} parts are drawn that the server never made, or not as it made them`);
 		say.push(`parts right: ${Object.entries(count).map(([kind, n]) => `${n} ${kind}`).join(", ")}`);
 	}
@@ -253,12 +266,8 @@ export async function check(browser, scene, view, size) {
 			const off = part.size[across[0]] / 2 + part.size[across[1]] * perStud(1, size[1]) / 40;
 			await aim({ from: plus(part.cframe.slice(0, 3), axes(part.cframe)[across[0]], off), to: part.cframe.slice(0, 3) });
 			const square = [size[0] - 40, size[1] - 40, 80, 80];
-			const seen = each(await ask((a) => look.alone(...a), [n, instance, square]), (...rgb) => rgb.slice(0, 3));
-			const tally = new Map();
-			for (const [r, g, b] of seen) if (r + g + b > 0) tally.set(`${r},${g},${b}`, (tally.get(`${r},${g},${b}`) ?? 0) + 1);
-			const [most] = [...tally].sort((a, b) => b[1] - a[1])[0] ?? ["0,0,0"];
-			const is = most.split(",").map(Number);
-			const lines = seen.filter((p) => alike(p, is.map((v) => v * 0.55), 2)).length / seen.length;
+			const { most: is, all } = await seen(n, instance, square);
+			const lines = all.filter((p) => alike(p, is.map((v) => v * 0.55), 2)).length / all.length;
 			if (part.color && !isLump(part) && !alike(is, part.color.map((v) => v * (1 - part.transparency)), 2))
 				wrong.push(`${part.path} looks ${is}, not ${part.color} seen through ${part.transparency}`);
 			if (lines > 0.1 !== !!(part.mesh || part.figure))
@@ -317,6 +326,31 @@ export async function check(browser, scene, view, size) {
 		if (!alike(water.color.map(toScreen), t.waterColor, 1) || Math.abs(water.opacity - 1 + t.waterTransparency) > 0.001)
 			wrong.push(`the water is rgb ${show(water.color.map(toScreen))}, opacity ${water.opacity}`);
 		if (wrong.length === before) say.push(`ground right over ${nx * nz} columns, water over ${should.length}`);
+		return { land, water };
+	}
+
+	// The ground and water on the canvas, from over a column of each kind that has only its own kind round it.
+	async function groundLooksRight({ land, water }) {
+		const { x0, z0, nx, nz, voxel, ...t } = scene.terrain;
+		const middle = [size[0] - 4, size[1] - 4, 8, 8];
+		const kinds = new Map();
+		const inside = (c, same) =>
+			c >= nz && c < (nx - 1) * nz && c % nz > 0 && c % nz < nz - 1 &&
+			[-1, 0, 1].every((i) => [-1, 0, 1].every((k) => same(c + i * nz + k)));
+		t.materials.forEach((name, c) => {
+			if (!kinds.has(name) && inside(c, (o) => t.materials[o] === name))
+				kinds.set(name, [land, c, t.ground[c], t.colours[name]]);
+		});
+		const clear = t.waterColor.map((v) => v * (1 - t.waterTransparency));
+		const wet = t.water.findIndex((y, c) => y !== false && inside(c, (o) => t.water[o] === y));
+		if (wet >= 0) kinds.set("water", [water, wet, t.water[wet], clear]);
+		for (const [name, [thing, c, y, want]] of kinds) {
+			const to = [x0 + (Math.floor(c / nz) + 0.5) * voxel, y, z0 + ((c % nz) + 0.5) * voxel];
+			await aim({ from: plus(to, [0, 40, 0.1]), to });
+			const { most } = await seen(thing.n, null, middle);
+			if (!alike(most, want, 3)) wrong.push(`${name} at ${show(to)} looks ${most}, not ${show(want)}`);
+		}
+		say.push(`and from above it looks right: ${[...kinds.keys()].join(", ")}`);
 	}
 
 	// How a label's words look against the same words drawn here. `middle` is the pixel its box is about.
@@ -326,7 +360,8 @@ export async function check(browser, scene, view, size) {
 		const area = [...start.map((v) => v * SHARP), width, height];
 		const at = [(middle[0] - w / 2 - start[0]) * SHARP, (middle[1] - h / 2 - start[1]) * SHARP, w, h];
 		const should = each(await ask(written, { label, box: at, width, height, SHARP }), (r, g, b, a) => a > 160);
-		const inked = async (light, wall, [cr, cg, cb] = label.color) =>
+		const [cr, cg, cb] = label.color;
+		const inked = async (light, wall) =>
 			each(
 				await ask((a) => look.alone(...a), [n, null, area, light, wall]),
 				(r, g, b) => Math.abs(r - cr) <= 90 && Math.abs(g - cg) <= 90 && Math.abs(b - cb) <= 90,
@@ -400,7 +435,9 @@ export async function check(browser, scene, view, size) {
 			const [wide, high] = [w * s.pixelsPerStud, h * s.pixelsPerStud];
 			const inked = await wordsRight(name, drawn.n, s, [size[0] / 2, size[1] / 2], wide, high);
 			const dark = s.color.map((v) => toScreen(toLight(v) * (1 - s.lightInfluence)));
-			if (!(await inked(0, false, dark)).includes(true)) wrong.push(`${name} isn't rgb ${show(dark)} in the dark`);
+			const { most } = await seen(drawn.n, null, [0, 0, size[0] * SHARP, size[1] * SHARP], 0);
+			if (!alike(most, dark, 3)) wrong.push(`${name} is rgb ${most} in the dark, not ${show(dark)}`);
+			if ((await inked(1, true)).includes(true)) wrong.push(`${name} shows through what is in front of it`);
 		}
 		say.push(`${shown} of ${all.length} labels are in range of the view, and they are the ones shown`);
 		say.push(`${billboards.length} floating labels (${near} from the view) and ${surfaces.length} signs read right`);

@@ -686,6 +686,7 @@ window.look = {
 		else go(from);
 		draw();
 		stamp();
+		return { from: camera.position.toArray(), along: camera.getWorldDirection(near).toArray() };
 	},
 	set(id, on) {
 		$(id).checked = on;

@@ -29,9 +29,10 @@ function fail(message) {
 }
 
 // "3 21.5 full" → its scene.
-function chosen([season, hour, full]) {
+function chosen([season, hour, full, ...more]) {
 	const [s, h] = [Number(season), Number(hour)];
 	if (!Number.isInteger(s) || s < 1 || !(h >= 0 && h < 24)) fail(`not a season and an hour: ${season} ${hour}`);
+	if (more.length > 0) fail(`too many words: ${more.join(" ")}`);
 	if (full && full !== "full") fail(`the third word can only be "full", not ${full}`);
 	const known = SCENES.find((c) => c.season === s && c.hour === h && c.full === !!full);
 	const name = `season${s}-${h}${full ? "-full" : ""}`;
@@ -45,7 +46,7 @@ function changed(paths) {
 		...paths.map((path) => {
 			const about = statSync(path);
 			if (!about.isDirectory()) return about.mtimeMs;
-			return changed(readdirSync(path).filter((f) => f !== "node_modules").map((f) => `${path}/${f}`));
+			return Math.max(about.mtimeMs, changed(readdirSync(path).map((f) => `${path}/${f}`))); // its own: a file gone
 		}),
 	);
 }
@@ -54,7 +55,7 @@ function changed(paths) {
 function exported(scene) {
 	const file = `${DATA}${scene.name}.json`;
 	const from = ["src", "tests/roblox.luau"].map((f) => ROOT + f);
-	const readers = readdirSync(HERE).filter((f) => f.endsWith(".luau")).map((f) => HERE + f);
+	const readers = readdirSync(HERE).filter((f) => f.endsWith(".luau") || f === "look.mjs").map((f) => HERE + f);
 	const read = () => ({ ...scene, ...JSON.parse(readFileSync(file, "utf8")) });
 	if (existsSync(file) && statSync(file).mtimeMs > changed([...from, ...readers])) return Promise.resolve(read());
 	const args = ["run", "tools/look/export", String(scene.season), String(scene.hour), String(scene.full), file];
@@ -128,7 +129,11 @@ async function all(words) {
 	await browse(file, async (page) => {
 		for (const [id, scene] of data.entries()) {
 			for (const view of scene.views) {
-				await page.evaluate(([i, name]) => look.shoot(i, name), [id, view.name]);
+				const camera = await page.evaluate(([i, name]) => look.shoot(i, name), [id, view.name]);
+				const far = Math.hypot(...view.to.map((v, i) => v - view.from[i]));
+				const off = view.to.map((v, i) => camera.from[i] + camera.along[i] * far - v);
+				const moved = view.from.map((v, i) => camera.from[i] - v);
+				if (Math.hypot(...off, ...moved) > 0.01) wrong.push(`${scene.name}: ${view.name} is taken from elsewhere`);
 				await shoot(page, `${OUT}${scene.name}-${view.name}.png`);
 			}
 			await resize(page, CHECKED);
