@@ -644,25 +644,9 @@ local function waterfront(site: Site, parent: Instance)
 		end
 	end
 	if site.id == "waterslide" then
-		local pts, half, wall = Waterfront.CHUTE.points, Waterfront.CHUTE.width / 2, Waterfront.CHUTE.wall
-		for i = 2, #pts do
-			local a, b =
-				Vector3.new(pts[i - 1].x, pts[i - 1].y, pts[i - 1].z), Vector3.new(pts[i].x, pts[i].y, pts[i].z)
-			local floor = bar(parent, "Chute", a, b, 2 * half, 0.5, SLIDE, Enum.Material.SmoothPlastic, true)
-			for _, side in { -1, 1 } do
-				local offset = floor.CFrame.RightVector * side * half + Vector3.new(0, wall / 2, 0)
-				bar(parent, "ChuteWall", a + offset, b + offset, 0.4, wall, SLIDE, Enum.Material.SmoothPlastic, true)
-			end
-			if i < #pts then
-				block(
-					parent,
-					"ChuteTurn",
-					Vector3.new(2 * half, 0.5, 2 * half),
-					CFrame.new(b),
-					SLIDE,
-					Enum.Material.SmoothPlastic
-				)
-			end
+		for _, q in Waterfront.CHUTE.bars do
+			local a, b = Vector3.new(q.a.x, q.a.y, q.a.z), Vector3.new(q.b.x, q.b.y, q.b.z)
+			bar(parent, q.name, a, b, q.width, q.height, SLIDE, Enum.Material.SmoothPlastic, true)
 		end
 	end
 	CampBuilder.label(site.name, labelled :: BasePart, 5)

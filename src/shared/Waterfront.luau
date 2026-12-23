@@ -2,7 +2,7 @@
 -- The waterfront's layout in world studs: the H-dock with its crib, low dive, ladders, lifeguard chair, swim raft and
 -- canoe rack; the three-level high dive; the water blob and its launch tower; the waterslide's tower and chute.
 -- Every piece is axis-aligned boxes sized for a 5.5-stud camper, climbed by Scale's stairs or ladders. CampBuilder
--- turns PARTS into parts and CHUTE into the slide; the spec holds the layout to the lake, the paths and Scale.
+-- turns PARTS and CHUTE's bars into parts; the spec holds the layout to the lake, the paths and Scale.
 
 local Heightmap = require("./Heightmap")
 local Scale = require("./Scale")
@@ -38,6 +38,8 @@ export type Flight = {
 -- Where a diver, a launched blob rider or a slider hits the water.
 export type Entry = { name: string, x: number, z: number }
 export type Point3 = { x: number, y: number, z: number }
+-- A straight piece of the chute: a box `width` across and `height` thick round the line from a to b.
+export type Bar = { name: "Chute" | "ChuteWall", a: Point3, b: Point3, width: number, height: number }
 
 local Waterfront = {}
 
@@ -299,10 +301,13 @@ end
 -- The waterslide --------------------------------------------------------------------------------------------------
 -- A tower on the south shore climbed by a switchback (an odd number of flights so the top lands at the north end),
 -- a platform 36 over the water, and an 8-wide walled chute: west along the shore, north, then east to its exit 2 over
--- deep water.
+-- deep water. Its two turns are level, so one leg's floor meets the next without a step.
 
 local START = W + 36
+local CHUTE_HALF, CHUTE_WALL = 4, 2
+local CHUTE_FLOOR, CHUTE_WALL_WIDTH = 0.5, 0.4
 local chute: { Point3 } = {}
+local bars: { Bar } = {}
 
 do
 	local s, p = "waterslide", "slide_tower"
@@ -342,57 +347,106 @@ do
 
 	local zc = north + Scale.LANDING_DEPTH / 2
 	local plan = { { x = x0, z = zc }, { x = -158, z = zc }, { x = -158, z = -105 }, { x = -130, z = -105 } }
-	local total = 0
+	-- How far along the plan each corner is; all of the fall happens between the turns' level squares.
+	local at = { 0 }
 	for i = 2, #plan do
-		total += math.abs(plan[i].x - plan[i - 1].x) + math.abs(plan[i].z - plan[i - 1].z)
+		at[i] = at[i - 1] + math.abs(plan[i].x - plan[i - 1].x) + math.abs(plan[i].z - plan[i - 1].z)
 	end
-	local run = 0
-	for i, q in plan do
-		if i > 1 then
-			run += math.abs(q.x - plan[i - 1].x) + math.abs(q.z - plan[i - 1].z)
+	local total = at[#plan]
+	local function sloped(d: number): number
+		local run = d
+		for i = 2, #plan - 1 do
+			run -= math.clamp(d - (at[i] - CHUTE_HALF), 0, 2 * CHUTE_HALF)
 		end
-		table.insert(chute, table.freeze({ x = q.x, y = START - (START - (W + 2)) * run / total, z = q.z }))
+		return run
+	end
+	-- The point `d` along leg i's plan, counted from the slide's start.
+	local function along(i: number, d: number): Point3
+		local a, b = plan[i], plan[i + 1]
+		local u = (d - at[i]) / (at[i + 1] - at[i])
+		return table.freeze({
+			x = a.x + (b.x - a.x) * u,
+			y = START - (START - (W + 2)) * sloped(d) / sloped(total),
+			z = a.z + (b.z - a.z) * u,
+		})
+	end
+	local function bar(name: "Chute" | "ChuteWall", a: Point3, b: Point3, width: number, height: number)
+		table.insert(bars, table.freeze({ name = name, a = a, b = b, width = width, height = height }))
+	end
+	-- A wall on the floor from a to b, (ox, oz) to its side.
+	local function wall(a: Point3, b: Point3, ox: number, oz: number)
+		local up = CHUTE_WALL / 2
+		bar(
+			"ChuteWall",
+			table.freeze({ x = a.x + ox, y = a.y + up, z = a.z + oz }),
+			table.freeze({ x = b.x + ox, y = b.y + up, z = b.z + oz }),
+			CHUTE_WALL_WIDTH,
+			CHUTE_WALL
+		)
+	end
+	for i = 1, #plan - 1 do
+		local first, last = i == 1, i == #plan - 1
+		local a = along(i, at[i] + (if first then 0 else CHUTE_HALF))
+		local b = along(i, at[i + 1] - (if last then 0 else CHUTE_HALF))
+		-- the leg's direction, times half the chute
+		local hx, hz = math.sign(b.x - a.x) * CHUTE_HALF, math.sign(b.z - a.z) * CHUTE_HALF
+		table.insert(chute, a)
+		table.insert(chute, b)
+		bar("Chute", a, b, 2 * CHUTE_HALF, CHUTE_FLOOR)
+		wall(a, b, -hz, hx)
+		wall(a, b, hz, -hx)
+		if not last then
+			-- The turn: walled ahead and on the side away from the next leg.
+			local corner = along(i, at[i + 1])
+			table.insert(chute, corner)
+			local far = table.freeze({ x = corner.x + hx, y = corner.y, z = corner.z + hz })
+			bar("Chute", b, far, 2 * CHUTE_HALF, CHUTE_FLOOR)
+			local next = plan[i + 2]
+			local nx, nz = math.sign(next.x - corner.x) * CHUTE_HALF, math.sign(next.z - corner.z) * CHUTE_HALF
+			wall(b, far, -nx, -nz)
+			local past = 1 + CHUTE_WALL_WIDTH / 2 / CHUTE_HALF -- as far as the other wall's outer face
+			wall(
+				table.freeze({ x = corner.x - nx * past, y = corner.y, z = corner.z - nz * past }),
+				table.freeze({ x = corner.x + nx, y = corner.y, z = corner.z + nz }),
+				hx,
+				hz
+			)
+		end
 	end
 	-- Each leg's plan, grown by half the chute at its turns; a post under the chute every 14 studs.
-	local half = 4
-	for i = 2, #chute do
-		local a, b = chute[i - 1], chute[i]
+	for i = 1, #plan - 1 do
+		local a, b = plan[i], plan[i + 1]
 		add(
 			s,
 			"slide_chute",
 			"Chute",
-			math.min(a.x, b.x) - half,
-			math.max(a.x, b.x) + half,
-			math.min(a.z, b.z) - half,
-			math.max(a.z, b.z) + half,
-			b.y,
-			a.y,
+			math.min(a.x, b.x) - CHUTE_HALF,
+			math.max(a.x, b.x) + CHUTE_HALF,
+			math.min(a.z, b.z) - CHUTE_HALF,
+			math.max(a.z, b.z) + CHUTE_HALF,
+			along(i, at[i + 1]).y,
+			along(i, at[i]).y,
 			{ solid = false }
 		)
 	end
-	local d = 0
-	for i = 2, #chute do
-		local a, b = chute[i - 1], chute[i]
-		local len = math.abs(b.x - a.x) + math.abs(b.z - a.z)
-		local t = 10
-		while t < len and d + t < total - 8 do
-			local x, z = a.x + (b.x - a.x) * t / len, a.z + (b.z - a.z) * t / len
-			local y = a.y + (b.y - a.y) * t / len
+	for i = 1, #plan - 1 do
+		local d = at[i] + 10
+		while d < math.min(at[i + 1], total - 8) do
+			local q = along(i, d)
 			add(
 				s,
 				"slide_chute",
 				"ChutePost",
-				x - 0.5,
-				x + 0.5,
-				z - 0.5,
-				z + 0.5,
-				Heightmap.height(x, z) - 1,
-				y - 0.5,
+				q.x - 0.5,
+				q.x + 0.5,
+				q.z - 0.5,
+				q.z + 0.5,
+				Heightmap.height(q.x, q.z) - 1,
+				q.y - 0.5,
 				{ base = true }
 			)
-			t += 14
+			d += 14
 		end
-		d += len
 	end
 	local exit = chute[#chute]
 	table.insert(entries, table.freeze({ name = "slide exit", x = exit.x + 7, z = exit.z }))
@@ -401,7 +455,8 @@ end
 Waterfront.PARTS = table.freeze(parts)
 Waterfront.FLIGHTS = table.freeze(flights)
 Waterfront.ENTRIES = table.freeze(entries)
-Waterfront.CHUTE = table.freeze({ points = table.freeze(chute), width = 8, wall = 2 })
+-- The line a rider follows, start to exit, and the boxes the chute is built from.
+Waterfront.CHUTE = table.freeze({ points = table.freeze(chute), bars = table.freeze(bars), width = 2 * CHUTE_HALF })
 
 -- The site's footprint: the bounding box of its parts but rails, ladders, the raft and the canoe rack, as centre and size.
 function Waterfront.footprint(site: string): (number, number, number, number)
