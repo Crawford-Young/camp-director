@@ -407,6 +407,20 @@ local function entranceStyle(role: Entrance.Role): (Color3, Enum.Material)
 		return CORNER, Enum.Material.Wood
 	elseif role == "wall" then
 		return WALL, Enum.Material.Wood
+	elseif role == "wood" then
+		return WOOD, Enum.Material.Wood
+	elseif role == "rock" then
+		return STONE, Enum.Material.Rock
+	elseif role == "mulch" then
+		return Color3.fromRGB(112, 84, 58), Enum.Material.Ground
+	elseif role == "shrub" then
+		return Color3.fromRGB(64, 112, 56), Enum.Material.Grass
+	elseif role == "pad" then
+		return DROP_OFF_PAD, Enum.Material.Concrete
+	elseif role == "paint" then
+		return PAINT, Enum.Material.SmoothPlastic
+	elseif role == "amber" then
+		return AMBER, Enum.Material.SmoothPlastic
 	end
 	return IRON, Enum.Material.Metal
 end
@@ -442,7 +456,29 @@ local function placeEntrancePiece(parent: Instance, p: Entrance.Piece, origin: C
 		w.Parent = parent
 		return w :: any
 	end
-	return block(parent, p.name, Vector3.new(p.sx, p.sy, p.sz), cf, color, material)
+	if p.kind == "box" and p.from and p.to then -- a rail, which slopes along its own length
+		local a, b = Vector3.new(p.from.x, p.from.y, p.from.z), Vector3.new(p.to.x, p.to.y, p.to.z)
+		return bar(parent, p.name, origin * a, origin * b, p.sx, p.sy, color, material, p.collide)
+	end
+	return CampBuilder.part({
+		size = Vector3.new(p.sx, p.sy, p.sz),
+		cframe = cf,
+		color = color,
+		material = material,
+		shape = if p.kind == "cylinder"
+			then Enum.PartType.Cylinder
+			elseif p.kind == "ball" then Enum.PartType.Ball
+			else nil,
+		collide = p.collide,
+		name = p.name,
+	}, parent)
+end
+
+-- Places pieces that are already in world coordinates.
+local function placeAll(parent: Instance, pieces: { Entrance.Piece })
+	for _, p in pieces do
+		placeEntrancePiece(parent, p, CFrame.identity)
+	end
 end
 
 local function surfaceLabel(
@@ -547,120 +583,6 @@ local function pierLantern(
 	light.Parent = bulb
 end
 
--- Split-rail west connector bridging the arch pier straight to the boundary fence post at (-29, 222).
-local function buildWestWing(parent: Instance)
-	local a, b = Entrance.WEST_WING[1], Entrance.WEST_WING[2]
-	local spans = 2
-	for k = 0, spans do
-		local t = k / spans
-		local x, z = a.x + (b.x - a.x) * t, a.z + (b.z - a.z) * t
-		local y = Heightmap.height(x, z)
-		local bottom = y - 1.5
-		local top = y + FENCE_HEIGHT + 0.2
-		block(
-			parent,
-			"WestWingPost",
-			Vector3.new(0.75, top - bottom, 0.75),
-			CFrame.new(x, (top + bottom) / 2, z),
-			WOOD,
-			Enum.Material.Wood,
-			false
-		)
-	end
-	for k = 0, spans - 1 do
-		local t0, t1 = k / spans, (k + 1) / spans
-		local x0, z0 = a.x + (b.x - a.x) * t0, a.z + (b.z - a.z) * t0
-		local x1, z1 = a.x + (b.x - a.x) * t1, a.z + (b.z - a.z) * t1
-		local y0, y1 = Heightmap.height(x0, z0), Heightmap.height(x1, z1)
-		for _, railY in { 1.3, 2.6 } do
-			bar(
-				parent,
-				"WestWingRail",
-				Vector3.new(x0, y0 + railY, z0),
-				Vector3.new(x1, y1 + railY, z1),
-				0.4,
-				0.4,
-				WOOD,
-				Enum.Material.Wood,
-				false
-			)
-		end
-	end
-end
-
--- Low stone planter ring, mulch bed, alpine boulders, and low evergreen shrubs inside the drop-off loop.
-local function buildIsland(parent: Instance)
-	local island = Instance.new("Model")
-	island.Name = "DropOffIsland"
-	local cx, cz, r = Entrance.ISLAND.x, Entrance.ISLAND.z, Entrance.ISLAND.radius
-	local y = Heightmap.height(cx, cz)
-	local sides = 12
-	for i = 0, sides - 1 do
-		local a0 = 2 * math.pi * i / sides
-		local a1 = 2 * math.pi * (i + 1) / sides
-		local p0 = Vector2.new(cx + r * math.cos(a0), cz + r * math.sin(a0))
-		local p1 = Vector2.new(cx + r * math.cos(a1), cz + r * math.sin(a1))
-		local mid = (p0 + p1) / 2
-		local my = Heightmap.height(mid.X, mid.Y)
-		local segLen = (p1 - p0).Magnitude + 0.35
-		local top = my + 1.3
-		local bottom = my - 1.5
-		local cf =
-			CFrame.lookAt(Vector3.new(mid.X, (top + bottom) / 2, mid.Y), Vector3.new(p1.X, (top + bottom) / 2, p1.Y))
-		block(island, "IslandCurb", Vector3.new(1.0, top - bottom, segLen), cf, STONE, Enum.Material.Cobblestone)
-	end
-	local mulchTop = y + 0.85
-	local mulchBottom = y - 1.4
-	CampBuilder.part({
-		size = Vector3.new(mulchTop - mulchBottom, r * 2 - 0.8, r * 2 - 0.8),
-		cframe = CFrame.new(cx, (mulchTop + mulchBottom) / 2, cz) * UPRIGHT,
-		color = Color3.fromRGB(112, 84, 58),
-		material = Enum.Material.Ground,
-		shape = Enum.PartType.Cylinder,
-		name = "IslandMulch",
-	}, island)
-	-- Natural alpine centerpiece boulder + 3 flanking rocks (no duplicate lamp beside the sculpted loop lantern).
-	block(
-		island,
-		"IslandBoulder",
-		Vector3.new(1.8, 1.5, 1.6),
-		CFrame.new(cx, mulchTop + 0.55, cz) * CFrame.Angles(0.08, 0.5, 0.05),
-		STONE,
-		Enum.Material.Rock
-	)
-	for i, off in
-		{
-			{ -0.34 * r, -0.24 * r, 1.3, 0.95, 1.15 },
-			{ 0.36 * r, 0.16 * r, 1.15, 0.85, 1.05 },
-			{ -0.14 * r, 0.36 * r, 1.05, 0.75, 0.95 },
-		}
-	do
-		local rx, rz = cx + off[1], cz + off[2]
-		local ry = mulchTop + off[4] * 0.35
-		block(
-			island,
-			`IslandRock{i}`,
-			Vector3.new(off[3], off[4], off[5]),
-			CFrame.new(rx, ry, rz) * CFrame.Angles(0, i * 0.9, 0),
-			STONE,
-			Enum.Material.Rock
-		)
-	end
-	for i, shrub in { { 0.85, -0.75, 2.1 }, { -0.95, 0.35, 1.5 } } do
-		local d = shrub[3]
-		CampBuilder.part({
-			size = Vector3.new(d, d * 0.85, d),
-			cframe = CFrame.new(cx + shrub[1], mulchTop + d * 0.3, cz + shrub[2]),
-			color = Color3.fromRGB(64, 112, 56),
-			material = Enum.Material.Grass,
-			shape = Enum.PartType.Ball,
-			collide = false,
-			name = `IslandShrub{i}`,
-		}, island)
-	end
-	island.Parent = parent
-end
-
 -- River-stone-and-timber entrance arch, matching gatehouse booth, west wing fence, and drop-off island.
 local function entranceArch(site: Site, parent: Instance)
 	local y = Heightmap.height(site.x, site.z)
@@ -739,8 +661,11 @@ local function entranceArch(site: Site, parent: Instance)
 		)
 	end
 
-	buildWestWing(parent)
-	buildIsland(parent)
+	placeAll(parent, Entrance.westWingParts())
+	local island = Instance.new("Model")
+	island.Name = "DropOffIsland"
+	placeAll(island, Entrance.islandParts())
+	island.Parent = parent
 end
 
 -- The carved owner signboard suspended between the arch crossbeams. CampService finds Camp.Sign's OwnerLabel.
@@ -777,7 +702,7 @@ end
 
 local function parkingBay(site: Site, parent: Instance)
 	local y = Heightmap.height(site.x, site.z)
-	local top = y + 0.35
+	local top = y + Entrance.BAY_PROUD
 	local bottom = y - 1.65
 	local bay = block(
 		parent,
@@ -787,68 +712,21 @@ local function parkingBay(site: Site, parent: Instance)
 		GRAVEL,
 		Enum.Material.Pebble
 	)
-	-- Three stalls deep along z, an aisle down the west side.
-	for k = 0, 3 do
-		local z = site.z - site.d / 2 + 0.5 + (site.d - 1) * k / 3
-		block(
+	placeAll(parent, Entrance.stallParts())
+	placeAll(parent, Entrance.curbParts())
+	placeAll(parent, Entrance.bayFenceParts())
+	local signPost, boards = Entrance.baySignParts()
+	placeEntrancePiece(parent, signPost, CFrame.identity)
+	for _, b in boards do
+		woodPlaque(
 			parent,
-			"StallLine",
-			Vector3.new(site.w - 6, 0.06, 0.5),
-			CFrame.new(site.x + 3, top + 0.03, z),
-			PAINT,
-			Enum.Material.SmoothPlastic,
-			false
+			b.name,
+			"Parking",
+			Vector3.new(b.sx, b.sy, b.sz),
+			CFrame.new(b.cx, b.cy, b.cz) * CFrame.Angles(0, b.ry or 0, 0),
+			Enum.NormalId.Back
 		)
 	end
-	-- Grounded low cobblestone curbs on north, east, and south edges (west side open to the drive spur).
-	local curbTop = y + 0.9
-	local curbBottom = y - 1.2
-	local curbH = curbTop - curbBottom
-	local curbY = (curbTop + curbBottom) / 2
-	block(
-		parent,
-		"ParkingCurbNorth",
-		Vector3.new(site.w + 0.8, curbH, 0.8),
-		CFrame.new(site.x, curbY, site.z - site.d / 2),
-		STONE,
-		Enum.Material.Cobblestone
-	)
-	block(
-		parent,
-		"ParkingCurbSouth",
-		Vector3.new(site.w + 0.8, curbH, 0.8),
-		CFrame.new(site.x, curbY, site.z + site.d / 2),
-		STONE,
-		Enum.Material.Cobblestone
-	)
-	block(
-		parent,
-		"ParkingCurbEast",
-		Vector3.new(0.8, curbH, site.d),
-		CFrame.new(site.x + site.w / 2, curbY, site.z),
-		STONE,
-		Enum.Material.Cobblestone
-	)
-	-- Grounded wooden directional sign at the southwest spur entrance angled toward the drop-off loop.
-	local sx, sz = site.x - site.w / 2 + 1.0, site.z + site.d / 2 - 2.0
-	local sy = Heightmap.height(sx, sz)
-	block(
-		parent,
-		"ParkingSignPost",
-		Vector3.new(0.55, 6.2, 0.55),
-		CFrame.new(sx, sy + 2.1, sz),
-		WOOD,
-		Enum.Material.Wood
-	)
-	local parkingSign = woodPlaque(
-		parent,
-		"ParkingSignBoard",
-		"Parking",
-		Vector3.new(4.4, 1.4, 0.25),
-		CFrame.new(sx, sy + 4.8, sz) * CFrame.Angles(0, -math.rad(35), 0),
-		Enum.NormalId.Back
-	)
-	surfaceLabel(parkingSign, "ParkingSignBoardBackGui", "Text", "Parking", Enum.NormalId.Front, 45, 160, 0.06, 0.10)
 	CampBuilder.label("Parking", bay, 5, nil, nil, 46)
 end
 
@@ -1435,34 +1313,10 @@ end
 
 -- The drop-off zone at the loop's -Z apex: sloped flush to terrain so arriving cars stop cleanly on it.
 local function buildDropOff(parent: Instance)
-	local at = Paths.DROP_OFF
-	local yN = Heightmap.height(at.x, at.z - 6)
-	local yS = Heightmap.height(at.x, at.z + 6)
-	-- Roblox R_x(pitch) moves +Z down when pitch > 0, so atan2(yN - yS, 12) matches north/south ground heights.
-	local pitch = math.atan2(yN - yS, 12)
-	local midY = (yN + yS) / 2 + 0.12 - 1.0
-	local frame = CFrame.new(at.x, midY, at.z) * CFrame.Angles(pitch, 0, 0)
-	local zone = block(parent, "DropOff", Vector3.new(12, 2.0, 12), frame, DROP_OFF_PAD, Enum.Material.Concrete)
-	local stripeY = 1.04
-	for _, side in { -1, 1 } do
-		block(
-			parent,
-			"DropOffStripe",
-			Vector3.new(12, 0.06, 0.5),
-			frame * CFrame.new(0, stripeY, side * 5.75),
-			AMBER,
-			Enum.Material.SmoothPlastic,
-			false
-		)
-		block(
-			parent,
-			"DropOffStripe",
-			Vector3.new(0.5, 0.06, 11.0),
-			frame * CFrame.new(side * 5.75, stripeY, 0),
-			PAINT,
-			Enum.Material.SmoothPlastic,
-			false
-		)
+	local pieces = Entrance.padParts()
+	local zone = placeEntrancePiece(parent, pieces[1], CFrame.identity)
+	for i = 2, #pieces do
+		placeEntrancePiece(parent, pieces[i], CFrame.identity)
 	end
 	CampBuilder.label("Drop-off", zone, 4, nil, nil, 46)
 end

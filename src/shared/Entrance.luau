@@ -4,10 +4,29 @@
 -- arch's local frame: origin on the ground at Sites.GATE (0, y, 235), +Z facing County Road, -Z facing camp.
 -- CampBuilder places each piece as a Roblox Part; tests/Entrance.spec.luau checks clearances and grounding.
 
+local Heightmap = require("./Heightmap")
+local Paths = require("./Paths")
+local Sites = require("./Sites")
+
 local Entrance = {}
 
-export type Kind = "box" | "cylinder" | "wedge"
-export type Role = "stone" | "stoneCap" | "log" | "logEnd" | "roof" | "trim" | "wall" | "metal"
+export type Kind = "box" | "cylinder" | "wedge" | "ball"
+export type Role =
+	"stone"
+	| "stoneCap"
+	| "log"
+	| "logEnd"
+	| "roof"
+	| "trim"
+	| "wall"
+	| "metal"
+	| "wood"
+	| "rock"
+	| "mulch"
+	| "shrub"
+	| "pad"
+	| "paint"
+	| "amber"
 
 export type Piece = {
 	name: string,
@@ -25,7 +44,10 @@ export type Piece = {
 	from: { x: number, y: number, z: number }?,
 	to: { x: number, y: number, z: number }?,
 	diameter: number?,
+	collide: boolean?, -- nil is solid
 }
+
+export type Rect = { x: number, z: number, hx: number, hz: number }
 
 Entrance.CLEAR_WIDTH = 28 -- clear road gap between pier caps is 28.2 (strictly >= 26)
 Entrance.CLEAR_HEIGHT = 17 -- lower crossbeam underside is 17.6 (strictly >= 16)
@@ -37,14 +59,17 @@ Entrance.GATEHOUSE_X = 31.0
 Entrance.SIGN_Y = 21.4
 Entrance.SIGN_SIZE = table.freeze({ x = 24.0, y = 2.9, z = 0.75 })
 
--- West split-rail connector from the west pier straight to the boundary fence midpoint post at (-29, 222).
+-- West split-rail fence from the west pier to the creek bank. The boundary fence is across the water: the drive fills
+-- the ground between the creek and the boundary, so there is no dry line to it.
 Entrance.WEST_WING = table.freeze({
 	table.freeze({ x = -19.7, z = 235 }),
-	table.freeze({ x = -29, z = 222 }),
+	table.freeze({ x = -24, z = 228 }),
 })
 
--- Drop-off turnaround loop planter island centre and outer ring radius (clears the loop's lampPost at 3.08, 213.62).
-Entrance.ISLAND = table.freeze({ x = 0, z = 208, radius = 3.0 })
+-- Planter island inside the drop-off loop, west of the line campers walk down the middle to the gate.
+Entrance.ISLAND = table.freeze({ x = -7, z = 208, radius = 3.0 })
+
+Entrance.PAD_HALF = 6 -- the drop-off pad is square
 
 -- Fence spans whose midpoints fall inside the gravel parking bay are skipped so the fence never cuts across stalls.
 Entrance.PARKING_BOUNDS = table.freeze({ xMin = 30.5, xMax = 53.5, zMin = 197.5, zMax = 226.5 })
@@ -262,6 +287,239 @@ function Entrance.clearsOpening(p: Piece, halfW: number, height: number): boolea
 	local overlapX = x0 < halfW and x1 > -halfW
 	local overlapY = y0 < height and y1 > 0
 	return not (overlapX and overlapY)
+end
+
+-- The plaza pieces below are in world coordinates; the arch and sign above are in the arch's local frame.
+
+local FENCE_TOP = 3.2
+local RAIL_HEIGHTS = { 1.3, 2.6 }
+
+-- Split-rail fence through `points`: a post at each and two rails between. Not solid, like the boundary fence.
+local function railFence(name: string, points: { { x: number, z: number } }): { Piece }
+	local out: { Piece } = {}
+	for i, q in points do
+		local y = Heightmap.height(q.x, q.z)
+		local p = box(`{name}Post`, "wood", q.x, y + (FENCE_TOP - 1.5) / 2, q.z, 0.75, FENCE_TOP + 1.5, 0.75)
+		p.collide = false
+		table.insert(out, p)
+		local n = points[i + 1]
+		if n then
+			local ny = Heightmap.height(n.x, n.z)
+			for _, h in RAIL_HEIGHTS do
+				local length = math.sqrt((n.x - q.x) ^ 2 + (n.z - q.z) ^ 2)
+				local rail = box(
+					`{name}Rail`,
+					"wood",
+					(q.x + n.x) / 2,
+					(y + ny) / 2 + h,
+					(q.z + n.z) / 2,
+					0.4,
+					0.4,
+					length,
+					nil,
+					math.atan2(n.x - q.x, n.z - q.z)
+				)
+				rail.from = { x = q.x, y = y + h, z = q.z }
+				rail.to = { x = n.x, y = ny + h, z = n.z }
+				rail.collide = false
+				table.insert(out, rail)
+			end
+		end
+	end
+	return out
+end
+
+function Entrance.westWingParts(): { Piece }
+	local a, b = Entrance.WEST_WING[1], Entrance.WEST_WING[2]
+	return railFence("WestWing", { a, { x = (a.x + b.x) / 2, z = (a.z + b.z) / 2 }, b })
+end
+
+-- Low stone ring, mulch bed, boulders and shrubs inside the drop-off loop.
+function Entrance.islandParts(): { Piece }
+	local cx, cz, r = Entrance.ISLAND.x, Entrance.ISLAND.z, Entrance.ISLAND.radius
+	local out: { Piece } = {}
+	local sides = 12
+	for i = 0, sides - 1 do
+		local a = 2 * math.pi * (i + 0.5) / sides
+		local apothem = r * math.cos(math.pi / sides)
+		local x, z = cx + apothem * math.cos(a), cz + apothem * math.sin(a)
+		local length = 2 * r * math.sin(math.pi / sides) + 0.35
+		local y = Heightmap.height(x, z)
+		table.insert(out, box("IslandCurb", "stone", x, y - 0.1, z, 1.0, 2.8, length, nil, -a))
+	end
+	local y = Heightmap.height(cx, cz)
+	local top = y + 0.85
+	local d = r * 2 - 0.8
+	local mulch = box("IslandMulch", "mulch", cx, y - 0.275, cz, 2.25, d, d, nil, nil, math.pi / 2)
+	mulch.kind = "cylinder"
+	table.insert(out, mulch)
+	table.insert(out, box("IslandBoulder", "rock", cx, top + 0.55, cz, 1.8, 1.5, 1.6, 0.08, 0.5, 0.05))
+	for i, o in
+		{ { -0.34, -0.24, 1.3, 0.95, 1.15 }, { 0.36, 0.16, 1.15, 0.85, 1.05 }, { -0.14, 0.36, 1.05, 0.75, 0.95 } }
+	do
+		local x, z = cx + o[1] * r, cz + o[2] * r
+		table.insert(out, box(`IslandRock{i}`, "rock", x, top + o[4] * 0.35, z, o[3], o[4], o[5], nil, i * 0.9))
+	end
+	for i, o in { { 0.85, -0.75, 2.1 }, { -0.95, 0.35, 1.5 } } do
+		local size = o[3]
+		local shrub = box(`IslandShrub{i}`, "shrub", cx + o[1], top + size * 0.3, cz + o[2], size, size * 0.85, size)
+		shrub.kind = "ball"
+		shrub.collide = false
+		table.insert(out, shrub)
+	end
+	return out
+end
+
+local PARKING = (function(): Sites.Site
+	for _, s in Sites.all() do
+		if s.id == "parking_bay" then
+			return s
+		end
+	end
+	error("no parking_bay site")
+end)()
+
+local CURB = 0.8
+
+local EAST_CURB_IN = 2 -- the bank outside the bay's east edge is higher than the curb
+local WALK_GAP = table.freeze({ from = 212.5, to = 218.5 }) -- where campers walk out east
+
+-- Low curbs round the parking bay. The west side is open to the drive and the east side has a gap for campers.
+function Entrance.curbParts(): { Piece }
+	local s = PARKING
+	local y = Heightmap.height(s.x, s.z) - 0.15
+	local east = s.x + s.w / 2 - EAST_CURB_IN
+	local x0, x1 = s.x - s.w / 2 - CURB / 2, east + CURB / 2
+	local north, south = s.z - s.d / 2, s.z + s.d / 2
+	local function eastCurb(z0: number, z1: number): Piece
+		return box("ParkingCurbEast", "stone", east, y, (z0 + z1) / 2, CURB, 2.1, z1 - z0)
+	end
+	return {
+		box("ParkingCurbNorth", "stone", (x0 + x1) / 2, y, north, x1 - x0, 2.1, CURB),
+		box("ParkingCurbSouth", "stone", (x0 + x1) / 2, y, south, x1 - x0, 2.1, CURB),
+		eastCurb(north + CURB / 2, WALK_GAP.from),
+		eastCurb(WALK_GAP.to, south - CURB / 2),
+	}
+end
+
+Entrance.BAY_PROUD = 0.35 -- how far the bay's gravel stands over the ground
+
+-- Four painted lines making three stalls, from the aisle on the west side to the east curb.
+function Entrance.stallParts(): { Piece }
+	local s = PARKING
+	local y = Heightmap.height(s.x, s.z) + Entrance.BAY_PROUD + 0.03
+	local x0, x1 = s.x - s.w / 2 + 6, s.x + s.w / 2 - EAST_CURB_IN - CURB / 2
+	local out: { Piece } = {}
+	for k = 0, 3 do
+		local z = s.z - s.d / 2 + 0.5 + (s.d - 1) * k / 3
+		out[k + 1] = box("StallLine", "paint", (x0 + x1) / 2, y, z, x1 - x0, 0.06, 0.5)
+		out[k + 1].collide = false
+	end
+	return out
+end
+
+-- The parking sign's post, then a board on each side of it, so both ways read. A board's lettering is on its local +Z face.
+function Entrance.baySignParts(): (Piece, { Piece })
+	local s = PARKING
+	local x, z = s.x - s.w / 2 + 1, s.z + s.d / 2 - 2
+	local y = Heightmap.height(x, z)
+	local yaw = -math.rad(35)
+	local post = box("ParkingSignPost", "wood", x, y + 2.1, z, 0.55, 6.2, 0.55, nil, yaw)
+	local boards = {}
+	for i, turn in { yaw, yaw + math.pi } do
+		local ahead = 0.55 / 2 + 0.25 / 2 + 0.03 -- clear of the post and of the board's thinner trim
+		local bx, bz = x + ahead * math.sin(turn), z + ahead * math.cos(turn)
+		boards[i] = box("ParkingSignBoard", "log", bx, y + 4.8, bz, 4.4, 1.4, 0.25, nil, turn)
+		boards[i].collide = false
+	end
+	return post, boards
+end
+
+local PAD_THICK = 2
+local PAD_SAMPLE = 0.5
+local PAD_PROUD = 0.06
+
+-- The drop-off pad, tilted to the ground, then its four painted edge stripes.
+function Entrance.padParts(): { Piece }
+	local at, half = Paths.DROP_OFF, Entrance.PAD_HALF
+	-- The slope from the pad's side edges: paths worn down the middle are not the lie of the ground.
+	local function across(z: number): number
+		return (Heightmap.height(at.x - half, z) + Heightmap.height(at.x + half, z)) / 2
+	end
+	local north, south = across(at.z - half), across(at.z + half)
+	local pitch = math.atan2(north - south, 2 * half)
+	-- Then lifted clear of the highest bump anywhere under it.
+	local top = -math.huge
+	for x = -half, half, PAD_SAMPLE do
+		for z = -half, half, PAD_SAMPLE do
+			top = math.max(top, Heightmap.height(at.x + x, at.z + z) + z * math.tan(pitch))
+		end
+	end
+	top += PAD_PROUD
+
+	-- `up` is measured from the pad's top along its own up axis, `along` down the slope.
+	local function on(
+		name: string,
+		role: Role,
+		x: number,
+		up: number,
+		along: number,
+		sx: number,
+		sy: number,
+		sz: number
+	)
+		return box(
+			name,
+			role,
+			at.x + x,
+			top + up * math.cos(pitch) - along * math.sin(pitch),
+			at.z + up * math.sin(pitch) + along * math.cos(pitch),
+			sx,
+			sy,
+			sz,
+			pitch
+		)
+	end
+	local out = { on("DropOff", "pad", 0, -PAD_THICK / 2, 0, 2 * half, PAD_THICK, 2 * half) }
+	local edge = half - 0.25
+	for _, side in { -1, 1 } do
+		table.insert(out, on("DropOffStripe", "amber", 0, 0.02, side * edge, 2 * half, 0.06, 0.5))
+		table.insert(out, on("DropOffStripe", "paint", side * edge, 0.02, 0, 0.5, 0.06, 2 * half - 1))
+	end
+	for i = 2, #out do
+		out[i].collide = false
+	end
+	return out
+end
+
+-- World height of the top face of a pitched box such as the pad, over (x, z).
+function Entrance.topAt(p: Piece, z: number): number
+	local pitch = p.rx or 0
+	return p.cy + p.sy / 2 / math.cos(pitch) - (z - p.cz) * math.tan(pitch)
+end
+
+-- The boundary fence stops where the bay cuts it, so this carries it round behind the bay to the gatehouse wall.
+function Entrance.bayFenceParts(): { Piece }
+	return railFence("BayFence", {
+		{ x = 55, z = 222 },
+		{ x = 54.5, z = 227 },
+		{ x = 46, z = 227 },
+		{ x = 37.6, z = 227 },
+	})
+end
+
+-- What trees and bushes must keep off, beyond the sites' own pads.
+function Entrance.footprints(): { Rect }
+	local out: { Rect } = {}
+	for _, group in { Entrance.westWingParts(), Entrance.islandParts(), Entrance.curbParts(), Entrance.bayFenceParts() } do
+		for _, p in group do
+			local x0, x1, _, _, z0, z1 = Entrance.bounds(p)
+			table.insert(out, { x = (x0 + x1) / 2, z = (z0 + z1) / 2, hx = (x1 - x0) / 2, hz = (z1 - z0) / 2 })
+		end
+	end
+	-- The gatehouse with its roof overhang and its counter.
+	table.insert(out, { x = Entrance.GATEHOUSE_X, z = Sites.GATE.z, hx = 8, hz = 9 })
+	return out
 end
 
 return table.freeze(Entrance)
