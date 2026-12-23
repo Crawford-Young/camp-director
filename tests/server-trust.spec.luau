@@ -9,6 +9,7 @@ local Outfits = require("../src/shared/Outfits")
 local Products = require("../src/shared/Products")
 local Roblox = require("./roblox")
 local SaveData = require("../src/shared/SaveData")
+local Sites = require("../src/shared/Sites")
 
 local describe, it, expect = Harness.describe, Harness.it, Harness.expect
 
@@ -341,3 +342,147 @@ describe("a bunk", function()
 		expect(at.ann.Character.HumanoidRootPart.Anchored).toBe(true)
 	end)
 end)
+
+-- The buy pads in the camp: a prompt pressed in the world, not an ask from the HUD. Each pad checks the role itself.
+local config = Economy.DEFAULT
+local LEVELS = { 1, 1, 1 } -- enough beds for several counselors, and cabin slots left to buy
+local SEASON = 5 -- rebirths: late enough that every building is open
+-- Small enough that an attribute, which keeps about seven digits, shows every dollar of it.
+local PURSE = 1e7
+
+-- The name on the first cabin slot's pad.
+local lodge
+for _, site in Sites.all() do
+	if site.w > 0 and site.x == Sites.CABINS[1].x and site.z == Sites.CABINS[1].z then
+		lodge = site.name
+	end
+end
+
+-- Each pad, how to know it, and what the next buy on it costs and adds to what the camp shows.
+local PADS = {
+	{
+		name = "lodge upgrade pad",
+		action = "Upgrade",
+		title = function(_: any): string
+			return `{lodge} level `
+		end,
+		attribute = "CabinLevels",
+		cost = function(before: string): number
+			return Economy.upgradeCost(config, tonumber(string.split(before, ",")[1]) :: number)
+		end,
+		after = function(before: string): string
+			local levels = string.split(before, ",")
+			levels[1] = tostring(tonumber(levels[1]) :: number + 1)
+			return table.concat(levels, ",")
+		end,
+	},
+	{
+		name = "activity pad",
+		action = "Build",
+		-- One pad an activity, gone once built: each buy is on the next one's.
+		title = function(before: string): string
+			local count = if before == "" then 0 else #string.split(before, ",")
+			return `{Economy.ACTIVITIES[count + 1].name} `
+		end,
+		attribute = "Activities",
+		cost = function(before: string): number
+			local count = if before == "" then 0 else #string.split(before, ",")
+			return Economy.ACTIVITIES[count + 1].cost
+		end,
+		after = function(before: string): string
+			local ids = if before == "" then {} else string.split(before, ",")
+			table.insert(ids, Economy.ACTIVITIES[#ids + 1].id)
+			return table.concat(ids, ",")
+		end,
+	},
+	{
+		name = "cabin pad",
+		action = "Buy",
+		title = function(_: any): string
+			return ""
+		end,
+		attribute = "CabinLevels",
+		cost = function(before: string): number
+			return Economy.cabinCost(config, #string.split(before, ","))
+		end,
+		after = function(before: string): string
+			return `{before},1`
+		end,
+	},
+	{
+		name = "counselor pad",
+		action = "Hire",
+		title = function(_: any): string
+			return "Counselor "
+		end,
+		attribute = "Counselors",
+		cost = function(before: number): number
+			return Economy.counselorCost(config, before, SEASON)
+		end,
+		after = function(before: number): number
+			return before + 1
+		end,
+	},
+}
+
+for _, kind: any in PADS do
+	describe(`the {kind.name}`, function()
+		local at = open({ cash = PURSE, cabinLevels = table.clone(LEVELS), rebirths = SEASON })
+		local world = at.world
+
+		-- Presses the pad as it stands now (each purchase rebuilds the pads), and says what that bought and cost.
+		local function press(player: any): (any, any, number)
+			at.run(1)
+			local before, cash = at.state:GetAttribute(kind.attribute), at.state:GetAttribute("Cash")
+			local title = kind.title(before)
+			local pad
+			for _, found in world.workspace.Camp:GetDescendants() do
+				if
+					found.ClassName == "ProximityPrompt"
+					and found.ActionText == kind.action
+					and string.sub(found.ObjectText, 1, #title) == title
+				then
+					pad = found
+					break
+				end
+			end
+			assert(pad, `no {kind.name}`)
+			world.press(player, pad)
+			at.run(1)
+			assert(#world.workspace.Camp.Campers:GetChildren() == 0, "a camper came: the cash is no longer only the pads'")
+			return before, at.state:GetAttribute(kind.attribute), cash - at.state:GetAttribute("Cash")
+		end
+		local function buys(player: any)
+			local before, after, paid = press(player)
+			expect(after).toBe(kind.after(before))
+			expect(paid).toBe(kind.cost(before))
+		end
+		local function refused(player: any)
+			local before, after, paid = press(player)
+			expect(after).toBe(before)
+			expect(paid).toBe(0)
+		end
+
+		it("sells to the director", function()
+			buys(at.ann)
+		end)
+
+		it("sells nothing to staff while they may not spend, and tells them", function()
+			refused(at.ben)
+			local told = table.concat(world.told[at.ben] or {}, "\n")
+			expect(string.find(told, "hasn't let staff spend", 1, true) ~= nil).toBe(true)
+		end)
+
+		it("sells to staff, from the camp's cash, once the director says they may", function()
+			world.ask(at.ann, "staffSpend", true)
+			buys(at.ben)
+		end)
+
+		it("sells nothing to staff who have left, though spending is still on", function()
+			world.leave(at.ben)
+			refused(at.ben)
+			expect(at.state:GetAttribute("StaffCanSpend")).toBe(true)
+			expect(world.errors).toEqual({})
+		end)
+	end)
+end
