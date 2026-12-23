@@ -1,7 +1,7 @@
 --!strict
 -- Runs the server's camp day (Shared.CampDay) from the first sunrise when the server starts, director or not: the sky,
 -- the time and block every player's HUD shows (workspace attribute CampTime), and, after dark, the trail lamps and a
--- flashlight on every player, on the server so everyone sees each other's.
+-- flashlight on every player, on the server so everyone sees each other's. It rings the bell at every new block.
 
 local CollectionService = game:GetService("CollectionService")
 local Players = game:GetService("Players")
@@ -13,6 +13,7 @@ local CampDay = require(Shared:WaitForChild("CampDay") :: ModuleScript)
 local Skies = require(Shared:WaitForChild("Skies") :: ModuleScript)
 local Timetable = require(Shared:WaitForChild("Timetable") :: ModuleScript)
 
+local Audio = require(script.Parent:WaitForChild("Audio") :: ModuleScript)
 local Sky = require(script.Parent:WaitForChild("Sky") :: ModuleScript)
 
 -- Seconds between sky steps: the sun moves about a third of a degree a second by day.
@@ -83,8 +84,13 @@ function DayClock.start()
 		equip(player)
 	end
 	task.spawn(function()
+		local block = DayClock.now().block.id
 		while true do
 			local now = DayClock.now()
+			if now.block.id ~= block then
+				block = now.block.id
+				Audio.bell()
+			end
 			Sky.set(now.clock)
 			workspace:SetAttribute("CampTime", Timetable.text(now))
 			local dark = Skies.lampsLit(now.clock)
