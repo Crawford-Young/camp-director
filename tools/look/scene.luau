@@ -7,6 +7,7 @@ local CampDay = require("../../src/shared/CampDay")
 local Heightmap = require("../../src/shared/Heightmap")
 local Roblox = require("../../tests/roblox")
 local Terrain = require("./terrain")
+local Views = require("./views")
 local WorldArt = require("../../src/shared/WorldArt")
 local lune = require("@lune/roblox")
 
@@ -95,6 +96,7 @@ local function writing(gui: any): any
 	end
 	assert(label.TextScaled and label.Font.Name == "FredokaOne", `{gui:GetFullName()} isn't scaled Fredoka One`)
 	local pad = label:FindFirstChildWhichIsA("UIPadding")
+	local corner = label:FindFirstChildWhichIsA("UICorner")
 	return {
 		text = label.Text,
 		wrapped = label.TextWrapped,
@@ -104,6 +106,7 @@ local function writing(gui: any): any
 		background = rgb(label.BackgroundColor3),
 		backgroundTransparency = label.BackgroundTransparency,
 		padding = if pad then { pad.PaddingLeft.Scale, pad.PaddingTop.Scale } else { 0, 0 },
+		corner = if corner then { corner.CornerRadius.Scale, corner.CornerRadius.Offset } else { 0, 0 },
 	}
 end
 
@@ -263,6 +266,10 @@ function Scene.capture(options: Options): any
 		air = rgb(air.Color),
 		density = air.Density,
 	}
+	out.views = Views.all()
+	for i, each in out.views do
+		out.views[i] = Views.clear(each, out.parts)
+	end
 	out.leftOut = {}
 	for _, each in left do
 		table.insert(out.leftOut, each)

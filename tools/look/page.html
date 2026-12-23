@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>camp-director: the camp, drawn outside Roblox</title>
+<style>
+@font-face { font-family: "Fredoka One"; src: url(data:font/woff2;base64,%FONT%) format("woff2"); }
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: #222; font: 13px/1.4 system-ui, sans-serif; }
+canvas { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; display: block; }
+#panel, #stamp { position: fixed; color: #fff; background: rgb(20 24 28 / 0.78); border-radius: 6px; padding: 8px 10px; }
+#panel { top: 10px; left: 10px; width: 250px; max-height: calc(100% - 90px); overflow: auto; }
+#panel label { display: block; margin: 3px 0; }
+#panel select { width: 100%; font: inherit; margin-bottom: 4px; }
+#panel p { margin: 6px 0; }
+#panel code { user-select: all; overflow-wrap: anywhere; }
+#stamp { bottom: 8px; left: 10px; right: 10px; padding: 4px 8px; font-size: 12px; pointer-events: none; }
+#stamp i { display: inline-block; width: 22px; height: 11px; vertical-align: -1px; border: 1px solid #ddd;
+  background: repeating-linear-gradient(45deg, #333 0 2px, #cfa56a 2px 6px); }
+.shot #panel { display: none; }
+</style>
+<script type="importmap">%IMPORTS%</script>
+</head>
+<body>
+<canvas id="view"></canvas>
+<div id="panel">
+<label>Scene <select id="scene"></select></label>
+<label>Viewpoint <select id="viewpoint"></select></label>
+<label><input type="checkbox" id="labels" checked> Labels</label>
+<label><input type="checkbox" id="outlines"> Labels' boxes</label>
+<label><input type="checkbox" id="stands" checked> Mesh stand-ins</label>
+<label><input type="checkbox" id="unseen"> Invisible parts</label>
+<label><input type="checkbox" id="bright"> Brighten</label>
+<p>Drag to look, W A S D to move, Q and E for down and up, Shift for fast. On touch, one finger looks and two move.
+Click a thing to see what it is.</p>
+<p id="picked"></p>
+<p>Shoot this view:<br><code id="here"></code></p>
+<details><summary>Not drawn</summary><p id="left"></p></details>
+</div>
+<div id="stamp"></div>
+<script type="application/json" id="data">%DATA%</script>
+<script type="module">%PAGE%</script>
+</body>
+</html>

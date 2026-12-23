@@ -18,7 +18,6 @@ local shown = Scene.capture({
 	full = full == "true",
 })
 shown.world = nil
-shown.views = Views.all()
 shown.eye = Views.EYE
 shown.bounds = { Heightmap.X_HALF, Heightmap.Z_MIN, Heightmap.Z_MAX }
 

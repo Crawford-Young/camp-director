@@ -19,6 +19,20 @@ test:
 build:
     rojo build -o place.rbxl
 
+# Draws the camp without Studio (Linux, needs Playwright): build/look/index.html and a picture from each viewpoint.
+# Four scenes, or one: just look 3 21.5 full (season, hour, and a full camp).
+look *scene:
+    node tools/look/look.mjs all {{scene}}
+
+# The page alone, which needs no browser.
+look-page:
+    node tools/look/look.mjs page
+
+# One picture: just look-at 40,30,-200 33,67,-268 3 21.5 full. "x,z" is a player's eye over the ground there; also
+# --no-labels, --boxes (labels' edges), --unseen (invisible parts), --bright.
+look-at from to *rest:
+    node tools/look/look.mjs at {{from}} {{to}} {{rest}}
+
 # Live-sync into Studio (Windows, with the Rojo plugin installed).
 serve:
     rojo serve

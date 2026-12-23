@@ -1,0 +1,172 @@
+// Draws the camp without Roblox Studio (README, See the camp without Studio).
+//   node tools/look/look.mjs all [season hour [full]]            every picture and the page, checked
+//   node tools/look/look.mjs page                                the page only, no browser needed
+//   node tools/look/look.mjs at <from> <to> [season hour [full]] [--no-labels] [--boxes] [--unseen] [--bright]
+import { execFileSync, spawn } from "node:child_process";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { page as pageOf } from "./build.mjs";
+import { check } from "./check.mjs";
+
+const HERE = fileURLToPath(new URL(".", import.meta.url));
+const ROOT = fileURLToPath(new URL("../..", import.meta.url));
+const OUT = `${ROOT}build/look/`;
+const DATA = `${ROOT}build/look-data/`;
+const SIZE = [1280, 720]; // a small window, in the pixels Roblox sizes labels in
+
+const SCENES = [
+	{ name: "opening", title: "Opening season, 10:00", season: 1, hour: 10, full: false },
+	{ name: "season3", title: "Season 3, 14:00", season: 3, hour: 14, full: false },
+	{ name: "full-day", title: "Full camp, noon", season: 3, hour: 12, full: true },
+	{ name: "full-night", title: "Full camp, 21:30", season: 3, hour: 21.5, full: true },
+];
+
+function fail(message) {
+	console.error(message);
+	process.exit(1);
+}
+
+// "3 21.5 full" → its scene.
+function chosen([season, hour, full]) {
+	const [s, h] = [Number(season), Number(hour)];
+	if (!Number.isInteger(s) || s < 1 || !(h >= 0 && h < 24)) fail(`not a season and an hour: ${season} ${hour}`);
+	if (full && full !== "full") fail(`the third word can only be "full", not ${full}`);
+	const known = SCENES.find((c) => c.season === s && c.hour === h && c.full === !!full);
+	const name = `season${s}-${h}${full ? "-full" : ""}`;
+	return known ?? { name, title: `Season ${s}, ${h} o'clock${full ? ", full camp" : ""}`, season: s, hour: h, full: !!full };
+}
+
+// When anything a scene is made from last changed.
+function changed(paths) {
+	return Math.max(
+		...paths.map((path) => {
+			const about = statSync(path);
+			if (!about.isDirectory()) return about.mtimeMs;
+			return changed(readdirSync(path).filter((f) => f !== "node_modules").map((f) => `${path}/${f}`));
+		}),
+	);
+}
+
+// Runs the server for a scene, unless it has been and nothing changed since.
+function exported(scene) {
+	const file = `${DATA}${scene.name}.json`;
+	const from = ["src", "tests/roblox.luau"].map((f) => ROOT + f);
+	const readers = readdirSync(HERE).filter((f) => f.endsWith(".luau")).map((f) => HERE + f);
+	const read = () => ({ ...scene, ...JSON.parse(readFileSync(file, "utf8")) });
+	if (existsSync(file) && statSync(file).mtimeMs > changed([...from, ...readers])) return Promise.resolve(read());
+	const args = ["run", "tools/look/export", String(scene.season), String(scene.hour), String(scene.full), file];
+	return new Promise((done, broke) => {
+		spawn("lune", args, { cwd: ROOT, stdio: "inherit" })
+			.on("error", broke)
+			.on("exit", (code) => (code === 0 ? done(read()) : broke(new Error(`the ${scene.name} scene wasn't exported`))));
+	});
+}
+
+async function build(scenes, file) {
+	const lock = `${HERE}node_modules/.package-lock.json`;
+	if (!existsSync(lock) || statSync(lock).mtimeMs < statSync(`${HERE}package-lock.json`).mtimeMs) {
+		execFileSync("npm", ["ci", "--ignore-scripts", "--no-audit", "--no-fund"], {
+			cwd: HERE,
+			stdio: "inherit",
+			shell: process.platform === "win32",
+		});
+	}
+	mkdirSync(DATA, { recursive: true });
+	mkdirSync(OUT, { recursive: true });
+	const data = await Promise.all(scenes.map(exported));
+	const html = pageOf(data);
+	writeFileSync(file, html);
+	console.log(`${file} (${(html.length / 1e6).toFixed(1)} MB)`);
+	for (const { what, count } of data[data.length - 1].leftOut) console.log(`  not drawn: ${what} (${count})`);
+	return data;
+}
+
+async function browse(file, run) {
+	let playwright;
+	try {
+		playwright = createRequire(import.meta.url)("playwright");
+	} catch {
+		fail("the pictures need Playwright and its Chromium: npm install -g playwright, then NODE_PATH=$(npm root -g)");
+	}
+	const browser = await playwright.chromium.launch({
+		args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"],
+	});
+	try {
+		const page = await browser.newPage({ viewport: { width: SIZE[0], height: SIZE[1] }, deviceScaleFactor: 2 });
+		page.setDefaultTimeout(120_000);
+		const errors = [];
+		page.on("pageerror", (e) => errors.push(e.message));
+		page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+		await page.goto(pathToFileURL(file).href);
+		await page.waitForFunction(() => window.look?.ready).catch((e) => errors.push(e.message));
+		if (errors.length === 0) await run(page);
+		if (errors.length > 0) fail(`the page broke: ${errors.join("; ")}`);
+	} finally {
+		await browser.close();
+	}
+}
+
+async function shoot(page, file) {
+	await page.screenshot({ path: file });
+	console.log(file);
+}
+
+async function all(words) {
+	const scenes = words.length > 0 ? [chosen(words)] : SCENES;
+	const file = `${OUT}index.html`;
+	const data = await build(scenes, file);
+	const wrong = [];
+	await browse(file, async (page) => {
+		for (const [id, scene] of data.entries()) {
+			for (const view of scene.views) {
+				await page.evaluate(([i, name]) => look.shoot(i, name), [id, view.name]);
+				await shoot(page, `${OUT}${scene.name}-${view.name}.png`);
+			}
+			const view = scene.views.find((v) => v.name === "flagpole-green");
+			await page.evaluate(([i, name]) => look.shoot(i, name), [id, view.name]);
+			const found = await check(page, id, view, SIZE);
+			console.log(`self-check, ${scene.name}:\n  ${found.say.join("\n  ")}`);
+			wrong.push(...found.wrong.map((w) => `${scene.name}: ${w}`));
+		}
+	});
+	if (wrong.length > 0) fail(`the page draws the camp wrong:\n  ${wrong.slice(0, 20).join("\n  ")}\n  ${wrong.length} in all`);
+}
+
+const FLAGS = { "--no-labels": ["labels", false], "--boxes": ["outlines", true], "--unseen": ["unseen", true], "--bright": ["bright", true] };
+
+async function at(words) {
+	const flags = words.filter((w) => w.startsWith("--"));
+	const [from, to, ...scene] = words.filter((w) => !w.startsWith("--"));
+	for (const flag of flags) if (!FLAGS[flag]) fail(`no such option: ${flag} (${Object.keys(FLAGS).join(" ")})`);
+	const point = (word) => {
+		const numbers = (word ?? "").split(",").map(Number);
+		if (![2, 3].includes(numbers.length) || numbers.some(Number.isNaN) || !word) fail(`not x,y,z or x,z: ${word}`);
+		return numbers;
+	};
+	const [a, b] = [point(from), point(to)];
+	const which = scene.length > 0 ? chosen(scene) : SCENES[2];
+	const file = `${DATA}at.html`;
+	await build([which], file);
+	await browse(file, async (page) => {
+		for (const flag of flags) await page.evaluate(([id, on]) => look.set(id, on), FLAGS[flag]);
+		await page.evaluate(
+			([p, q]) => {
+				look.shoot(0, look.scenes[0].views[0].name);
+				// "x,z" is a player's eye over the ground there.
+				const full = (v) => (v.length === 3 ? v : [v[0], look.groundAt(v[0], v[1]) + look.scenes[0].eye, v[1]]);
+				look.shoot(0, full(p), full(q), `from ${full(p).map((n) => n.toFixed(1))} to ${full(q).map((n) => n.toFixed(1))}`);
+			},
+			[a, b],
+		);
+		await shoot(page, `${OUT}${which.name}-at-${from}-to-${to}${flags.join("")}.png`);
+	});
+}
+
+const [command, ...words] = process.argv.slice(2);
+if (command === "all") {
+	rmSync(OUT, { recursive: true, force: true });
+	await all(words);
+} else if (command === "page") await build(SCENES, `${OUT}index.html`);
+else if (command === "at") await at(words);
+else fail("usage: look.mjs all [season hour [full]] | page | at <from> <to> [season hour [full]]");

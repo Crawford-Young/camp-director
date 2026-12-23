@@ -9,7 +9,9 @@ local Treads = require("../../src/shared/Treads")
 local Waterfront = require("../../src/shared/Waterfront")
 
 type Point = { x: number, z: number }
-export type View = { name: string, title: string, from: { number }, to: { number } }
+-- `head` is the player's, for a view a player has.
+export type View = { name: string, title: string, head: { number }?, from: { number }, to: { number } }
+export type Solid = { size: { number }, cframe: { number }, transparency: number }
 
 local Views = {}
 
@@ -30,9 +32,52 @@ local function behind(name: string, title: string, p: Point, look: Point, lookY:
 	return {
 		name = name,
 		title = title,
+		head = { p.x, feet + Views.EYE, p.z },
 		from = { x, over + Views.EYE + UP, z },
 		to = { look.x, lookY or floor(look) + Views.EYE, look.z },
 	}
+end
+
+-- How far along the way from `a` to `b` (0 to 1) it goes into a part's box; nil if it misses, or starts inside.
+local function enters(a: { number }, b: { number }, part: Solid): number?
+	local c = part.cframe
+	local first, last = -math.huge, math.huge
+	for axis = 1, 3 do
+		local x, y, z = c[3 + axis], c[6 + axis], c[9 + axis]
+		local start = (a[1] - c[1]) * x + (a[2] - c[2]) * y + (a[3] - c[3]) * z
+		local way = (b[1] - a[1]) * x + (b[2] - a[2]) * y + (b[3] - a[3]) * z
+		local half = part.size[axis] / 2
+		if math.abs(way) < 1e-9 then
+			if math.abs(start) > half then
+				return nil
+			end
+		else
+			local t0, t1 = (-half - start) / way, (half - start) / way
+			first, last = math.max(first, math.min(t0, t1)), math.min(last, math.max(t0, t1))
+		end
+	end
+	return if first >= 0 and first <= 1 and first < last then first else nil
+end
+
+-- The view with its camera brought in front of whatever stands between it and the player's head, as Roblox does.
+function Views.clear(view: View, parts: { Solid }): View
+	local head = view.head
+	if not head then
+		return view
+	end
+	local from, reach = view.from, 1
+	for _, part in parts do
+		local t = if part.transparency < 0.5 then enters(head, from, part) else nil
+		reach = if t then math.min(reach, t) else reach
+	end
+	if reach == 1 then
+		return view
+	end
+	local dx, dy, dz = from[1] - head[1], from[2] - head[2], from[3] - head[3]
+	local t = math.max(0, reach - 0.5 / math.sqrt(dx * dx + dy * dy + dz * dz))
+	local clear = table.clone(view)
+	clear.from = { head[1] + dx * t, head[2] + dy * t, head[3] + dz * t }
+	return clear
 end
 
 local function along(a: Point, b: Point, studs: number): Point
@@ -68,7 +113,7 @@ function Views.all(): { View }
 			(summit.yLow + summit.yHigh) / 2
 		),
 		behind("stairs-top", "Top of the summit stairs", along(summit.high, summit.low, -2), summit.low, summit.yLow),
-		behind("footbridge", "Over the footbridge", along(deck.from, deck.to, -4), deck.to, deck.to.y + 2),
+		behind("footbridge", "Over the footbridge", along(deck.to, deck.from, -4), deck.from, deck.from.y + 2),
 		behind(
 			"blob-tower",
 			"The blob tower, from the dock",

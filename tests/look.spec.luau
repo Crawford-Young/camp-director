@@ -369,6 +369,21 @@ describe("the light and the views", function()
 		end
 		expect(names["stairs-top"].from[2] > names["stairs-foot"].from[2] + 20).toBe(true)
 	end)
+
+	it("come in from behind a wall, as Roblox's camera does", function()
+		local wall =
+			{ shape = "Block", size = { 1, 40, 40 }, cframe = { 6, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1 }, transparency = 0 }
+		local view = { name = "a", title = "a", head = { 0, 0, 0 }, from = { 12, 0, 0 }, to = { -9, 0, 0 } }
+		expect(Views.clear(view, { wall }).from[1]).toBeCloseTo(5, EPS)
+		wall.transparency = 1
+		expect(Views.clear(view, { wall }).from[1]).toBe(12)
+		wall.transparency, wall.cframe[1] = 0, 14
+		expect(Views.clear(view, { wall }).from[1]).toBe(12)
+		-- The camera behind the spawn would be in the camp office.
+		local seen = shown.views[3]
+		expect(seen.name).toBe("flagpole-green")
+		expect(seen.from[1] < Views.all()[3].from[1] - 1).toBe(true)
+	end)
 end)
 
 describe("a world nobody draws", function()
