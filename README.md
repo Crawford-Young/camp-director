@@ -93,17 +93,24 @@ Two settings live in the place, not the code: **Lighting → Technology** is `Fu
 `tools/look` runs the real server on the tests' stand-ins and draws the camp it builds, to find labels on top of each other, floating or buried parts, and steps that don't meet a path. Every CI run uploads the page as the artifact `look`: download it and open `index.html` (no network needed). Fly with the mouse and W A S D, pick a scene and a viewpoint, and click a thing to see its name, place and size.
 
 - `just look` builds the page and a picture of four scenes (opening season, season 3, a full camp by day and at night) from each viewpoint in `tools/look/views.luau`, into `build/look/`. `just look 3 21.5` does one scene, by season and hour; add `full` for a full camp. It needs Node, and Playwright with its Chromium; it is written for Linux.
-- `just look-at 24,34,318 0,24,280` takes one picture, from the first point towards the second. `x,z` means a player's eye over the ground there. A season, an hour and `full` can follow, and `--no-labels`, `--boxes` (labels' edges), `--unseen` (invisible parts) and `--bright`. The page shows the command for the view you have flown to.
+- `just look-at "24,34,318" "0,24,280"` takes one picture, from the first point towards the second (keep the quotes: PowerShell splits bare commas). `x,z` means a player's eye over the ground there. A season, an hour and `full` can follow, and `--no-labels`, `--boxes` (labels' edges), `--unseen` (invisible parts) and `--bright`. The page shows the command for the view you have flown to.
 - `just look-page` builds the page alone, with no browser.
 
-True in the pictures: where each part is, its size, turn and colour, the ground and water the server wrote, cuts included, and each label's font, size in pixels, range and what hides it. A picture is a 1280x720 window, so a label is as large in it as on a player's screen of that size. `tests/look.spec.luau` checks what is read out of the server, and `just look` fails if the page draws a part or a label anywhere but where it works out by hand.
+True in the pictures, and checked: `tests/look.spec.luau` holds what is read out of the server to the modules the camp is built from, and `just look` fails if what the page draws differs from that in any of these:
+
+- **Parts**: every one's place, size, turn, colour and see-through, and that no part is drawn that the server never made; the figures that stand for campers and counselors; the hatching on every kind of stand-in. A tree's or rock's stand-in is held to its real size only within a third, and not to a colour.
+- **Ground and water**: each column's height, and its colour.
+- **Labels**: how many there are and which are in range from one viewpoint; every floating label's words, their size in pixels and place, and whether a wall hides it; every sign's corners, which way it faces, its words and how much of the light it takes.
+
+A picture is a 1280x720 window, so a label is as large in it as on a player's screen of that size.
 
 Not true, or not there:
 
-- **Light** is only like the hour's: not Roblox's own, and which way the sun stands is a guess.
+- **Light** is only like the hour's: not Roblox's own, and which way the sun stands is a guess. Nothing checks it, nor the waterfalls, nor the outline and backing of a label's words.
 - **Hatched shapes stand in for meshes**, which can't be downloaded: a cone for a tree, a lump for a rock, otherwise a box, each the size of the real thing. A gap or an overlap smaller than the box may not be real.
 - **Campers and counselors** are hatched figures in their colours, their name about where it hangs.
-- **Surface textures**, particles and everything the client draws (the HUD, buy prompts) are missing.
+- **Surface textures**, particles, prompts and everything the client draws (the HUD) are missing.
+- **Long labels** might wrap in Roblox: the code turns `TextWrapped` off after `TextScaled`, whose docs say it turns wrapping on. The pictures go by the code.
 - **Ground beside a building's cut** is a little rough: how Roblox shares out a voxel that is only partly dug is worked out, not measured.
 
 ## Publish

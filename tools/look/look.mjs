@@ -14,6 +14,7 @@ const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const OUT = `${ROOT}build/look/`;
 const DATA = `${ROOT}build/look-data/`;
 const SIZE = [1280, 720]; // a small window, in the pixels Roblox sizes labels in
+const CHECKED = [900, 320]; // the self-check's window: as wide as the arch's sign needs, and quick to draw
 
 const SCENES = [
 	{ name: "opening", title: "Opening season, 10:00", season: 1, hour: 10, full: false },
@@ -113,8 +114,14 @@ async function shoot(page, file) {
 	console.log(file);
 }
 
+async function resize(page, [width, height]) {
+	await page.setViewportSize({ width, height });
+	await page.waitForFunction((w) => document.querySelector("canvas").width === w * devicePixelRatio, width);
+}
+
 async function all(words) {
 	const scenes = words.length > 0 ? [chosen(words)] : SCENES;
+	rmSync(OUT, { recursive: true, force: true });
 	const file = `${OUT}index.html`;
 	const data = await build(scenes, file);
 	const wrong = [];
@@ -124,9 +131,9 @@ async function all(words) {
 				await page.evaluate(([i, name]) => look.shoot(i, name), [id, view.name]);
 				await shoot(page, `${OUT}${scene.name}-${view.name}.png`);
 			}
-			const view = scene.views.find((v) => v.name === "flagpole-green");
-			await page.evaluate(([i, name]) => look.shoot(i, name), [id, view.name]);
-			const found = await check(page, id, view, SIZE);
+			await resize(page, CHECKED);
+			const found = await check(page, scene, scene.views.find((v) => v.name === "flagpole-green"), CHECKED);
+			await resize(page, SIZE);
 			console.log(`self-check, ${scene.name}:\n  ${found.say.join("\n  ")}`);
 			wrong.push(...found.wrong.map((w) => `${scene.name}: ${w}`));
 		}
@@ -171,9 +178,7 @@ async function at(words) {
 }
 
 const [command, ...words] = process.argv.slice(2);
-if (command === "all") {
-	rmSync(OUT, { recursive: true, force: true });
-	await all(words);
-} else if (command === "page") await build(SCENES, `${OUT}index.html`);
+if (command === "all") await all(words);
+else if (command === "page") await build(SCENES, `${OUT}index.html`);
 else if (command === "at") await at(words);
 else fail("usage: look.mjs all [season hour [full]] | page | at <from> <to> [season hour [full]]");

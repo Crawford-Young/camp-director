@@ -10,8 +10,9 @@ Roblox camp-director tycoon: run a summer camp, keep track of the campers, upgra
 | `src/server/` | `ServerScriptService.Server` | Server glue: the world build (`CampBuilder` → `TerrainBuilder`, `Sky`, `Scenery`, `Furnishings`, `Art`), the camp day (`DayClock` → `Sky`, `Audio`), the water blob that launches players (`BlobService`), camper and counselor character rigs (`Rigs`), the cars (`CarModels`), players, remotes, DataStores, receipts, the Studio test panel (`TestPanel`) |
 | `src/client/` | `StarterPlayer.StarterPlayerScripts.Client` | The HUD LocalScript: displays server state, asks the server to act; `BlobClient` moves the player's own character when the blob launches it; `TestPanel` draws the Studio test panel |
 | `tests/` | not synced | `*.spec.luau` run by `lune run tests/run` (tiny harness in `tests/harness.luau`); `whole-camp.spec.luau`, `camp-rules.spec.luau`, `blob-launch.spec.luau`, `camp-sounds.spec.luau`, `server-trust.spec.luau`, `head-counselor.spec.luau`, `test-panel.spec.luau` and `seasons-shown.spec.luau` play the real server code on the engine stand-ins in `roblox.luau` (README, Work on it) |
+| `tools/look/` | not synced | Dev tool: draws the camp the server builds as an offline page and pictures, without Studio (README, See the camp without Studio) |
 
-A new top-level folder needs a mapping in `default.project.json`.
+A new top-level folder that goes into the place needs a mapping in `default.project.json`.
 
 The world is code-built at server start from the transcribed valley dataset, every position from `Shared.Sites` placed with `CampBuilder.ground()`; purchasable sites start as lots (`Shared.Lots`). Tree/rock meshes are in `WorldArt.NATURE`, with `WorldArt.TREES`/`ROCKS` as stand-ins (see README, The world). `Lighting.Technology` (`Future`) is set in the place because scripts can't set it, and StreamingEnabled stays on.
 
