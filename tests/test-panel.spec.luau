@@ -9,6 +9,7 @@ local CampDay = require("../src/shared/CampDay")
 local Economy = require("../src/shared/Economy")
 local Harness = require("./harness")
 local Heightmap = require("../src/shared/Heightmap")
+local Products = require("../src/shared/Products")
 local Roblox = require("./roblox")
 local SaveData = require("../src/shared/SaveData")
 local Seasons = require("../src/shared/Seasons")
@@ -48,8 +49,8 @@ local function sameAs(a: any, b: any): boolean
 end
 
 -- A server that has opened, and Ann, who directs its camp.
-local function open(studio: boolean): (any, any)
-	local world = Roblox.new(1)
+local function open(studio: boolean, store: { [string]: any }?): (any, any)
+	local world = Roblox.new(1, store)
 	world.studio = studio
 	world.start()
 	while not world.ReplicatedStorage:FindFirstChild("OutfitPreviews") and #world.errors == 0 and world.now < 60 do
@@ -212,6 +213,11 @@ describe("the test panel in Studio", function()
 		press("stray")
 		run(world, 1)
 		expect(string.find(table.concat(world.told[ann], "\n"), "slipping away", 1, true) ~= nil).toBe(true)
+		local off = false
+		for _, found in world.workspace.Camp.Campers:GetDescendants() do
+			off = off or (found.ClassName == "ProximityPrompt" and found.ActionText == "Call back")
+		end
+		expect(off).toBe(true)
 	end)
 
 	it("moves the day on", function()
@@ -236,6 +242,27 @@ describe("the test panel in Studio", function()
 				expect(math.abs(at.X - to.x) + math.abs(at.Z - to.z) < 0.01).toBe(true)
 			end
 		end
+	end)
+
+	it("gets a player out of a bunk to take them there", function()
+		press("lightsOut") -- a camper in every bunk
+		press("rush") -- and up again, so the bunks are free
+		run(world, 5)
+		local bunk
+		for _, found in world.workspace:GetDescendants() do
+			if found.ClassName == "ProximityPrompt" and found.ActionText == "Lie down" and found.Enabled then
+				bunk = found
+				break
+			end
+		end
+		world.press(ann, bunk)
+		local root, humanoid = ann.Character.PrimaryPart, ann.Character:FindFirstChildOfClass("Humanoid")
+		expect(root.Anchored).toBe(true)
+		press("arch")
+		run(world, 1)
+		expect(root.Anchored).toBe(false)
+		expect(humanoid.PlatformStand).toBe(false)
+		expect(bunk.ActionText).toBe("Lie down")
 	end)
 
 	it("fills the camp first when a place isn't built", function()
@@ -269,6 +296,48 @@ describe("the test panel in Studio", function()
 			end
 		end
 		expect(kept.cash < 1e6).toBe(true)
+	end)
+
+	-- The first press moves only the clock, so everyone plays on in the camp they saved.
+	it("keeps nothing of what anyone buys or earns after the first press", function()
+		local store = {}
+		for _, id in { ANN, 22, 33 } do
+			local rich = SaveData.default(config.startingCash, config.startingCabins)
+			rich.cash = 5e5
+			store[`player_{id}`] = rich
+		end
+		local camp, owner = open(true, store)
+		local staff = camp.join("Ben", 22)
+		run(camp, 2)
+		camp.send(camp.ReplicatedStorage.Remotes.TestPanel, owner, "bell")
+		local late = camp.join("Cal", 33)
+		run(camp, 2)
+		local saves = {}
+		for id, player in { [ANN] = owner, [22] = staff, [33] = late } do
+			saves[id] = TestChecks.copy(camp.module("DataService").get(player).profile)
+		end
+		for _, order in { { "activity", "messHall" }, { "cabin", 2 }, { "counselor", 1 }, { "shoes" } } do
+			camp.ask(owner, table.unpack(order))
+			run(camp, 1)
+		end
+		for _, player in { staff, late } do
+			camp.ask(player, "shoes")
+			run(camp, 1)
+			expect(player:GetAttribute("TrailShoes")).toBe(true)
+		end
+		expect(string.find(shown(camp, "Activities"), "messHall", 1, true) ~= nil).toBe(true)
+		local receipt = { PurchaseId = "p1", ProductId = Products.developerProducts.cashPack, PlayerId = ANN }
+		local answer = camp.game:GetService("MarketplaceService").ProcessReceipt(receipt)
+		expect(string.find(tostring(answer), "NotProcessedYet", 1, true) ~= nil).toBe(true)
+		run(camp, 70)
+		camp.close(FRAME)
+		for id, save in saves do
+			local kept = camp.store[`player_{id}`]
+			save.lock, kept.lock = nil, nil
+			if not sameAs(kept, save) then
+				error(`player {id}'s save changed`)
+			end
+		end
 	end)
 end)
 

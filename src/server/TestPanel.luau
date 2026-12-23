@@ -13,6 +13,7 @@ local Treads = require(Shared:WaitForChild("Treads") :: ModuleScript)
 local CampBuilder = require(script.Parent:WaitForChild("CampBuilder") :: ModuleScript)
 local CampService = require(script.Parent:WaitForChild("CampService") :: ModuleScript)
 local DayClock = require(script.Parent:WaitForChild("DayClock") :: ModuleScript)
+local Furnishings = require(script.Parent:WaitForChild("Furnishings") :: ModuleScript)
 
 local STAND = 4 -- how high over the floor a player is put down
 local WINDOW = 20 -- seconds the server's step figures look back over
@@ -31,13 +32,16 @@ local function go(player: Player, at: TestChecks.Go)
 	end)
 	local character = player.Character
 	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-	if not character or not humanoid then
+	local root = character and character:FindFirstChild("HumanoidRootPart")
+	if not character or not humanoid or not root or not root:IsA("BasePart") then
 		return
 	end
+	Furnishings.getUp(player)
 	if humanoid.SeatPart then
 		humanoid.Sit = false -- a seat would hold on to them
 		task.wait(0.2)
 	end
+	root.AssemblyLinearVelocity = Vector3.zero -- they may be flying off the blob
 	character:PivotTo(CFrame.lookAt(to, Vector3.new(at.look.x, to.Y, at.look.z)))
 end
 

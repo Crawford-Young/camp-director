@@ -56,7 +56,7 @@ TestChecks.LIST = {
 		title = "Wandering off",
 		judge = "With no counselors, someone should walk off within about 4 minutes, and nothing should warn you before "
 			.. "they pass the fence. With enough counselors, everyone stays. One you bring back stays at least "
-			.. "45 seconds.",
+			.. "45 seconds. (If you own the Head Counselor pass, you still count as one counselor.)",
 		buttons = {
 			camp("unwatched", "Camp with no counselors", "unwatched"),
 			camp("watched", "Camp with enough counselors", "watched"),

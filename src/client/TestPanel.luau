@@ -58,12 +58,12 @@ function TestPanel.start(gui: ScreenGui, kit: Kit)
 	end)
 	title.Size = UDim2.new(1, 0, 0, 28)
 
-	server = kit.text(frame, 36, 14, 2)
+	server = kit.text(frame, 52, 14, 2) -- three lines: the first can wrap
 	server.TextWrapped = true
 
 	body = Instance.new("ScrollingFrame")
 	body.LayoutOrder = 3
-	body.Size = UDim2.new(1, 0, 1, -76)
+	body.Size = UDim2.new(1, 0, 1, -92)
 	body.BackgroundTransparency = 1
 	body.BorderSizePixel = 0
 	body.ScrollBarThickness = 6
