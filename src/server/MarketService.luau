@@ -80,7 +80,7 @@ local function confirmPass(player: Player, key: string, passId: number)
 				if denied == SLOW_ANSWERS then
 					CampService.notify(
 						player,
-						"Roblox hasn't confirmed that purchase yet. It starts working once it does"
+						"Roblox hasn't confirmed that purchase yet. It starts working once it does, or when you rejoin"
 					)
 				end
 				error("not owned yet")
