@@ -1,6 +1,8 @@
 --!strict
 local Harness = require("./harness")
 local Boundary = require("../src/shared/Boundary")
+local CampDay = require("../src/shared/CampDay")
+local Fights = require("../src/shared/Fights")
 local Heightmap = require("../src/shared/Heightmap")
 local HidingSpots = require("../src/shared/HidingSpots")
 local MissingRules = require("../src/shared/MissingRules")
@@ -41,7 +43,6 @@ end
 
 describe("MissingRules constants", function()
 	it("exposes the tuned values", function()
-		expect(MissingRules.WANDER_CHANCE_PER_SECOND).toBeCloseTo(1 / 120)
 		expect(MissingRules.RESCUE_RANGE).toBe(12)
 		expect(MissingRules.RETURN_FLOOR).toBe(60)
 	end)
@@ -333,48 +334,87 @@ describe("MissingRules.walkOut", function()
 	end)
 end)
 
-describe("MissingRules.wanders", function()
-	it("never happens to a supervised camper", function()
-		expect(MissingRules.wanders(true, 1000, 0)).toBe(false)
+describe("MissingRules.restless", function()
+	-- The seconds an unwatched camper of a steady `mood` takes to leave, from calm, on the server's tick.
+	local function leavesAfter(mood: number, asleep: boolean): number
+		local restless, seconds = 0, 0
+		while not MissingRules.leaves(restless) do
+			restless = MissingRules.restless(restless, 0.5, mood, false, asleep)
+			seconds += 0.5
+			assert(seconds < 1000, "never leaves")
+		end
+		return seconds
+	end
+
+	it("exposes the tuned values", function()
+		expect(MissingRules.LEAVES_HAPPY).toBe(240)
+		expect(MissingRules.LEAVES_SAD).toBe(45)
+		expect(MissingRules.IN_BED).toBe(0.75)
+		expect(MissingRules.CALMS).toBe(30)
 	end)
-	it("compares the roll to 1 - (1 - p)^dt with the default chance", function()
-		-- dt 1: 1 - 119/120 = 0.008333
-		expect(MissingRules.wanders(false, 1, 0.005)).toBe(true)
-		expect(MissingRules.wanders(false, 1, 0.01)).toBe(false)
-		-- dt 10: 1 - (119/120)^10 = 0.0803
-		expect(MissingRules.wanders(false, 10, 0.07)).toBe(true)
-		expect(MissingRules.wanders(false, 10, 0.09)).toBe(false)
+	it("fills in 45 s at the lowest mood and 240 s at the highest", function()
+		expect(MissingRules.restless(0, 9, 0, false, false)).toBeCloseTo(9 / 45)
+		expect(MissingRules.restless(0, 24, 1, false, false)).toBeCloseTo(24 / 240)
+		expect(math.abs(leavesAfter(0, false) - 45) <= 0.5).toBe(true)
+		expect(math.abs(leavesAfter(1, false) - 240) <= 0.5).toBe(true)
 	end)
-	it("uses a custom chance when given", function()
-		-- p 0.5, dt 1: threshold 0.5
-		expect(MissingRules.wanders(false, 1, 0.4, 0.5)).toBe(true)
-		expect(MissingRules.wanders(false, 1, 0.6, 0.5)).toBe(false)
+	it("fills on a straight line between the two rates", function()
+		expect(MissingRules.restless(0.1, 10, 0.5, false, false)).toBeCloseTo(0.1 + 10 * (1 / 45 + 1 / 240) / 2)
 	end)
-	it("needs the roll strictly below the threshold", function()
-		expect(MissingRules.wanders(false, 1, 0.5, 0.5)).toBe(false)
-		-- dt 0: threshold 0, so even roll 0 does not wander
-		expect(MissingRules.wanders(false, 0, 0)).toBe(false)
+	it("sends the unhappier camper off first", function()
+		local last = 0
+		for step = 0, 10 do
+			local seconds = leavesAfter(step / 10, false)
+			expect(seconds > last).toBe(true)
+			last = seconds
+		end
+	end)
+	it(
+		"fills at three quarters of the rate in bed, so a contented camper sleeps the night unless it was restless",
+		function()
+			local night = CampDay.DEFAULT.night[2].seconds -- lights out
+			expect(MissingRules.restless(0, 24, 1, false, true)).toBeCloseTo(0.75 * 24 / 240)
+			expect(leavesAfter(1, true) > night).toBe(true)
+			expect(leavesAfter(0, true) < night).toBe(true)
+			expect(MissingRules.leaves(MissingRules.restless(0.8, 70, 1, false, true))).toBe(true)
+		end
+	)
+	it("empties in 30 s under a counselor's watch, whatever the mood", function()
+		for _, mood in { 0, 0.5, 1 } do
+			expect(MissingRules.restless(0.8, 15, mood, true, false)).toBeCloseTo(0.3)
+			expect(MissingRules.restless(0.8, 30, mood, true, true)).toBe(0)
+		end
+	end)
+	it("never lets a watched camper leave", function()
+		expect(MissingRules.leaves(MissingRules.restless(1, 0.5, 0, true, false))).toBe(false)
+	end)
+	it("keeps a rescued camper, back at 0, in camp for at least 30 s", function()
+		expect(MissingRules.leaves(MissingRules.restless(0, 30, 0, false, false))).toBe(false)
+	end)
+	it("stays within 0..1 and still for no time at all", function()
+		expect(MissingRules.restless(0.9, 1000, 0, false, false)).toBe(1)
+		expect(MissingRules.restless(0.4, 0, 0, false, false)).toBe(0.4)
+	end)
+	it("rejects a negative or infinite dt", function()
+		for _, dt in { -1, math.huge } do
+			expect(function()
+				MissingRules.restless(0, dt, 1, false, false)
+			end).toThrow("dt must be >= 0 and finite")
+		end
 	end)
 end)
 
-describe("MissingRules grace period", function()
-	it("is 30 seconds", function()
-		expect(MissingRules.RESCUE_GRACE).toBe(30)
+describe("MissingRules.leaves", function()
+	it("is once it is full", function()
+		expect(MissingRules.leaves(0.999)).toBe(false)
+		expect(MissingRules.leaves(1)).toBe(true)
 	end)
-	it("blocks the random wander while grace remains", function()
-		expect(MissingRules.wanders(false, 1, 0, nil, 10)).toBe(false)
-		expect(MissingRules.wanders(false, 1, 0, nil, 0.1)).toBe(false)
-	end)
-	it("allows the random wander once grace is spent", function()
-		expect(MissingRules.wanders(false, 1, 0, nil, 0)).toBe(true)
-		expect(MissingRules.wanders(false, 1, 0, nil, nil)).toBe(true)
-	end)
-	it("does not affect the outside or depleted checks", function()
-		local outside = { depleted = false, x = 230, z = 0, supervised = false }
-		local depleted = { depleted = true, x = 0, z = 0, supervised = false }
-		-- check takes no grace input, so a rescued camper still goes missing for these
-		expect(MissingRules.check(outside)).toBe("wandered")
-		expect(MissingRules.check(depleted)).toBe("unhappy")
+end)
+
+describe("MissingRules.reason", function()
+	it("is unhappy for a camper the list calls grumpy or angry, else wandered", function()
+		expect(MissingRules.reason(Fights.GRUMPY_BELOW - 0.01)).toBe("unhappy")
+		expect(MissingRules.reason(Fights.GRUMPY_BELOW)).toBe("wandered")
 	end)
 end)
 
