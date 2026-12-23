@@ -814,6 +814,12 @@ local function refreshTracker(folder: Instance?)
 	tracker = { beam = beam, from = hrp, to = nearest }
 end
 
+-- A frame later and on its own: it loads the shape of the ground, which the HUD needn't wait for.
+task.delay(0, function()
+	local BlobClient = require(script:WaitForChild("BlobClient") :: ModuleScript)
+	BlobClient.start()
+end)
+
 -- Main loop ----------------------------------------------------------------------------------
 
 while true do
