@@ -10,6 +10,7 @@ local CampDay = require("../src/shared/CampDay")
 local Economy = require("../src/shared/Economy")
 local Fights = require("../src/shared/Fights")
 local Harness = require("./harness")
+local HidingSpots = require("../src/shared/HidingSpots")
 local MissingRules = require("../src/shared/MissingRules")
 local Rating = require("../src/shared/Rating")
 local Roblox = require("./roblox")
@@ -27,7 +28,19 @@ local TICK = 0.5
 local DAY = CampDay.seconds(CampDay.DEFAULT.day) + CampDay.seconds(CampDay.DEFAULT.night)
 local ANN, BEN = 11, 22
 
-local world = Roblox.new(1)
+-- When the server first asks for the hiding spots, which take a while to work out.
+local world
+local spotsAsked: { at: number, worldUp: boolean }?
+local watchedSpots = table.clone(HidingSpots)
+function watchedSpots.spots(...)
+	spotsAsked = spotsAsked
+		or {
+			at = world.now,
+			worldUp = world.ReplicatedStorage:FindFirstChild("OutfitPreviews") ~= nil,
+		}
+	return HidingSpots.spots(...)
+end
+world = Roblox.new(1, nil, { HidingSpots = watchedSpots })
 
 -- What went wrong, and when.
 local problems = {}
@@ -611,6 +624,14 @@ local function story()
 		return mostAsleep > Economy.capacity(config, { 1 }) and sleptIn[2] == true
 	end)
 	did.cabin = did.cabin and stands(cabinSite(2)) and not stands(cabinSite(3))
+	-- A day with the Mess Hall and the Campfire Ring both up, so every bell with a place to send campers is heard.
+	play(DAY, function()
+		keepWatch()
+		build(ann, { "campfire" })
+	end, function()
+		return owns("campfire")
+	end)
+	play(DAY, keepWatch)
 
 	-- Ann leaves, and Ben runs the camp from his own save.
 	did.annOwned = published("Activities")
@@ -697,6 +718,10 @@ describe("a whole camp", function()
 		expect(did.trouble).toBe(true)
 		expect(brokenUp > 1 and stormedOff > 0).toBe(true)
 		expect(cooledOff >= 2).toBe(true)
+	end)
+
+	it("works out the hiding spots after building the world, before the first tick", function()
+		expect(spotsAsked).toEqual({ at = opened, worldUp = true })
 	end)
 
 	it("brings lost campers back inside, and calls back one on its way out", function()

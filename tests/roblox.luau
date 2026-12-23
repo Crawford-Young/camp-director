@@ -117,8 +117,9 @@ local function saved(value: any): any
 end
 
 -- A fresh server that hasn't started. `seed` picks every Random the server makes; `store` is the DataStore's contents,
--- carried from an earlier world to test a rejoin.
-function Roblox.new(seed: number, store: { [string]: any }?): World
+-- carried from an earlier world to test a rejoin; `swaps` are shared modules, by name, that the server's own requires
+-- get in place of the real ones.
+function Roblox.new(seed: number, store: { [string]: any }?, swaps: { [string]: any }?): World
 	local world = {
 		now = 0,
 		-- Script errors and warn() calls; what each player was told; who was kicked and why.
@@ -637,7 +638,7 @@ function Roblox.new(seed: number, store: { [string]: any }?): World
 	-- The tree default.project.json makes of src/shared and src/server.
 	local sharedFolder = create("Folder", "Shared", ReplicatedStorage)
 	for name, module in shared do
-		loaded[create("ModuleScript", name, sharedFolder)] = module
+		loaded[create("ModuleScript", name, sharedFolder)] = swaps and swaps[name] or module
 	end
 	local server = create("Script", "Server", game:GetService("ServerScriptService"))
 	for name in sources do

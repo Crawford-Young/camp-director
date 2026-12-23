@@ -415,10 +415,6 @@ local GREEN: Site = (function()
 end)()
 -- Arrivals stop on main street at the green's north edge.
 local ARRIVE_AT: Point = { x = GREEN.x + 3, z = GREEN.z + 12 }
--- Where straying campers head, worked out here (1 to 2 s, after about 1 s to place the trees) so that the first one to
--- stray doesn't stall the server.
-local HIDEOUTS = HidingSpots.spots()
-assert(#HIDEOUTS > 0, "nowhere outside the fence for a camper to hide")
 
 -- Whether (x, z) is inside a walk-in shell's pad grown by `margin`.
 local function inShell(x: number, z: number, margin: number): boolean
@@ -1094,7 +1090,8 @@ local function stray(camp: Camp, camper: Camper, reason: MissingRules.Reason)
 	camper.state = "straying"
 	camper.activityId = nil
 	camper.reason = reason
-	local hideout = HIDEOUTS[camp.rng:NextInteger(1, #HIDEOUTS)]
+	local hideouts = HidingSpots.spots()
+	local hideout = hideouts[camp.rng:NextInteger(1, #hideouts)]
 	setOff(camper, function(from)
 		return MissingRules.walkOut(from.x, from.z, hideout), nil, nil
 	end)
@@ -2820,6 +2817,13 @@ function CampService.start()
 				letStaffSpend(player, arg)
 			end)
 		end
+	end)
+
+	-- Works out the hiding spots now and keeps them (HidingSpots), so that the first camper to stray doesn't stall the
+	-- server. Deferred, so the rest of the server starts first; it never yields, so it's done before the first tick. The
+	-- scenery has placed the trees it reads by now, which is most of the time it would take.
+	task.defer(function()
+		assert(#HidingSpots.spots() > 0, "nowhere outside the fence for a camper to hide")
 	end)
 
 	Players.PlayerRemoving:Connect(CampService.close)
