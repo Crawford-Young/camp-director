@@ -1,12 +1,14 @@
 --!strict
 -- The HUD: cash, income, rating, the camp's team, the camper list (missing campers first), a shop, notices, and the
 -- Head Counselor tracker beam. Staff also see their own pay, and buy for the camp only while the director lets them.
+-- A button mutes the game's sounds for this player alone.
 -- It only displays server state (the camp's in CampState, the player's own in their attributes) and asks the server to
 -- act.
 
 local MarketplaceService = game:GetService("MarketplaceService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local SoundService = game:GetService("SoundService")
 local Workspace = game:GetService("Workspace")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
@@ -720,6 +722,35 @@ player:GetAttributeChangedSignal("Role"):Connect(refreshTeam)
 -- A name in the list can reach this client before its player does.
 Players.PlayerAdded:Connect(refreshTeam)
 refreshTeam()
+
+-- Sound --------------------------------------------------------------------------------------
+
+-- A group of this client's own: the server would replicate over a Volume changed here, but it never sets SoundGroup.
+local soundGroup = Instance.new("SoundGroup")
+soundGroup.Name = "PlayerSounds"
+soundGroup.Volume = 1
+soundGroup.Parent = SoundService
+
+local function group(item: Instance)
+	if item:IsA("Sound") then
+		item.SoundGroup = soundGroup
+	end
+end
+-- Every Sound here is under workspace: the camp's, and Roblox's own in the characters. Later ones stream or spawn in.
+Workspace.DescendantAdded:Connect(group)
+for _, item in Workspace:GetDescendants() do
+	group(item)
+end
+
+local soundToggle: TextButton
+soundToggle = button(column, "Sound: on", GREEN, 3, function()
+	local on = soundGroup.Volume == 0
+	soundGroup.Volume = if on then 1 else 0
+	soundToggle.Text = if on then "Sound: on" else "Sound: off"
+	soundToggle.BackgroundColor3 = if on then GREEN else MUTED
+end)
+soundToggle.Size = UDim2.fromOffset(130, 32)
+soundToggle.TextSize = 16
 
 -- Camper list and tracker --------------------------------------------------------------------
 

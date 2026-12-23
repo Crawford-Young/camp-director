@@ -17,6 +17,7 @@ local FRAME = 1 / 4
 local DAY = CampDay.seconds(CampDay.DEFAULT.day) + CampDay.seconds(CampDay.DEFAULT.night)
 local DIRECTOR = 11
 local SLACK = 2 -- seconds a wait may look off by: the server counts campers once a tick
+local BELL_SLACK = 2 * FRAME -- a bell and its new block may be seen a frame or so apart, either way
 local TOYS = {
 	high_dive = "At High Dive",
 	waterfront_dock = "At Swim Dock", -- the low dive
@@ -66,7 +67,9 @@ describe("the camp's sounds", function()
 		end
 		return back
 	end
-	local block, bells = CampDay.at(CampDay.DEFAULT, 0).block.id, 0
+	local block = CampDay.at(CampDay.DEFAULT, 0).block.id
+	-- When each new block began and each bell rang; `rung` starts at 0 so a bell at the start counts too.
+	local changes: { number }, rings: { number }, rung = {}, {}, 0
 	local wrong: { string } = {}
 	local visited: { [string]: boolean } = {}
 	-- By activity id: the most and the least its wait can have run down since it last played, and how many times that was;
@@ -112,8 +115,12 @@ describe("the camp's sounds", function()
 		local now = CampDay.at(CampDay.DEFAULT, world.now - opened).block.id
 		if now ~= block then
 			block = now
-			bells += 1
+			table.insert(changes, world.now - opened)
 		end
+		for _ = rung + 1, world.played.Bell or 0 do
+			table.insert(rings, world.now - opened)
+		end
+		rung = world.played.Bell or 0
 		local at: { [string]: number } = {}
 		-- Standing there for two frames, which is one of the server's ticks, or for one: a rider moves again after one.
 		local settled: { [string]: number } = {}
@@ -220,14 +227,34 @@ describe("the camp's sounds", function()
 		end
 	end
 
+	-- Each bell answers one new block close by, and each new block gets one.
+	local unrung = table.clone(changes)
+	local offBeat: { string } = {}
+	for _, rang in rings do
+		local answered = false
+		for i, changed in unrung do
+			if math.abs(rang - changed) <= BELL_SLACK then
+				table.remove(unrung, i)
+				answered = true
+				break
+			end
+		end
+		if not answered then
+			table.insert(offBeat, `{rang} s: the bell rang with no new block`)
+		end
+	end
+	for _, changed in unrung do
+		table.insert(offBeat, `{changed} s: a new block with no bell`)
+	end
+
 	it("plays without a script error", function()
 		expect(world.errors).toEqual({})
 		expect(world.warnings).toEqual({})
 	end)
 
 	it("rings the bell at every new block and at no other time", function()
-		expect(bells).toBe(days * (#CampDay.DEFAULT.day + #CampDay.DEFAULT.night))
-		expect(world.played.Bell).toBe(bells)
+		expect(offBeat).toEqual({})
+		expect(#changes).toBe(days * (#CampDay.DEFAULT.day + #CampDay.DEFAULT.night))
 	end)
 
 	it("sounds an activity while campers are at it and at no other time", function()
