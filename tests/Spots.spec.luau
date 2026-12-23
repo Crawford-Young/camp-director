@@ -346,35 +346,38 @@ local function hopsIn(id: string, spot: Spots.Spot): { Sites.Point }
 end
 
 describe("The walk to a spot", function()
-	it("never crosses water: every hop from the stop is on dry ground or the site's floor", function()
-		local all = {}
-		for _, activity in Economy.ACTIVITIES do
-			all[activity.id] = true
-		end
-		local bad, walked = {}, 0
-		for activity in Seasons.visitable(all) do
-			local id = assert(Sites.activitySite(activity))
-			for _, s in Spots.forSite(id) do
-				local hops = hopsIn(id, s)
-				local wet = 0
-				for k = 2, #hops do
-					local a, b = hops[k - 1], hops[k]
-					for t = 0, 1, 0.01 do
-						local x, z = a.x + (b.x - a.x) * t, a.z + (b.z - a.z) * t
-						if not Spots.floor(id, x, z) and Heightmap.water(x, z) then
-							wet += 1
+	it(
+		"never crosses water on foot: every hop from the stop is on dry ground, the site's floor or its swim lane",
+		function()
+			local all = {}
+			for _, activity in Economy.ACTIVITIES do
+				all[activity.id] = true
+			end
+			local bad, walked = {}, 0
+			for activity in all do
+				local id = assert(Sites.activitySite(activity))
+				for _, s in Spots.forSite(id) do
+					local hops = hopsIn(id, s)
+					local wet = 0
+					for k = 2, #hops do
+						local a, b = hops[k - 1], hops[k]
+						for t = 0, 1, 0.01 do
+							local x, z = a.x + (b.x - a.x) * t, a.z + (b.z - a.z) * t
+							if not Spots.floor(id, x, z) and Heightmap.water(x, z) then
+								wet += 1
+							end
 						end
 					end
-				end
-				walked += 1
-				if wet > 0 then
-					table.insert(bad, `{fmt(id, s)} wet at {wet}`)
+					walked += 1
+					if wet > 0 then
+						table.insert(bad, `{fmt(id, s)} wet at {wet}`)
+					end
 				end
 			end
+			expect(walked > 200).toBe(true)
+			expect(bad).toEqual({})
 		end
-		expect(walked > 200).toBe(true)
-		expect(bad).toEqual({})
-	end)
+	)
 
 	it("keeps clear of everything standing on the swim dock", function()
 		local bad = {}

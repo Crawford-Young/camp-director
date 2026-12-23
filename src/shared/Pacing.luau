@@ -41,7 +41,7 @@ Pacing.DEFAULTS = table.freeze({
 	staySeconds = 720,
 	-- In a camp with no crowd at the drop-off: the mean walk there from an activity, the ride's drive in, and the next
 	-- camper's.
-	bedHeldSeconds = 53,
+	bedHeldSeconds = 57,
 	happiness = 0.75,
 	cash2x = false,
 	limitHours = 100,
@@ -49,8 +49,9 @@ Pacing.DEFAULTS = table.freeze({
 })
 
 -- { beds, seconds a bed is held }: the mean of the simulated camp day at 4.25 stars. Every arrival and every ride home
--- share the drop-off's one stop, so the bigger the camp the longer a car waits its turn.
-local HELD = table.freeze({ { 0, Pacing.DEFAULTS.bedHeldSeconds }, { 24, 54 }, { 48, 55 }, { 88, 65 } })
+-- share the drop-off's one stop, so the bigger the camp the longer a car waits its turn. That day was measured before
+-- campers swam out to the water toys, which adds 4 s to the mean walk back, counted here at every size.
+local HELD = table.freeze({ { 0, Pacing.DEFAULTS.bedHeldSeconds }, { 24, 58 }, { 48, 59 }, { 88, 69 } })
 
 -- How long a bed earns nothing between two campers in a camp of `beds`, on the straight lines between HELD's sizes.
 function Pacing.bedHeld(beds: number): number

@@ -246,25 +246,3 @@ describe("Seasons.activitiesTotal", function()
 		expect(Seasons.activitiesTotal(5, {})).toBe(15)
 	end)
 end)
-
-describe("Seasons.visitable", function()
-	it("drops the activities across open water and keeps the rest", function()
-		local out = Seasons.visitable({
-			highDive = true,
-			waterBlob = true,
-			waterslide = true,
-			swimDock = true,
-			messHall = true,
-		})
-		expect(out.highDive).toBe(nil)
-		expect(out.waterBlob).toBe(nil)
-		expect(out.waterslide).toBe(nil)
-		expect(out.swimDock).toBe(true)
-		expect(out.messHall).toBe(true)
-	end)
-	it("does not change the set it is given", function()
-		local owned = { highDive = true }
-		Seasons.visitable(owned)
-		expect(owned.highDive).toBe(true)
-	end)
-end)
