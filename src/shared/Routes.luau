@@ -415,17 +415,17 @@ local function ends(x: number, z: number): { End }
 		return { { node = doorNode[shell.id], via = { shell.exit }, toll = 0 } }
 	end
 	local out: { End } = {}
-	local function add(leg: Leg, p: Point, toll: number)
+	local function joinBy(leg: Leg, p: Point, toll: number)
 		table.insert(out, { node = leg.i, via = { p }, other = leg.j, toll = toll })
 		table.insert(out, { node = leg.j, via = { p }, other = leg.i, toll = toll })
 	end
 	local leg, p = join(x, z, false)
 	local wet = if Heightmap.water(x, z) then 0 else wading(point(x, z), p)
-	add(leg :: Leg, p, wet * WADE)
+	joinBy(leg :: Leg, p, wet * WADE)
 	if wet > 0 then
 		local dryLeg, dryPoint = join(x, z, true)
 		if dryLeg then
-			add(dryLeg, dryPoint, 0)
+			joinBy(dryLeg, dryPoint, 0)
 		end
 	end
 	return out
