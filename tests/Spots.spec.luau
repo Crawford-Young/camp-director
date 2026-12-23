@@ -13,6 +13,7 @@ local Scale = require("../src/shared/Scale")
 local Seasons = require("../src/shared/Seasons")
 local Sites = require("../src/shared/Sites")
 local Spots = require("../src/shared/Spots")
+local Treads = require("../src/shared/Treads")
 local Waterfront = require("../src/shared/Waterfront")
 
 local describe, it, expect = Harness.describe, Harness.it, Harness.expect
@@ -658,6 +659,19 @@ describe("Spots.openBeside", function()
 	end)
 end)
 
+describe("Spots.openBeside on the footbridge", function()
+	it("stands the counselor on the deck, not in the fight", function()
+		local deck = assert(Treads.DECKS.welcome_bridge)
+		local fx, fz = (deck.from.x + deck.to.x) / 2, deck.from.z
+		for _, from in { { -40, 0 }, { 40, 0 }, { 0, 40 } } do
+			local x, z = Spots.openBeside(fx, fz, fx + from[1], fz + from[2], 6)
+			expect(math.sqrt((x - fx) ^ 2 + (z - fz) ^ 2)).toBeCloseTo(6)
+			expect(Treads.height(x, z) ~= nil or Heightmap.water(x, z) == nil).toBe(true)
+			expect(Spots.openHop(x, z, fx, fz)).toBe(true)
+		end
+	end)
+end)
+
 describe("Spots.openHop", function()
 	it("is true over the soccer pitch", function()
 		local at = byId.soccer_pitch
@@ -679,6 +693,27 @@ describe("Spots.openHop", function()
 		expect(Spots.siteAt(office.x - 40, office.z)).toBe(nil)
 		expect(Spots.siteAt(office.x + 40, office.z)).toBe(nil)
 		expect(Spots.openHop(office.x - 40, office.z, office.x + 40, office.z)).toBe(false)
+	end)
+	it("is true along the footbridge and off its end, false over its rail", function()
+		local deck = assert(Treads.DECKS.welcome_bridge)
+		local x, z = (deck.from.x + deck.to.x) / 2, deck.from.z
+		expect(Heightmap.water(x, z) ~= nil).toBe(true)
+		expect(Spots.openHop(x - 3, z, x + 3, z)).toBe(true)
+		expect(Spots.openHop(deck.to.x - 2, z, deck.to.x + 4, z)).toBe(true)
+		expect(Spots.openHop(x, z, x, z + deck.width)).toBe(false)
+	end)
+	it("is true up and down a flight, false over its side", function()
+		for _, f in Treads.FLIGHTS do
+			local length = math.sqrt((f.high.x - f.low.x) ^ 2 + (f.high.z - f.low.z) ^ 2)
+			local ux, uz = (f.high.x - f.low.x) / length, (f.high.z - f.low.z) / length
+			local x, z = (f.low.x + f.high.x) / 2, (f.low.z + f.high.z) / 2
+			expect(Spots.openHop(x - ux * 3, z - uz * 3, x + ux * 3, z + uz * 3)).toBe(true)
+			local side = f.width / 2 + 3
+			local drop = (Treads.height(x, z) :: number) - Heightmap.height(x - uz * side, z + ux * side)
+			if math.abs(drop) > 4 then
+				expect(Spots.openHop(x, z, x - uz * side, z + ux * side)).toBe(false)
+			end
+		end
 	end)
 end)
 
