@@ -1,12 +1,13 @@
 --!strict
--- The three headless players: a row of knobs each, what they see for sale, and how each picks. Pure. A player reads only
--- what the HUD shows (CampState) and the price rules the HUD itself uses.
+-- The three headless players: a row of knobs each (their delays and habits), the two orders any of them can buy in, and
+-- what they see for sale. Pure. A player reads only what the HUD shows (CampState) and the price rules the HUD uses.
 
 local Economy = require("../../src/shared/Economy")
+local Pacing = require("../../src/shared/Pacing")
 local Seasons = require("../../src/shared/Seasons")
 local Sites = require("../../src/shared/Sites")
 
-export type Order = "payback" | "cheapest" | "whim"
+export type Order = "payback" | "cheapest"
 export type Knobs = {
 	noticeCash: number,
 	shopPanel: number,
@@ -16,7 +17,6 @@ export type Knobs = {
 	goes: number,
 	idleShare: number,
 	shoesMinutes: number,
-	order: Order,
 	first: "shop" | "trouble",
 }
 export type Seen = {
@@ -42,20 +42,28 @@ export type Offer = {
 	gain: number, -- dollars a second it should bring, roughly
 }
 
+-- What a player makes of one trouble: when it notices, whether it goes, and when it asks itself again.
+type Mind = { at: number, goes: boolean?, again: number }
+type Dice = (low: number, high: number) -> number
+
 local Players = {}
 local config = Economy.DEFAULT
+local BED_SECONDS = Pacing.DEFAULTS.staySeconds + Pacing.DEFAULTS.bedHeldSeconds -- from one camper's fee to the next
+local IDLE_EVERY = { 150, 450 } -- seconds from the end of one rest to the next
+local ASK_AGAIN = 60 -- seconds until a missing camper left alone is thought of again
+
+Players.ORDERS = table.freeze({ payback = "best payback first", cheapest = "cheapest first" })
 
 -- Why each knob is there. Every number is a guess at a person, not a measurement.
 Players.WHY = table.freeze({
 	noticeCash = "seconds until they see that they can afford something: the cash is on screen, but nobody stares at it",
 	shopPanel = "share of purchases made in the HUD's shop, which sells from anywhere; the rest are walked to the pad",
 	tap = "seconds to open the shop and find the row, standing still",
-	detour = "how much longer than the trail's own length they walk: wrong turns, corners, bumping into things",
+	detour = "studs they walk for each one of the way, straight or by trail: wrong turns, trees, bumping into things",
 	noticeTrouble = "seconds until they see the red ! or the fight in the camper list",
 	goes = "chance they go for a fight, and for a missing camper each minute it is gone",
 	idleShare = "share of the time they do nothing: looking round, chatting, out of the room",
 	shoesMinutes = "they buy Trail Shoes once the price is this many minutes of income or less",
-	order = "payback: soonest to pay for itself; cheapest: as Pacing.simulate; whim: any of the three cheapest",
 	first = "what a free player does when it can buy and a camper needs help too: shop, because a purchase takes seconds and a rescue a minute; or trouble",
 })
 
@@ -68,7 +76,6 @@ local sharp: Knobs = {
 	goes = 1,
 	idleShare = 0.02,
 	shoesMinutes = 1,
-	order = "payback",
 	first = "shop",
 }
 local sloppy: Knobs = {
@@ -80,10 +87,9 @@ local sloppy: Knobs = {
 	goes = 0.5,
 	idleShare = 0.2,
 	shoesMinutes = 3,
-	order = "whim",
 	first = "shop",
 }
-local middling: any = { order = "cheapest", first = "shop" }
+local middling: any = { first = "shop" }
 for knob, value in sharp :: any do
 	if type(value) == "number" then
 		middling[knob] = (value + (sloppy :: any)[knob]) / 2
@@ -116,7 +122,8 @@ end
 function Players.offers(seen: Seen): { Offer }
 	local offers: { Offer } = {}
 	local starsNow = 1 + config.tuitionPerStar * seen.stars
-	local bed = (config.tuitionPerSecond * starsNow + Economy.fee(config, seen.stars, 1) / 780) * seen.multiplier
+	local bed = (config.tuitionPerSecond * starsNow + Economy.fee(config, seen.stars, 1) / BED_SECONDS)
+		* seen.multiplier
 	local star = config.tuitionPerSecond * config.tuitionPerStar * seen.campers * seen.multiplier
 
 	local have: { [string]: boolean } = {}
@@ -247,19 +254,66 @@ function Players.next(first: string, trouble: boolean, sale: boolean): string?
 	return if sale then "shop" else nil
 end
 
--- What the player saves for now. `integer(low, high)` draws the whim.
-function Players.choose(order: Order, seen: Seen, offers: { Offer }, integer: (number, number) -> number): Offer?
+-- Whether the player can know of a trouble: a fight or a missing camper is in the camper list, but one slipping away (a
+-- "stray") shows only by its prompt, within reach of it. `noticed`: it saw this one before.
+function Players.knows(kind: string, noticed: boolean, inReach: boolean): boolean
+	return kind ~= "stray" or noticed or inReach
+end
+
+-- `seconds`, give or take half.
+function Players.around(seconds: number, dice: Dice): number
+	return seconds * dice(0.5, 1.5)
+end
+
+-- Whether the player goes for a trouble it can know of: only once it noticed, and by one throw of the dice (one a
+-- minute for a missing camper). `minds` keeps what it made of each trouble, by `key`.
+function Players.goes(minds: { [any]: Mind }, key: any, kind: string, now: number, knobs: Knobs, dice: Dice): boolean
+	local mind = minds[key]
+	if not mind then
+		mind = { at = now + Players.around(knobs.noticeTrouble, dice), again = 0 }
+		minds[key] = mind
+	end
+	if now < mind.at then
+		return false
+	end
+	if mind.goes == nil or (kind == "missing" and not mind.goes and now >= mind.again) then
+		mind.goes = dice(0, 1) < knobs.goes
+		mind.again = now + ASK_AGAIN
+	end
+	return mind.goes == true
+end
+
+-- When the next rest is due, and when one started now ends (nil: not due, or it never rests). A rest is as long as
+-- makes it idleShare of the time, between the rests' own spacing.
+function Players.restDue(now: number, dice: Dice): number
+	return now + dice(IDLE_EVERY[1], IDLE_EVERY[2])
+end
+function Players.rest(knobs: Knobs, now: number, due: number, dice: Dice): number?
+	if now < due or knobs.idleShare == 0 then
+		return nil
+	end
+	local between = (IDLE_EVERY[1] + IDLE_EVERY[2]) / 2
+	return now + Players.around(between * knobs.idleShare / (1 - knobs.idleShare), dice)
+end
+
+-- What to do about a prompt `off` studs away that asks to be held `seconds` within `reach`: walk to it, hold it, or it
+-- is done. They start a stud inside its reach, and over again when it moves out of it.
+function Players.hold(job: any, now: number, seconds: number, off: number, reach: number): "walk" | "hold" | "done"
+	if job.holdEnds and off <= reach then
+		return if now >= job.holdEnds then "done" else "hold"
+	end
+	job.holdEnds = if off <= reach - 1 then now + seconds else nil
+	return if job.holdEnds then "hold" else "walk"
+end
+
+-- What the player saves for now.
+function Players.choose(order: Order, seen: Seen, offers: { Offer }): Offer?
 	for _, offer in offers do
 		if offer.key == "season" and offer.price <= seen.cash then
 			return offer
 		end
 	end
-	if order == "payback" then
-		return byPayback(seen, offers)
-	elseif order == "whim" and #offers > 0 then
-		return offers[integer(1, math.min(3, #offers))]
-	end
-	return offers[1]
+	return if order == "payback" then byPayback(seen, offers) else offers[1]
 end
 
 return table.freeze(Players)

@@ -6,7 +6,17 @@ local Pacing = require("../../src/shared/Pacing")
 
 type Run = { [string]: any }
 
+-- One way of playing: its name and its runs, one a seed.
+type Column = { name: string, runs: { Run } }
+
 local Report = {}
+
+Report.LEGEND = [[
+Every table shows medians, with (least-most) or /worst after them. "formula" is Pacing.simulate, which prices are set by.
+In the second table: a money wait is how long until the camp had the cash for a purchase, a whole wait until it was made.
+gone at once: campers missing at a time, of the beds. beds %: the share that pays. fights ended: by the player + by
+counselors. rebuy %: of the season, spent waiting for sites owned before; unbuilt %: with any of them still missing (100:
+one never came back).]]
 
 Report.MONEY_LIMIT = 15
 Report.REBUILD_LIMIT = 0.2
@@ -18,17 +28,6 @@ function Report.spread(values: { number }): (number, number, number)
 	table.sort(sorted)
 	local mid = (#sorted + 1) / 2
 	return (sorted[math.floor(mid)] + sorted[math.ceil(mid)]) / 2, sorted[1], sorted[#sorted]
-end
-
--- Seconds from `since` until `cash`, the camp's at each tick after it, first covered `price`: the part of a wait that
--- was for money. The rest is the player's.
-function Report.moneyWait(cash: { { at: number, cash: number } }, since: number, price: number): number
-	for _, tick in cash do
-		if tick.cash >= price then
-			return tick.at - since
-		end
-	end
-	return 0
 end
 
 -- `value` as JSON with its keys in order, so the same run is the same bytes.
@@ -124,11 +123,14 @@ local function total(runs: { Run }): (string, number)
 	return if stopped > 0 then `at least {text}, {stopped} of {#runs} not finished` else text, mid
 end
 
+local NONE = "no season finished"
 export type Limit = { name: string, met: boolean, found: string }
 
--- Each of the owner's limits against one player's runs, always on medians, the worst single run shown next to them.
+-- Each of the owner's limits against one player's runs, always on medians, the worst single run shown next to them. With
+-- no season finished there is nothing to judge, so none is met.
 function Report.limits(runs: { Run }): { Limit }
 	local count = finishedSeasons(runs)
+	local any = count > 0
 	local minutes: { number } = {}
 	for season = 1, count do
 		minutes[season] = Report.spread(column(runs, season, "minutes"))
@@ -158,33 +160,37 @@ function Report.limits(runs: { Run }): { Limit }
 	local rebuy, rebuySeason, mostRebuy = top("rebuyShare")
 	local gone, goneSeason, mostGone = top("missingShare")
 	local function share(value: number, season: number, worst: number): string
-		return string.format("%.0f%% in season %d, worst %.0f%%", value * 100, season, worst * 100) .. note
+		return if any
+			then string.format("%.0f%% in season %d, worst %.0f%%", value * 100, season, worst * 100) .. note
+			else NONE
 	end
 	return {
 		{
 			name = "season 1 takes 30 to 45 minutes",
-			met = count > 0 and minutes[1] >= 30 and minutes[1] <= 45,
-			found = if count > 0 then string.format("%.1f min", minutes[1]) else "never finished",
+			met = any and minutes[1] >= 30 and minutes[1] <= 45,
+			found = if any then string.format("%.1f min", minutes[1]) else NONE,
 		},
 		{
 			name = "each later season is longer than the last",
-			met = #shorter == 0,
-			found = (if #shorter == 0 then "all are" else table.concat(shorter, ", ")) .. note,
+			met = any and #shorter == 0,
+			found = if any then (if #shorter == 0 then "all are" else table.concat(shorter, ", ")) .. note else NONE,
 		},
 		{ name = "10 to 20 hours in all", met = finished and mid >= 10 and mid <= 20, found = text },
 		{
 			name = "no purchase is more than 15 minutes of income away",
-			met = wait <= Report.MONEY_LIMIT,
-			found = string.format("%.1f min in season %d, worst %.1f", wait, waitSeason, longest) .. note,
+			met = any and wait <= Report.MONEY_LIMIT,
+			found = if any
+				then string.format("%.1f min in season %d, worst %.1f", wait, waitSeason, longest) .. note
+				else NONE,
 		},
 		{
 			name = "rebuilding under 20% of a season, as the wait for sites owned before",
-			met = rebuy < Report.REBUILD_LIMIT,
+			met = any and rebuy < Report.REBUILD_LIMIT,
 			found = share(rebuy, rebuySeason, mostRebuy),
 		},
 		{
 			name = "rebuilding under 20% of a season, as the time until all of them are back",
-			met = gone < Report.REBUILD_LIMIT,
+			met = any and gone < Report.REBUILD_LIMIT,
 			found = share(gone, goneSeason, mostGone),
 		},
 	}
@@ -210,77 +216,117 @@ local function wait(runs: { Run }, season: number, key: string): string
 	return string.format("%.1f/%.1f %s", (Report.spread(column(runs, season, key))), most, what)
 end
 
--- One player's table, its total and its limits.
-function Report.player(name: string, runs: { Run }): string
+local function padded(rows: { { string } }): string
+	local widths: { number } = {}
+	for _, row in rows do
+		for i, cell in row do
+			widths[i] = math.max(widths[i] or 0, #cell)
+		end
+	end
+	local out: { string } = {}
+	for i, row in rows do
+		out[i] = "  " .. line(row, widths)
+	end
+	return table.concat(out, "\n")
+end
+
+-- How long each season took, the hours in all and the owner's limits, a column for each way of playing.
+function Report.sides(name: string, columns: { Column }): string
 	local formula = Pacing.simulate(Economy.DEFAULT)
-	local widths = { 6, 15, 7, 5, 21, 21, 8, 12, 6, 11, 13, 13, 7, 7, 5 }
-	local out = {
-		`{name}, {#runs} seeds: medians (least-most, or /worst)`,
-		line({
+	local rows: { { string } } = { { name } }
+	local function add(title: string, cell: (runs: { Run }) -> string, last: string)
+		local row = { title }
+		for _, column in columns do
+			table.insert(row, cell(column.runs))
+		end
+		table.insert(row, last)
+		table.insert(rows, row)
+	end
+	for _, column in columns do
+		table.insert(rows[1], column.name)
+	end
+	table.insert(rows[1], "formula")
+	for season, model in formula.seasons do
+		add(`season {season}, minutes`, function(runs)
+			local minutes = column(runs, season, "minutes")
+			return if #minutes > 0 then string.format("%.0f (%.0f-%.0f)", Report.spread(minutes)) else "never finished"
+		end, string.format("%.0f", model.minutes))
+	end
+	add("all six, hours", function(runs)
+		return (total(runs))
+	end, string.format("%.1f h", formula.totalHours))
+	for i, limit in Report.limits(columns[1].runs) do
+		add(limit.name, function(runs)
+			local own = Report.limits(runs)[i]
+			local good = if allFinished(runs) then "met" else "so far"
+			return `{if own.met then good else "BROKEN"}: {own.found}`
+		end, "")
+	end
+	return padded(rows)
+end
+
+-- What filled the seasons of one way of playing.
+local function detail(runs: { Run }): string
+	local rows = {
+		{
 			"season",
-			"minutes",
-			"formula",
-			"gap",
 			"money wait/worst",
 			"whole wait/worst",
-			"stars",
+			"stars/lowest",
 			"gone at once",
 			"beds %",
 			"lost/back",
-			"fights/ended*",
-			"rebuy/unbuilt%",
-			"walk %",
-			"buys",
+			"fights/ended",
+			"rebuy %",
+			"unbuilt %",
+			"walking %",
+			"bought",
 			"hired",
-		}, widths),
+		},
 	}
 	for season = 1, finishedSeasons(runs) do
 		local function mid(key: string): number
 			return (Report.spread(column(runs, season, key)))
 		end
-		local minutes, low, high = Report.spread(column(runs, season, "minutes"))
-		local model = formula.seasons[season].minutes
 		local _, lowest = Report.spread(column(runs, season, "lowest"))
-		table.insert(
-			out,
-			line({
-				tostring(season),
-				string.format("%.0f (%.0f-%.0f)", minutes, low, high),
-				string.format("%.0f", model),
-				string.format("%+.0f%%", (minutes / model - 1) * 100),
-				wait(runs, season, "moneyWait"),
-				wait(runs, season, "longestWait"),
-				string.format("%.1f/%.1f", mid("stars"), lowest),
-				string.format("%.1f of %.0f", mid("missing"), mid("bedCount")),
-				string.format("%.0f", mid("bedsPaid") * 100),
-				string.format("%.0f/%.0f", mid("lost"), mid("broughtBack")),
-				string.format("%.0f/%.0f+%.0f", mid("fights"), mid("brokeUp"), mid("counselorBrokeUp")),
-				string.format("%.0f/%.0f", mid("rebuyShare") * 100, mid("missingShare") * 100),
-				string.format("%.0f", (mid("walkPads") + mid("walkTroubles")) / 60 / minutes * 100),
-				string.format("%.0f", mid("purchases")),
-				string.format("%.0f", mid("hired")),
-			}, widths)
-		)
+		table.insert(rows, {
+			tostring(season),
+			wait(runs, season, "moneyWait"),
+			wait(runs, season, "longestWait"),
+			string.format("%.1f/%.1f", mid("stars"), lowest),
+			string.format("%.1f of %.0f", mid("missing"), mid("bedCount")),
+			string.format("%.0f", mid("bedsPaid") * 100),
+			string.format("%.0f/%.0f", mid("lost"), mid("broughtBack")),
+			string.format("%.0f/%.0f+%.0f", mid("fights"), mid("brokeUp"), mid("counselorBrokeUp")),
+			string.format("%.0f", mid("rebuyShare") * 100),
+			string.format("%.0f", mid("missingShare") * 100),
+			string.format("%.0f", (mid("walkPads") + mid("walkTroubles")) / 60 / mid("minutes") * 100),
+			string.format("%.0f", mid("purchases")),
+			string.format("%.0f", mid("hired")),
+		})
 	end
-	table.insert(out, `total {(total(runs))}, formula {string.format("%.1f", formula.totalHours)} h`)
-	for _, run in runs do
-		local stuck = Report.stuck(run)
-		if stuck then
-			table.insert(out, `  {stuck}`)
+	return padded(rows)
+end
+
+-- One player: its ways of playing side by side, then what filled each one's seasons, and what went wrong.
+function Report.player(name: string, columns: { Column }): string
+	local out = { `{name}, {#columns[1].runs} seeds`, Report.sides("", columns) }
+	for _, column in columns do
+		table.insert(out, `\n  {name}, {column.name}:`)
+		table.insert(out, detail(column.runs))
+		local bad = 0
+		for _, run in column.runs do
+			local stuck = Report.stuck(run)
+			if stuck then
+				table.insert(out, `  {stuck}`)
+			end
+			bad += #run.problems + run.refused
+			for _, text in run.problems do
+				table.insert(out, `  PROBLEM seed {run.seed}, {text}`)
+			end
 		end
+		table.insert(out, `  errors, warnings, refusals, cash the prices don't explain: {bad}`)
 	end
-	local good = if allFinished(runs) then "met   " else "so far"
-	for _, limit in Report.limits(runs) do
-		table.insert(out, `  {if limit.met then good else "BROKEN"} {limit.name}: {limit.found}`)
-	end
-	local bad = 0
-	for _, run in runs do
-		bad += #run.problems + run.refused
-		for _, text in run.problems do
-			table.insert(out, `  PROBLEM seed {run.seed}, {text}`)
-		end
-	end
-	table.insert(out, `  errors, warnings, refusals, cash the prices don't explain: {bad}`)
 	return table.concat(out, "\n")
 end
 

@@ -1,7 +1,8 @@
 --!nocheck
--- One thing changed at a time, on a real player: a knob, walks that take no time, or a rule of the server's switched
--- off by handing it a changed copy of a shared module (Roblox.new's swaps). The server's code and the real modules stay
--- as they are. Not --!strict: the copies take any field.
+-- What the name of a run stands for: a player and its order ("sharp, payback"), or one of ROWS, which is one of those
+-- with one thing changed: a knob, how it walks, or a rule of the server's switched off by handing it a changed copy of a
+-- shared module (Roblox.new's swaps). The server's code and the real modules stay as they are. Not --!strict: the copies
+-- take any field.
 
 local Fights = require("../../src/shared/Fights")
 local MissingRules = require("../../src/shared/MissingRules")
@@ -9,10 +10,11 @@ local Players = require("./players")
 
 local Switches = {}
 
--- base: the player; off: the rules switched off; hours: a cap, for a player that may never finish.
+-- base: the player and its order; off: the rules switched off; walk, instant: Play.run's; hours: a cap, for a player
+-- that may never finish.
 Switches.ROWS = table.freeze({
 	robot = {
-		base = "middling",
+		base = "middling, cheapest",
 		instant = true,
 		knobs = {
 			noticeCash = 0,
@@ -25,17 +27,18 @@ Switches.ROWS = table.freeze({
 			shoesMinutes = 0,
 		},
 	},
-	["sharp, trouble first"] = { base = "sharp", knobs = { first = "trouble" }, hours = 30 },
-	["middling, trouble first"] = { base = "middling", knobs = { first = "trouble" }, hours = 30 },
-	["no fights"] = { base = "middling", off = { "fights" } },
-	["nobody leaves"] = { base = "middling", off = { "leaving" } },
-	["no fights, nobody leaves"] = { base = "middling", off = { "fights", "leaving" } },
-	["no walking time"] = { base = "middling", instant = true },
-	["no buying delay"] = { base = "middling", knobs = { noticeCash = 0, shopPanel = 1, tap = 0 } },
-	["every trouble at once"] = { base = "middling", knobs = { noticeTrouble = 0, goes = 1 } },
-	["no idling"] = { base = "middling", knobs = { idleShare = 0 } },
-	["best payback first"] = { base = "middling", knobs = { order = "payback" } },
-	["sharp, cheapest first"] = { base = "sharp", knobs = { order = "cheapest" } },
+	["sharp, trouble first"] = { base = "sharp, cheapest", knobs = { first = "trouble" }, hours = 30 },
+	["middling, trouble first"] = { base = "middling, cheapest", knobs = { first = "trouble" }, hours = 30 },
+	["no fights"] = { base = "middling, cheapest", off = { "fights" } },
+	["nobody leaves"] = { base = "middling, cheapest", off = { "leaving" } },
+	["no fights, nobody leaves"] = { base = "middling, cheapest", off = { "fights", "leaving" } },
+	["trails only"] = { base = "middling, cheapest", walk = "trails" },
+	["up any bank"] = { base = "middling, cheapest", walk = "banks" },
+	["sharp, up any bank"] = { base = "sharp, payback", walk = "banks" },
+	["no walking time"] = { base = "middling, cheapest", instant = true },
+	["no buying delay"] = { base = "middling, cheapest", knobs = { noticeCash = 0, shopPanel = 1, tap = 0 } },
+	["every trouble at once"] = { base = "middling, cheapest", knobs = { noticeTrouble = 0, goes = 1 } },
+	["no idling"] = { base = "middling, cheapest", knobs = { idleShare = 0 } },
 })
 Switches.VARIANTS = table.freeze({
 	"sharp, trouble first",
@@ -43,21 +46,33 @@ Switches.VARIANTS = table.freeze({
 	"no fights",
 	"nobody leaves",
 	"no fights, nobody leaves",
+	"trails only",
+	"up any bank",
+	"sharp, up any bank",
 	"no walking time",
 	"no buying delay",
 	"every trouble at once",
 	"no idling",
-	"best payback first",
-	"sharp, cheapest first",
 })
 
-function Switches.knobs(name)
+local function parts(name)
 	local row = Switches.ROWS[name]
-	local knobs = table.clone(assert(Players.ROWS[if row then row.base else name], `no player {name}`))
+	local player, order = string.match(if row then row.base else name, "^(%w+), (%w+)$")
+	assert(Players.ROWS[player] and Players.ORDERS[order], `no run {name}`)
+	return player, order, row
+end
+
+function Switches.knobs(name)
+	local player, _, row = parts(name)
+	local knobs = table.clone(Players.ROWS[player])
 	for knob, value in row and row.knobs or {} do
 		knobs[knob] = value
 	end
 	return knobs
+end
+
+function Switches.order(name)
+	return (select(2, parts(name)))
 end
 
 local function off(name)
@@ -68,12 +83,14 @@ local function off(name)
 	return set
 end
 
--- The copies the server gets; nil when no rule is off. Fresh for each run.
+-- The copies the server gets; nil when no rule is off. Fresh for each run. Then the count of fights the switch itself
+-- has ended, which the server says a counselor broke up.
 function Switches.swaps(name)
 	local rules = off(name)
 	if not next(rules) then
 		return nil
 	end
+	local forced = { count = 0 }
 	local fights, missing = table.clone(Fights), table.clone(MissingRules)
 	if rules.fights then
 		function fights.pair()
@@ -94,6 +111,7 @@ function Switches.swaps(name)
 			asked = `{fight.x},{fight.z}`
 			if due[asked] then
 				due[asked] = nil
+				forced.count += 1
 				return nearFor, true
 			end
 			return Fights.counselorStep(nearFor, dt, fight, counselors)
@@ -107,7 +125,7 @@ function Switches.swaps(name)
 			return stage
 		end
 	end
-	return { Fights = table.freeze(fights), MissingRules = table.freeze(missing) }
+	return { Fights = table.freeze(fights), MissingRules = table.freeze(missing) }, forced
 end
 
 -- What a run shows of the rules that were meant to be off: empty, or the switch did nothing.

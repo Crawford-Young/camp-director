@@ -1,6 +1,6 @@
 --!strict
--- Six seasons for each headless player and seed, in parallel processes, and the report. `just season-bots`, or:
---   lune run tests/bots/run [players=sharp,robot] [seeds=5] [jobs=4] [out=file.json] [resume=yes] [frame=0.25]
+-- Six seasons for each headless player, buying order and seed, in parallel processes, and the report. `just season-bots`:
+--   lune run tests/bots/run [players=sharp,robot] [seeds=5] [jobs=4] [out=file.json] [resume=yes]
 --     [switches=yes]     every variant of tests/bots/switches.luau too, on the first `variantSeeds` seeds (3)
 --     [variants=a;b]     or only these
 -- A run takes minutes. `out` is written again after each one, and `resume` keeps the runs already in it: only for a file
@@ -27,13 +27,16 @@ end
 if options.one then
 	local name = options.one
 	local row = Switches.ROWS[name] or {}
+	local swaps, forced = Switches.swaps(name)
 	local run = Play.run({
 		knobs = Switches.knobs(name),
+		order = Switches.order(name),
 		seed = assert(tonumber(options.seed)),
-		frame = tonumber(options.frame),
+		walk = row.walk,
 		instant = row.instant,
 		hours = row.hours,
-		swaps = Switches.swaps(name),
+		swaps = swaps,
+		forced = forced,
 	})
 	for _, text in Switches.check(name, run) do
 		table.insert(run.problems, text)
@@ -42,7 +45,26 @@ if options.one then
 	process.exit(0)
 end
 
-local names = if options.players then string.split(options.players, ",") else { "sharp", "middling", "sloppy", "robot" }
+-- Each player's runs, a column of its table each: one for either order, and the robot's in the formula's.
+local players = if options.players
+	then string.split(options.players, ",")
+	else { "sharp", "middling", "sloppy", "robot" }
+local function columns(player: string): { { name: string, run: string } }
+	if player == "robot" then
+		return { { name = Players.ORDERS.cheapest, run = "robot" } }
+	end
+	local out = {}
+	for _, order in { "payback", "cheapest" } do
+		table.insert(out, { name = Players.ORDERS[order], run = `{player}, {order}` })
+	end
+	return out
+end
+local names: { string } = {}
+for _, player in players do
+	for _, column in columns(player) do
+		table.insert(names, column.run)
+	end
+end
 local variants: { string } = if options.variants
 	then string.split(options.variants, ";")
 	elseif options.switches then Switches.VARIANTS
@@ -76,12 +98,8 @@ for _ = 1, tonumber(options.jobs) or 4 do
 	task.spawn(function()
 		while #waiting > 0 do
 			local job = table.remove(waiting, 1) :: { name: string, seed: number }
-			local args = { "run", "tests/bots/run", `one={job.name}`, `seed={job.seed}` }
-			if options.frame then
-				table.insert(args, `frame={options.frame}`)
-			end
 			local began = os.clock()
-			local done = process.exec("lune", args)
+			local done = process.exec("lune", { "run", "tests/bots/run", `one={job.name}`, `seed={job.seed}` })
 			left -= 1
 			if done.ok then
 				results[job.name][tostring(job.seed)] = serde.decode("json", done.stdout)
@@ -113,27 +131,25 @@ local function runsOf(name: string, count: number): { any }
 	return runs
 end
 
-print("knob: sharp / middling / sloppy")
+print("The players: every number is a guess at a person, not a measurement. sharp / middling / sloppy")
 for knob, why in Players.WHY :: any do
 	local rows = Players.ROWS :: any
-	print(`{knob}: {rows.sharp[knob]} / {rows.middling[knob]} / {rows.sloppy[knob]}  {why}`)
+	print(`  {knob}: {rows.sharp[knob]} / {rows.middling[knob]} / {rows.sloppy[knob]}  {why}`)
 end
-print("\nstars: the median shown / the lowest. gone at once: campers missing at a time, of the beds. beds %: the share")
-print(
-	"that pays. *by the player + by counselors. rebuy/unbuilt %: of the season, spent waiting for sites owned before /"
-)
-print("with any of them still missing, 100 if one never came back.\n")
-for _, name in names do
-	print(Report.player(name, runsOf(name, seeds)) .. "\n")
+print("\n" .. Report.LEGEND .. "\n")
+for _, player in players do
+	local runs = {}
+	for i, column in columns(player) do
+		runs[i] = { name = column.name, runs = runsOf(column.run, seeds) }
+	end
+	print(Report.player(player, runs) .. "\n")
 end
 for _, name in variants do
-	print(Report.player(name, runsOf(name, variantSeeds)) .. "\n")
+	print(Report.player(name, { { name = Switches.ROWS[name].base, runs = runsOf(name, variantSeeds) } }) .. "\n")
 end
 if #variants > 0 then
-	print(
-		"One thing changed at a time, hours in all against the same seeds unchanged. The differences don't add up: each"
-	)
-	print("is measured with everything else left as it was.")
+	print("One thing changed at a time, hours in all against the same seeds unchanged. The differences don't add up:")
+	print("each is measured with everything else left as it was.")
 end
 for _, name in variants do
 	local base = Switches.ROWS[name].base
