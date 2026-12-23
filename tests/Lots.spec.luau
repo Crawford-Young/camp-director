@@ -7,6 +7,7 @@ local Harness = require("./harness")
 local Heightmap = require("../src/shared/Heightmap")
 local Lots = require("../src/shared/Lots")
 local Paths = require("../src/shared/Paths")
+local Routes = require("../src/shared/Routes")
 local Scale = require("../src/shared/Scale")
 local Sites = require("../src/shared/Sites")
 local Waterfront = require("../src/shared/Waterfront")
@@ -186,6 +187,29 @@ describe("Lots: the for-sale sign", function()
 			end
 		end
 		expect(seen).toBe(walkIns)
+	end)
+
+	it("stands a walk-in's sign near its lot's level, not down the slope beside its terrace", function()
+		local bad: { string } = {}
+		for _, id in PURCHASABLE do
+			if walkIn(id) then
+				local lot = Lots.lot(id, nil)
+				local off = math.abs(Heightmap.height(lot.sign.x, lot.sign.z) - lot.y)
+				if off > 3 then
+					table.insert(bad, `{id} {off}`)
+				end
+			end
+		end
+		expect(bad).toEqual({})
+	end)
+
+	it("stands an open-air lot's sign by its own trail: arts and crafts' is not on lodge 1's", function()
+		local sign = Lots.lot("arts_crafts", nil).sign
+		local function toStop(id: string): number
+			local stop = Routes.stop(id)
+			return math.sqrt((sign.x - stop.x) ^ 2 + (sign.z - stop.z) ^ 2)
+		end
+		expect(toStop("arts_crafts") < toStop("lodge_1")).toBe(true)
 	end)
 
 	it("stands just outside an open-air lot's outline", function()

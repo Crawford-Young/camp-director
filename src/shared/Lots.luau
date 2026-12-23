@@ -2,14 +2,16 @@
 -- Which sites are bought and what an unbought one shows. A camp starts as its fixed camp (roads, paths, bridges,
 -- the green, the office, the washhouse) plus empty lots: every activity site (Sites.ACTIVITIES: the fields, courts and
 -- the waterfront's four included), every lodge and small cabin (Sites.CABINS). A lot is a low outline of the building's
--- pad and a for-sale sign standing off the trail: beside a walk-in's door approach point, outside an open-air site's
--- outline at the corner nearest a trail, or on the shore by a water site's gangway or stair foot (Waterfront.landing),
--- else the dry shore nearest its pad. A water lot draws no outline (`outline` false): its pad lies in the lake.
+-- pad and a for-sale sign standing off the trail: beside a walk-in's door approach point near the lot's level, outside
+-- an open-air site's outline at the corner nearest its stop on the trails, or on the shore by a water site's gangway or
+-- stair foot (Waterfront.landing), else the dry shore nearest its pad. A water lot draws no outline (`outline` false):
+-- its pad lies in the lake.
 
 local Boundary = require("./Boundary")
 local Format = require("./Format")
 local Heightmap = require("./Heightmap")
 local Paths = require("./Paths")
+local Routes = require("./Routes")
 local Scale = require("./Scale")
 local Sites = require("./Sites")
 local Waterfront = require("./Waterfront")
@@ -31,6 +33,8 @@ local Lots = {}
 -- A walk-in's sign stands on the SIGN_STEP grid round its door approach point, at most SIGN_REACH steps each way.
 local SIGN_STEP = 0.5
 local SIGN_REACH = 20
+-- How far a walk-in's sign may stand above or below its lot, and what a stud beyond that costs in studs of distance.
+local SIGN_LEVEL, SIGN_CLIMB = 2, 2
 local SIGN_OUT = 2 -- an open-air site's sign, this far outside its outline's corner
 local SIGN_CLEAR = 1 -- a sign stands at least this far past every built trail's edge
 local SHORE_REACH = 120 -- a swim-up water site's sign, at most this far from its pad
@@ -140,22 +144,25 @@ local function signOf(site: Sites.Site, hx: number, hz: number): Sites.Point
 		end
 	elseif door or landing then
 		-- The spot nearest the approach point (the stub runs out of the door through it), or the land end of a water
-		-- site's gangway or stair, that is off every trail.
+		-- site's gangway or stair, that is off every trail; a walk-in's near its lot's level, not down the slope beside a
+		-- terrace.
 		local a = if door then door.approach else landing :: Sites.Point
 		for i = -SIGN_REACH, SIGN_REACH do
 			for k = -SIGN_REACH, SIGN_REACH do
 				local dx, dz = i * SIGN_STEP, k * SIGN_STEP
 				table.insert(candidates, { x = a.x + dx, z = a.z + dz })
-				table.insert(scores, math.sqrt(dx * dx + dz * dz))
+				local off = if door then math.abs(Heightmap.height(a.x + dx, a.z + dz) - site.y) else 0
+				table.insert(scores, math.sqrt(dx * dx + dz * dz) + math.max(off - SIGN_LEVEL, 0) * SIGN_CLIMB)
 			end
 		end
 	else
-		-- Just outside a corner of the outline, the corner nearest a trail.
+		-- Just outside a corner of the outline, the corner nearest the site's own stop on the trails.
+		local stop = Routes.stop(site.id)
 		for _, cx in { -1, 1 } do
 			for _, cz in { -1, 1 } do
 				local c = { x = site.x + cx * (hx + SIGN_OUT), z = site.z + cz * (hz + SIGN_OUT) }
 				table.insert(candidates, c)
-				table.insert(scores, clearance(c.x, c.z))
+				table.insert(scores, math.sqrt((c.x - stop.x) ^ 2 + (c.z - stop.z) ^ 2))
 			end
 		end
 	end
