@@ -91,7 +91,7 @@ In Studio: **File → Publish to Roblox**. For DataStores to work in Studio play
 
 ## Monetization
 
-Game passes and developer products are created on the [Creator Dashboard](https://create.roblox.com/dashboard/creations); their IDs go in `src/shared/Products.luau`. An ID of `0` means "not created yet" and its button is hidden. Pass ownership is checked when a player joins; a check that fails is tried again, a minute apart at most, until Roblox answers or the player leaves. A pass bought in the game works as soon as Roblox says the player owns it; the purchase prompt closing isn't enough. Until then the buyer is told it is being confirmed, and after two minutes of "not owned" that it works when they rejoin.
+Game passes and developer products are created on the [Creator Dashboard](https://create.roblox.com/dashboard/creations); their IDs go in `src/shared/Products.luau`. An ID of `0` means "not created yet" and its button is hidden. Pass ownership is checked when a player joins; a check that fails is tried again, a minute apart at most, until Roblox answers or the player leaves. A pass bought in the game works as soon as Roblox says the player owns it; the purchase prompt closing isn't enough. Until then the buyer is told it is being confirmed, and the server keeps asking, a minute apart at most, until they leave.
 
 | Key | Kind | What it does |
 |---|---|---|
