@@ -14,7 +14,7 @@ local LANES: { Cars.Lane } = { "arrivals", "rides" }
 
 type Rect = { name: string, x: number, z: number, hx: number, hz: number }
 
--- The drop-off pad is left out: cars stop on it, and Entrance.spec holds it to 0.4 off the ground.
+-- The drop-off pad is left out: cars stop on it, and Entrance.spec holds it to 0.55 off the ground.
 -- Upright bounds of everything at the entrance a car could hit: solid, and between the road and the car's roof.
 local function obstacles(): { Rect }
 	local out: { Rect } = {}

@@ -467,7 +467,7 @@ end)
 
 -- Pinned so that a change meant only to be faster can't move a tree, a rock or a boulder. When one
 -- is meant to (new terrain, trails, art or rules), check the world and put the number the failure prints here.
-local PLACED, BOULDERS = 2289326277, 4288954394
+local PLACED, BOULDERS = 854964598, 4288954394
 
 describe("Scatter's fingerprint", function()
 	it("has every tree and rock where it was, in the same order", function()

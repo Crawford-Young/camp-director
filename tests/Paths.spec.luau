@@ -280,6 +280,20 @@ for _, door in Paths.DOORS do
 	end
 end
 
+local BANKS = 14 -- the widest water and bank beside the creek's middle, the plunge pool aside: the river's
+-- Whether (x, z) is in water or on the creek's banks.
+local function atWater(x: number, z: number): boolean
+	if Heightmap.water(x, z) ~= nil then
+		return true
+	end
+	for i = 2, #Heightmap.CREEK do
+		if Paths.pointToSegment(x, z, Heightmap.CREEK[i - 1], Heightmap.CREEK[i]) <= BANKS then
+			return true
+		end
+	end
+	return false
+end
+
 describe("Paths: the network", function()
 	it("is one piece: every leg reached from the drop-off over shared ends and T-joins within 0.5", function()
 		local legs = Paths.BUILT
@@ -468,6 +482,99 @@ describe("Paths: the network", function()
 				if not ok then
 					table.insert(problems, `leg {i} ({name(s)}) climbs {worst} per stud`)
 				end
+			end
+		end
+		report(problems)
+	end)
+
+	-- A path lies level from side to side, unless there is no room: the ground banks 1 up a stud, so a pad or another
+	-- leg that stands higher or lower than it does within that many studs takes its share of the width. The lake
+	-- and the creek's banks cut into a few, too.
+	it("keeps every non-stairs leg level across its width, where nothing beside it needs a bank", function()
+		local LEVEL = 0.75
+		local legs = table.clone(Paths.BUILT)
+		for _, door in Paths.DOORS do
+			for _, l in door.segments do
+				table.insert(legs, l)
+			end
+		end
+		-- Whether something other than `own` holds the ground at (x, z) off `y`.
+		local function crowded(own: Seg, x: number, z: number, y: number): boolean
+			for _, s in legs do
+				local d = Paths.pointToSegment(x, z, s.a, s.b)
+				if s ~= own and d < 30 then
+					local dx, dz = s.b.x - s.a.x, s.b.z - s.a.z
+					local t = math.clamp(((x - s.a.x) * dx + (z - s.a.z) * dz) / (dx * dx + dz * dz), 0, 1)
+					local there = Heightmap.height(s.a.x + dx * t, s.a.z + dz * t)
+					if math.abs(there - y) > math.max(d - s.width / 2, 0) + LEVEL / 2 then
+						return true
+					end
+				end
+			end
+			for _, site in Sites.flats() do
+				local hx, hz = Sites.halves(site)
+				local dx, dz = math.max(math.abs(x - site.x) - hx, 0), math.max(math.abs(z - site.z) - hz, 0)
+				if math.abs(site.y - y) > math.sqrt(dx * dx + dz * dz) + LEVEL / 2 then
+					return true
+				end
+			end
+			return false
+		end
+
+		local problems = {}
+		local seen, excused = 0, 0
+		for i, s in legs do
+			local len = length(s)
+			local ux, uz = (s.b.x - s.a.x) / len, (s.b.z - s.a.z) / len
+			local worst, where = LEVEL, ""
+			for along = 0, if s.kind == "stairs" then -1 else len do
+				local x, z = s.a.x + ux * along, s.a.z + uz * along
+				local y = Heightmap.height(x, z)
+				for across = 0.5 - s.width / 2, s.width / 2 - 0.5 do
+					local px, pz = x - uz * across, z + ux * across
+					seen += 1
+					local off = math.abs(Heightmap.height(px, pz) - y)
+					if off <= LEVEL then
+						continue
+					end
+					if atWater(px, pz) or crowded(s, px, pz, y) then
+						excused += 1
+					elseif off > worst then
+						worst, where = off, `{off} off its middle at ({px}, {pz})`
+					end
+				end
+			end
+			if worst > LEVEL then
+				table.insert(problems, `leg {i} ({name(s)}) is {where}`)
+			end
+		end
+		report(problems)
+		if excused > 0.05 * seen then
+			error(`{excused} of {seen} points across the paths are banks`)
+		end
+	end)
+
+	it("never steps up or down at once across a leg, water and the creek's banks aside", function()
+		local FINE = 0.05
+		local STEP = 0.3 -- a slope of up to 6 to 1 passes; more is as good as a step
+		local problems = {}
+		for i, s in Paths.BUILT do
+			local len = length(s)
+			local ux, uz = (s.b.x - s.a.x) / len, (s.b.z - s.a.z) / len
+			local worst, where = STEP, ""
+			for along = 0, if s.kind == "stairs" then -1 else len do
+				local before: number? = nil
+				for across = -s.width / 2, s.width / 2, FINE do
+					local x, z = s.a.x + ux * along - uz * across, s.a.z + uz * along + ux * across
+					local y = if atWater(x, z) then nil else Heightmap.height(x, z)
+					if y and before and math.abs(y - before) > worst then
+						worst, where = math.abs(y - before), `({x}, {z})`
+					end
+					before = y
+				end
+			end
+			if worst > STEP then
+				table.insert(problems, `leg {i} ({name(s)}) steps {worst} at {where}`)
 			end
 		end
 		report(problems)

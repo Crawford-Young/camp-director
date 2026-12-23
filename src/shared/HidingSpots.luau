@@ -40,7 +40,7 @@ HidingSpots.DEFAULT = table.freeze({
 	grade = Scale.WALK_GRADE_MAX,
 	edge = 40,
 	clear = 1.5, -- half a camper; a player's body is narrower, 2 wide
-	spacing = 60,
+	spacing = 50,
 	count = 10,
 }) :: Config
 
