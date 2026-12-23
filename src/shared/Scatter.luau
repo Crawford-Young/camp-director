@@ -1,27 +1,51 @@
 --!strict
--- Deterministic tree and rock scatter: rejection-sampled over the terrain, kept dry, off every flat and path, and
--- clear of everything built: site pads, waterfront parts, props and door stubs. And the boulders lining the river.
+-- Deterministic tree and rock scatter, the pines round the valley's rim and the boulders lining the river:
+-- rejection-sampled over the terrain, kept dry, off every flat and path, clear of everything built (site pads,
+-- waterfront parts, props and door stubs) and off the campers' ways out to their hideouts.
 
 local Boundary = require("./Boundary")
+local Decor = require("./Decor")
 local Entrance = require("./Entrance")
 local Heightmap = require("./Heightmap")
+local MissingRules = require("./MissingRules")
 local Paths = require("./Paths")
 local Props = require("./Props")
+local Routes = require("./Routes")
 local Sites = require("./Sites")
 local Waterfront = require("./Waterfront")
 local WorldArt = require("./WorldArt")
 
-export type Point = { x: number, z: number, kind: "tree" | "rock", scale: number, yaw: number }
+export type Kind = "tree" | "rock"
+export type Point = {
+	x: number,
+	z: number,
+	y: number, -- its foot, under the ground all round what is solid of it
+	kind: Kind,
+	mesh: number, -- which of WorldArt.NATURE's trees or rocks
+	scale: number, -- times the mesh's own scale
+	yaw: number,
+	height: number,
+	reach: number, -- its branches or its rock, out from the middle
+	solid: number, -- its trunk (WorldArt.TRUNK) or its rock, out from the middle
+}
 
 local Scatter = {}
 
-Scatter.COUNT = 300 -- the trees and rocks Scenery places
+Scatter.COUNT = 300 -- the trees and rocks over the whole valley
+Scatter.RIM_COUNT = 360 -- the pines outside the fence
 
 local EDGE_MARGIN = 10
 local FLAT_CLEARANCE = 6
 local PATH_CLEARANCE = 4
 local BUILT_CLEARANCE = 4 -- off every site pad, waterfront part and prop
-local ROCK_LINE = 85
+local FENCE_CLEARANCE = 1
+local CAMPER_ROOM = 2 -- either side of a camper or a player, about 4 wide with arms
+local TRUNKS_APART = 1
+local OUT_OF_JUMP = 8 -- a player jumps 7.2
+local SINK = 0.6 -- a foot goes this much further under its lowest ground, so a lean leaves no gap
+local ROCK_LINE = 85 -- only rocks grow above this
+local ROCK_TOP = 130 -- and nothing above this: the peaks stay clean
+local RIM_BOTTOM, RIM_TOP = 18, 128 -- the rim's pines, off the valley floor and under the snow
 local LOW_ROCK_CHANCE = 0.12
 local ATTEMPTS_PER_POINT = 20
 
@@ -126,6 +150,19 @@ local function footing(x: number, z: number, radius: number, tall: number): numb
 	return if top >= wettest + OVER_WATER and top >= highest + OVER_GROUND then foot else nil
 end
 
+-- Whether something reaching `reach` round (x, z) gets into a waterfall.
+local function overFall(x: number, z: number, reach: number): boolean
+	for _, f in Heightmap.FALLS do
+		for n = 0, 8 do
+			local fx, _, fz = Heightmap.fallPoint(f, n / 8)
+			if math.sqrt((x - fx) ^ 2 + (z - fz) ^ 2) <= f.width / 2 + reach then
+				return true
+			end
+		end
+	end
+	return false
+end
+
 local boulders: { Boulder } = {}
 
 local function fits(x: number, z: number, radius: number): boolean
@@ -134,15 +171,7 @@ local function fits(x: number, z: number, radius: number): boolean
 			return false
 		end
 	end
-	for _, f in Heightmap.FALLS do
-		for n = 0, 8 do
-			local fx, _, fz = Heightmap.fallPoint(f, n / 8)
-			if math.sqrt((x - fx) ^ 2 + (z - fz) ^ 2) <= f.width / 2 + 1 then
-				return false
-			end
-		end
-	end
-	return true
+	return not overFall(x, z, 1)
 end
 
 do
@@ -180,10 +209,171 @@ function Scatter.riverBoulders(): { Boulder }
 	return boulders
 end
 
+local flats = Sites.flats()
+
+-- The lamps, signs, maps and bells, by the circle each covers. The boulders above don't look at them.
+type Circle = { x: number, z: number, radius: number }
+local decor: { Circle } = {}
+for _, e in Decor.ALL do
+	local art = WorldArt.PROPS[e.kind]
+	table.insert(decor, { x = e.x, z = e.z, radius = math.max(art.size.x, art.size.z) / 2 * art.scale })
+end
+
+-- Where campers and players must get to outside the trails: the hideouts and the landmarks, and the legs that lead to
+-- them. Worked out on first use.
+type Leg = { a: Sites.Point, b: Sites.Point }
+type Kept = { spots: { Sites.Point }, legs: { Leg } }
+local keptClear: Kept? = nil
+local function kept(): Kept
+	if keptClear then
+		return keptClear
+	end
+	local spots: { Sites.Point }, legs: { Leg } = {}, {}
+	for _, h in MissingRules.hideouts() do
+		table.insert(spots, h)
+	end
+	for _, l in Sites.LANDMARKS do
+		table.insert(spots, { x = l.x, z = l.z })
+	end
+	for _, spot in spots do
+		-- MissingRules.walkOut keeps to the trails up to the last point inside the fence. Most stops leave them at the
+		-- same one, and finding the way on from there is the slow part, so each is asked for once.
+		local seen: { [string]: boolean } = {}
+		for _, id in Routes.STOP_IDS do
+			local from = Routes.stop(id)
+			local trail = Routes.path(from.x, from.z, spot.x, spot.z)
+			local leave = trail[1]
+			for i = 2, #trail - 1 do
+				if MissingRules.isOutside(trail[i].x, trail[i].z) then
+					break
+				end
+				leave = trail[i]
+			end
+			local key = `{leave.x},{leave.z}`
+			if not seen[key] then
+				seen[key] = true
+				for _, to in MissingRules.exitFor(leave.x, leave.z, spot) do
+					table.insert(legs, { a = leave, b = to })
+					leave = to
+				end
+			end
+		end
+	end
+	local result: Kept = { spots = spots, legs = legs }
+	keptClear = result
+	return result
+end
+
+local function within(x: number, z: number, p: { x: number, z: number }, distance: number): boolean
+	return (x - p.x) ^ 2 + (z - p.z) ^ 2 < distance * distance
+end
+
+-- Whether branches (or a rock) reaching `reach` round (x, z), solid out to `solid`, leave everything free: the branches
+-- end at a path's edge and stay out of what is built, off the waterfalls and off the hideouts and landmarks; what is
+-- solid stands dry, off the fence, off every walk out of camp and off `among`.
+local function roomFor(x: number, z: number, reach: number, solid: number, among: { { Point } }): boolean
+	if not clear(x, z, flats, math.max(reach - PATH_CLEARANCE, 0)) then
+		return false
+	end
+	for _, d in decor do
+		if within(x, z, d, d.radius + reach) then
+			return false
+		end
+	end
+	for _, list in among do
+		for _, p in list do
+			if within(x, z, p, p.solid + solid + TRUNKS_APART) then
+				return false
+			end
+		end
+	end
+	for i, a in Boundary.POLYGON do
+		if Paths.pointToSegment(x, z, a, Boundary.POLYGON[i % #Boundary.POLYGON + 1]) < solid + FENCE_CLEARANCE then
+			return false
+		end
+	end
+	for k = 0, 15 do
+		local a = k * math.pi / 8
+		if Heightmap.water(x + solid * math.cos(a), z + solid * math.sin(a)) ~= nil then
+			return false
+		end
+	end
+	if overFall(x, z, reach) then
+		return false
+	end
+	for _, spot in kept().spots do
+		if within(x, z, spot, reach + CAMPER_ROOM) then
+			return false
+		end
+	end
+	for _, leg in kept().legs do
+		if Paths.pointToSegment(x, z, leg.a, leg.b) < solid + CAMPER_ROOM then
+			return false
+		end
+	end
+	return true
+end
+
+-- The lowest ground under a trunk, or nil where the slope would leave its top within a jump of the uphill side.
+local function rooting(x: number, z: number, radius: number, tall: number): number?
+	local lowest = Heightmap.height(x, z)
+	local highest = lowest
+	for k = 0, 15 do
+		local a = k * math.pi / 8
+		local ground = Heightmap.height(x + radius * math.cos(a), z + radius * math.sin(a))
+		lowest, highest = math.min(lowest, ground), math.max(highest, ground)
+	end
+	return if lowest - SINK + tall >= highest + OUT_OF_JUMP then lowest else nil
+end
+
+-- The tree or rock of this size at (x, z), or nil where it has no room.
+local function grown(
+	x: number,
+	z: number,
+	kind: Kind,
+	mesh: number,
+	scale: number,
+	yaw: number,
+	among: { { Point } }
+): Point?
+	local art = (if kind == "tree" then WorldArt.NATURE.trees else WorldArt.NATURE.rocks)[mesh]
+	local k = art.scale * scale
+	local wide = math.max(art.size.x, art.size.z) * k
+	local height = art.size.y * k
+	-- Trees are round; a rock fills its box out to the corners.
+	local reach = if kind == "tree" then wide / 2 else math.sqrt(art.size.x ^ 2 + art.size.z ^ 2) / 2 * k
+	local solid = if kind == "tree" then wide * WorldArt.TRUNK.radius else reach
+	if not roomFor(x, z, reach, solid, among) then
+		return nil
+	end
+	local foot = if kind == "tree"
+		then rooting(x, z, solid, height * WorldArt.TRUNK.height)
+		else footing(x, z, wide / 2, height - SINK)
+	if foot == nil then
+		return nil
+	end
+	return table.freeze({
+		x = x,
+		z = z,
+		y = foot - SINK,
+		kind = kind,
+		mesh = mesh,
+		scale = scale,
+		yaw = yaw,
+		height = height,
+		reach = reach,
+		solid = solid,
+	})
+end
+
+-- The mesh for the next of `list`: a kind's meshes take turns.
+local function turn(list: { Point }, kind: Kind): number
+	return #list % #(if kind == "tree" then WorldArt.NATURE.trees else WorldArt.NATURE.rocks) + 1
+end
+
 function Scatter.points(seed: number, count: number): { Point }
 	local points: { Point } = {}
 	local next = stream(seed)
-	local flats = Sites.flats()
 	local xLimit = Heightmap.X_HALF - EDGE_MARGIN
 	local zMin, zMax = Heightmap.Z_MIN + EDGE_MARGIN, Heightmap.Z_MAX - EDGE_MARGIN
 	for _ = 1, count * ATTEMPTS_PER_POINT do
@@ -193,27 +383,23 @@ function Scatter.points(seed: number, count: number): { Point }
 		local x = (next() * 2 - 1) * xLimit
 		local z = zMin + next() * (zMax - zMin)
 		local roll, scale, yaw = next(), next(), next()
-		if clear(x, z, flats, 0) then
-			local h = Heightmap.height(x, z, Heightmap.SEED)
-			if h <= 130 then
-				table.insert(points, {
-					x = x,
-					z = z,
-					kind = if h > ROCK_LINE or roll < LOW_ROCK_CHANCE then "rock" else "tree",
-					scale = 0.8 + scale * 0.6,
-					yaw = yaw * 2 * math.pi,
-				})
+		local h = Heightmap.height(x, z)
+		if h <= ROCK_TOP then
+			local kind: Kind = if h > ROCK_LINE or roll < LOW_ROCK_CHANCE then "rock" else "tree"
+			local point = grown(x, z, kind, turn(points, kind), 0.8 + scale * 0.6, yaw * 2 * math.pi, { points })
+			if point then
+				table.insert(points, point)
 			end
 		end
 	end
 	return points
 end
 
--- Lush alpine pine forest rim strictly outside the boundary fence below snow line, framing the valley ridges.
-function Scatter.forestRim(seed: number, count: number): { Point }
+-- The pines outside the fence and below the snow that frame the valley, clear of `others`.
+function Scatter.forestRim(seed: number, count: number, others: { Point }?): { Point }
 	local points: { Point } = {}
+	local among = { points, others or {} }
 	local next = stream(seed)
-	local flats = Sites.flats()
 	local xLimit = Heightmap.X_HALF - EDGE_MARGIN
 	local zMin, zMax = Heightmap.Z_MIN + EDGE_MARGIN, Heightmap.Z_MAX - EDGE_MARGIN
 	for _ = 1, count * ATTEMPTS_PER_POINT do
@@ -223,20 +409,33 @@ function Scatter.forestRim(seed: number, count: number): { Point }
 		local x = (next() * 2 - 1) * xLimit
 		local z = zMin + next() * (zMax - zMin)
 		local scale, yaw = next(), next()
-		if not Boundary.inside(x, z) and clear(x, z, flats, 0) then
-			local h = Heightmap.height(x, z, Heightmap.SEED)
-			if h > 18 and h < 128 then
-				table.insert(points, {
-					x = x,
-					z = z,
-					kind = "tree",
-					scale = 0.9 + scale * 0.9,
-					yaw = yaw * 2 * math.pi,
-				})
+		if not Boundary.inside(x, z) then
+			local h = Heightmap.height(x, z)
+			if h > RIM_BOTTOM and h < RIM_TOP then
+				local point = grown(x, z, "tree", turn(points, "tree"), 0.9 + scale * 0.9, yaw * 2 * math.pi, among)
+				if point then
+					table.insert(points, point)
+				end
 			end
 		end
 	end
 	return points
+end
+
+local placed: { Point }? = nil
+
+-- Every tree and rock Scenery stands: the scatter, then the rim. Kept.
+function Scatter.placed(): { Point }
+	local all = placed
+	if all == nil then
+		all = Scatter.points(Heightmap.SEED, Scatter.COUNT)
+		for _, p in Scatter.forestRim(Heightmap.SEED + 7, Scatter.RIM_COUNT, all) do
+			table.insert(all, p)
+		end
+		table.freeze(all)
+		placed = all
+	end
+	return all
 end
 
 return table.freeze(Scatter)

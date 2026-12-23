@@ -17,7 +17,7 @@ local describe, it, expect = Harness.describe, Harness.it, Harness.expect
 
 local config = HidingSpots.DEFAULT
 local centre = HidingSpots.CENTRE
-local scatter = Scatter.points(Heightmap.SEED, Scatter.COUNT)
+local scatter = Scatter.placed()
 
 local function with(changes: { [string]: number }): HidingSpots.Config
 	local copy: any = table.clone(config)
@@ -120,7 +120,9 @@ describe("HidingSpots.spots", function()
 				expect(Paths.pointToSegment(p.x, p.z, s.a, s.b) > s.width / 2).toBe(true)
 			end
 			for _, t in scatter do
-				expect(distance(p, t) >= config.clear).toBe(true)
+				if distance(p, t) < t.reach + config.clear then
+					error(`{p.x}, {p.z} stands in the {t.kind} at {t.x}, {t.z}`)
+				end
 			end
 		end
 	end)
@@ -179,6 +181,19 @@ describe("HidingSpots.spots", function()
 end)
 
 describe("HidingSpots.routes", function()
+	it("walks past every trunk and rock with room to spare", function()
+		expect(config.clear >= config.camperWidth / 2).toBe(true)
+		for _, route in HidingSpots.routes() do
+			for k = 2, #route do
+				for _, t in scatter do
+					if Paths.pointToSegment(t.x, t.z, route[k - 1], route[k]) < t.solid + config.clear then
+						error(`{route[k].x}, {route[k].z} is in the {t.kind} at {t.x}, {t.z}`)
+					end
+				end
+			end
+		end
+	end)
+
 	it("gives frozen spots, routes and route points", function()
 		for _, spot in HidingSpots.spots() do
 			expect(table.isfrozen(spot)).toBe(true)
@@ -220,8 +235,8 @@ describe("HidingSpots.routes", function()
 	end)
 end)
 
--- Whether the straight line from the player's eyes to (x, y, z) runs into the ground or into a tree: a cone of the
--- config's size standing on the ground.
+-- Whether the straight line from the player's eyes to (x, y, z) runs into the ground or into a tree: a cone the
+-- config's share of its height and width, standing at its foot.
 local function lineBlocked(x: number, y: number, z: number): boolean
 	local eye = builtGround(centre.x, centre.z) + config.eyeHeight
 	local dx, dy, dz = x - centre.x, y - eye, z - centre.z
@@ -236,8 +251,8 @@ local function lineBlocked(x: number, y: number, z: number): boolean
 	for _, tree in scatter do
 		local away = ((tree.x - centre.x) * dx + (tree.z - centre.z) * dz) / length
 		if tree.kind == "tree" and away > 0 and away < length then
-			local base = builtGround(tree.x, tree.z)
-			local height, radius = config.treeHeight * tree.scale, config.treeWidth / 2 * tree.scale
+			local base = tree.y
+			local height, radius = config.treeHeight * tree.height, config.treeWidth * tree.reach
 			for s = -radius, radius, 0.1 do
 				local t = math.clamp((away + s) / length, 0, 1)
 				local up = eye + dy * t - base
@@ -297,37 +312,61 @@ describe("HidingSpots.hidden", function()
 	local function on(along: number, side: number): Point
 		return { x = centre.x + along, z = centre.z + side }
 	end
-	local function tree(along: number, side: number, kind: ("tree" | "rock")?): { Scatter.Point }
+	local ground = Heightmap.height(centre.x, centre.z)
+	-- A tree this high and wide, `side` studs off the line to the camper.
+	local function tree(
+		along: number,
+		side: number,
+		height: number,
+		width: number,
+		kind: Scatter.Kind?
+	): { Scatter.Point }
 		local p = on(along, side)
-		return { { x = p.x, z = p.z, kind = kind or "tree", scale = 1, yaw = 0 } }
+		return {
+			{
+				x = p.x,
+				z = p.z,
+				y = ground,
+				kind = kind or "tree" :: Scatter.Kind,
+				mesh = 1,
+				scale = 1,
+				yaw = 0,
+				height = height,
+				reach = width / 2,
+				solid = 1,
+			},
+		}
 	end
+	local whole = with({ treeHeight = 1, treeWidth = 1 })
 	local camper = on(24, 0)
 
 	it("sees a camper on open level ground", function()
-		expect(HidingSpots.hidden(config, camper, {})).toBe(false)
+		expect(HidingSpots.hidden(whole, camper, {})).toBe(false)
 	end)
 
 	it("hides a camper behind a tree big enough to cover them", function()
-		local big = with({ treeHeight = 30, treeWidth = 12 })
-		expect(HidingSpots.hidden(big, camper, tree(12, 0))).toBe(true)
+		expect(HidingSpots.hidden(whole, camper, tree(12, 0, 30, 12))).toBe(true)
 		-- As tall but thin as a pole, or as wide but knee high.
-		expect(HidingSpots.hidden(with({ treeHeight = 30, treeWidth = 0.5 }), camper, tree(12, 0))).toBe(false)
-		expect(HidingSpots.hidden(with({ treeHeight = 2, treeWidth = 12 }), camper, tree(12, 0))).toBe(false)
+		expect(HidingSpots.hidden(whole, camper, tree(12, 0, 30, 0.5))).toBe(false)
+		expect(HidingSpots.hidden(whole, camper, tree(12, 0, 2, 12))).toBe(false)
+	end)
+
+	it("counts only the config's share of a tree's height and width as cover", function()
+		expect(HidingSpots.hidden(with({ treeHeight = 1, treeWidth = 0.05 }), camper, tree(12, 0, 30, 12))).toBe(false)
+		expect(HidingSpots.hidden(with({ treeHeight = 0.05, treeWidth = 1 }), camper, tree(12, 0, 30, 12))).toBe(false)
 	end)
 
 	it("only counts a tree between the player and the camper, and no rocks", function()
-		local big = with({ treeHeight = 30, treeWidth = 12 })
-		expect(HidingSpots.hidden(big, camper, tree(12, 9))).toBe(false)
-		expect(HidingSpots.hidden(big, camper, tree(32, 0))).toBe(false)
-		expect(HidingSpots.hidden(big, camper, tree(-12, 0))).toBe(false)
-		expect(HidingSpots.hidden(big, camper, tree(12, 0, "rock"))).toBe(false)
+		expect(HidingSpots.hidden(whole, camper, tree(12, 9, 30, 12))).toBe(false)
+		expect(HidingSpots.hidden(whole, camper, tree(32, 0, 30, 12))).toBe(false)
+		expect(HidingSpots.hidden(whole, camper, tree(-12, 0, 30, 12))).toBe(false)
+		expect(HidingSpots.hidden(whole, camper, tree(12, 0, 30, 12, "rock"))).toBe(false)
 	end)
 
 	it("needs all of the camper covered, not only the middle", function()
-		local big: { [string]: number } = { treeHeight = 30, treeWidth = 4 }
-		expect(HidingSpots.hidden(with(big), camper, tree(12, 0))).toBe(true)
-		big.camperWidth = 10
-		expect(HidingSpots.hidden(with(big), camper, tree(12, 0))).toBe(false)
+		expect(HidingSpots.hidden(whole, camper, tree(12, 0, 30, 4))).toBe(true)
+		local wide = with({ treeHeight = 1, treeWidth = 1, camperWidth = 10 })
+		expect(HidingSpots.hidden(wide, camper, tree(12, 0, 30, 4))).toBe(false)
 	end)
 
 	it("counts the scattered trees Scenery places when given none", function()
@@ -335,7 +374,7 @@ describe("HidingSpots.hidden", function()
 		local byTree = 0
 		for _, tree in scatter do
 			local away = distance(tree, centre)
-			for behind = 1, 8 do
+			for behind = 1, 24 do
 				local t = 1 + behind / away
 				local p = { x = centre.x + (tree.x - centre.x) * t, z = centre.z + (tree.z - centre.z) * t }
 				if HidingSpots.hidden(config, p, scatter) and not HidingSpots.hidden(config, p, {}) then

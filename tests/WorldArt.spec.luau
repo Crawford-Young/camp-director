@@ -97,18 +97,23 @@ describe("WorldArt.RIVER_BOULDER", function()
 	end)
 end)
 
-describe("WorldArt.NATURE and RIVER_BOULDER", function()
-	it("defines realistic trees, granite boulders, and river boulder with positive ids and sizes", function()
+describe("WorldArt.NATURE", function()
+	it("names at least two trees and a boulder, each a mesh, a texture, a size and a scale", function()
 		expect(#WorldArt.NATURE.trees >= 2).toBe(true)
 		expect(#WorldArt.NATURE.rocks >= 1).toBe(true)
-		for _, spec in WorldArt.NATURE.trees do
-			expect(spec.meshId > 0 and spec.textureId > 0).toBe(true)
-			expect(spec.size.y > 0 and spec.scale > 0).toBe(true)
+		for _, list in { WorldArt.NATURE.trees, WorldArt.NATURE.rocks } do
+			for _, art in list do
+				expectPositiveIntegers({ art.meshId, art.textureId })
+				expect(art.size.x > 0 and art.size.y > 0 and art.size.z > 0 and art.scale > 0).toBe(true)
+			end
 		end
-		for _, spec in WorldArt.NATURE.rocks do
-			expect(spec.meshId > 0 and spec.textureId > 0).toBe(true)
-			expect(spec.size.y > 0 and spec.scale > 0).toBe(true)
+	end)
+
+	it("gives a tree a trunk well inside its branches", function()
+		for _, art in WorldArt.NATURE.trees do
+			local radius = WorldArt.TRUNK.radius * math.max(art.size.x, art.size.z) * art.scale
+			expect(radius >= 0.75 and radius <= 1.5).toBe(true)
+			expect(WorldArt.TRUNK.height > 0 and WorldArt.TRUNK.height < 1).toBe(true)
 		end
-		expect(WorldArt.RIVER_BOULDER.meshId > 0 and WorldArt.RIVER_BOULDER.textureId > 0).toBe(true)
 	end)
 end)
