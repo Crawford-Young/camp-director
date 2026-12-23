@@ -502,7 +502,8 @@ describe("a save another server has had since", function()
 		at.world.store[key] = save
 		return at, save
 	end
-	local function buy(at: any): string
+	-- Buys here, and returns what Roblox has been told so far.
+	local function buy(at: any): () -> string
 		local decision
 		coroutine.wrap(function()
 			decision = at.world.game:GetService("MarketplaceService").ProcessReceipt({
@@ -512,7 +513,9 @@ describe("a save another server has had since", function()
 			})
 		end)()
 		at.run(1)
-		return tostring(decision)
+		return function()
+			return tostring(decision)
+		end
 	end
 	-- `meanwhile` is what makes this server write its own copy.
 	local function keeps(lock: any, meanwhile: (any) -> ())
@@ -531,7 +534,7 @@ describe("a save another server has had since", function()
 		describe(`while that server {held}`, function()
 			it("is left alone when the player buys here, and Roblox is told to ask again", function()
 				keeps(lock or nil, function(at)
-					expect(buy(at)).toBe("Enum.ProductPurchaseDecision.NotProcessedYet")
+					expect(buy(at)()).toBe("Enum.ProductPurchaseDecision.NotProcessedYet")
 				end)
 			end)
 
@@ -549,6 +552,35 @@ describe("a save another server has had since", function()
 			end)
 		end)
 	end
+
+	-- The first try fails, and the other server has the save and lets go of it before the second.
+	local function keepsAtRetry(start: (any) -> ())
+		local at = open()
+		at.world.savesDropped = 1
+		start(at)
+		at.run(1)
+		expect(at.world.savesDropped).toBe(0)
+		local save = table.clone(at.world.store[key])
+		save.cash, save.receipts, save.lock = 777, { "bought elsewhere" }, nil
+		at.world.store[key] = save
+		at.run(5)
+		expect(at.world.store[key]).toEqual(save)
+		expect(at.world.errors).toEqual({})
+	end
+
+	it("is left alone by a purchase's second try, and the purchase isn't granted", function()
+		local answer
+		keepsAtRetry(function(at)
+			answer = buy(at)
+		end)
+		expect(answer()).toBe("Enum.ProductPurchaseDecision.NotProcessedYet")
+	end)
+
+	it("is left alone by a last save's second try", function()
+		keepsAtRetry(function(at)
+			at.world.leave(at.ann)
+		end)
+	end)
 
 	it("isn't promised to the staff member who runs the camp next", function()
 		local at = open()
