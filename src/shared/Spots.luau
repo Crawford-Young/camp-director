@@ -651,31 +651,25 @@ end
 -- Sides of a fight Spots.openBeside tries.
 local OPEN_SIDES = 12
 
--- The most a walker steps up or down where a hop gets on or off the stairs or the bridge.
-local HOP_STEP = 1.5
-
 -- Whether the straight walk from (ax, az) to (bx, bz) stays on open ground: dry or on the bridge, off every raised
--- floor (a deck, a walk-in shell), and not over the side of the stairs or the bridge.
+-- floor (a deck, a walk-in shell), and not over the side of the stairs or the bridge (Treads.overSide).
 function Spots.openHop(ax: number, az: number, bx: number, bz: number): boolean
+	if Treads.overSide(ax, az, bx, bz) then
+		return false
+	end
 	local studs = math.max(1, math.ceil(dist(ax, az, bx, bz)))
-	local wasBuilt: boolean?, wasY = nil, 0
 	for k = 0, studs do
 		local x, z = ax + (bx - ax) * k / studs, az + (bz - az) * k / studs
-		local tread = Treads.height(x, z)
-		if (not tread and Heightmap.water(x, z)) or Spots.siteAt(x, z) then
+		if (Heightmap.water(x, z) and not Treads.height(x, z)) or Spots.siteAt(x, z) then
 			return false
 		end
-		local built, y = tread ~= nil, tread or Heightmap.height(x, z)
-		if wasBuilt ~= nil and built ~= wasBuilt and math.abs(y - wasY) > HOP_STEP then
-			return false
-		end
-		wasBuilt, wasY = built, y
 	end
 	return true
 end
 
--- Where a counselor coming from (ax, az) stands by a fight at (x, z) on open ground: `gap` off on its own side, or the
--- nearest way round from there with open ground in between. The fight's own point when no side has any.
+-- Where a counselor coming from (ax, az) stands by a fight at (x, z) on open ground, the stairs or the bridge: `gap`
+-- off on its own side, or the nearest way round from there with open ground in between. The fight's own point when no
+-- side has any.
 function Spots.openBeside(x: number, z: number, ax: number, az: number, gap: number): (number, number)
 	local own = math.atan2(az - z, ax - x)
 	for k = 0, OPEN_SIDES do

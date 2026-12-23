@@ -8,6 +8,7 @@ local Paths = require("../src/shared/Paths")
 local Routes = require("../src/shared/Routes")
 local Scale = require("../src/shared/Scale")
 local Sites = require("../src/shared/Sites")
+local Spots = require("../src/shared/Spots")
 local Treads = require("../src/shared/Treads")
 
 local describe, it, expect = Harness.describe, Harness.it, Harness.expect
@@ -248,6 +249,46 @@ describe("Treads.height elsewhere", function()
 	end)
 end)
 
+describe("Treads.overSide", function()
+	it("is true through the bridge's rails, false along it and off its ends", function()
+		local z = bridge.z
+		for x = WEST + 0.5, EAST - 0.5, SAMPLE do
+			for _, side in { -1, 1 } do
+				expect(Treads.overSide(x, z, x, z + side * (bridge.d / 2 + 1))).toBe(true)
+				expect(Treads.overSide(x, z + side * (bridge.d / 2 + 1), x, z)).toBe(true)
+			end
+		end
+		expect(Treads.overSide(bridge.x, z - bridge.d, bridge.x, z + bridge.d)).toBe(true)
+		expect(Treads.overSide(WEST - 5, z, EAST + 5, z)).toBe(false)
+		expect(Treads.overSide(WEST + 1, z, WEST + 4, z + 2)).toBe(false)
+		expect(Treads.overSide(WEST - 5, z - 20, WEST - 5, z + 20)).toBe(false)
+	end)
+	it("is true off the side of a flight where the ground is more than a step away, false where it is level", function()
+		local over, level = 0, 0
+		for _, leg in legs do
+			for along = SAMPLE, leg.length - SAMPLE, SAMPLE do
+				for _, side in { -1, 1 } do
+					local x, z = on(leg, along, 0)
+					local ox, oz = on(leg, along, side * (leg.width / 2 + 1))
+					local ex, ez = on(leg, along, side * (leg.width / 2 + 0.01))
+					local y = height(x, z)
+					local drop =
+						math.max(math.abs(y - Heightmap.height(ox, oz)), math.abs(y - Heightmap.height(ex, ez)))
+					if drop > 1.01 then
+						over += 1
+						expect(Treads.overSide(x, z, ox, oz)).toBe(true)
+					elseif drop < 0.99 then
+						level += 1
+						expect(Treads.overSide(x, z, ox, oz)).toBe(false)
+					end
+				end
+			end
+			expect(Treads.overSide(leg.low.x, leg.low.z, leg.high.x, leg.high.z)).toBe(false)
+		end
+		expect(over > 0 and level > 0).toBe(true)
+	end)
+end)
+
 describe("Treads.height on real walks", function()
 	-- Walks `route` the way CampService does, calling `visit` with each sample's height and whether it is on a tread or a
 	-- deck.
@@ -297,5 +338,66 @@ describe("Treads.height on real walks", function()
 		for _, leg in legs do
 			expect(climbed[leg.index]).toBe(true)
 		end
+	end)
+
+	-- Walks to and from open ground beside each flight and the bridge, where a camper idles or a fight is. Not the bare
+	-- cliffs: the one between the summit stairs and cabin 8 has no clear way off, and nobody is ever sent there.
+	it("gets on and off a flight and the bridge at the ends, not over the side", function()
+		local beside: { Point } = {}
+		local function steep(x: number, z: number): boolean
+			local dx = (Heightmap.height(x + 1, z) - Heightmap.height(x - 1, z)) / 2
+			local dz = (Heightmap.height(x, z + 1) - Heightmap.height(x, z - 1)) / 2
+			return math.sqrt(dx * dx + dz * dz) > 0.7
+		end
+		local function around(cx: number, cz: number, reach: number)
+			for dx = -reach, reach, 6 do
+				for dz = -reach, reach, 6 do
+					local x, z = cx + dx, cz + dz
+					if
+						not Heightmap.water(x, z)
+						and not Treads.height(x, z)
+						and not Spots.siteAt(x, z)
+						and not steep(x, z)
+					then
+						table.insert(beside, { x = x, z = z })
+					end
+				end
+			end
+		end
+		around(bridge.x, bridge.z, 24)
+		for _, leg in legs do
+			around(leg.low.x, leg.low.z, 12)
+			around(leg.high.x, leg.high.z, 12)
+		end
+		local met = 0
+		local function check(route: { Point })
+			for i = 2, #route do
+				local a, b = route[i - 1], route[i]
+				local n = math.max(1, math.ceil(dist(a, b) / 0.25))
+				local before = Treads.height(a.x, a.z)
+				local beforeY = before or Heightmap.height(a.x, a.z)
+				for k = 1, n do
+					local x, z = a.x + (b.x - a.x) * k / n, a.z + (b.z - a.z) * k / n
+					local now = Treads.height(x, z)
+					local y = now or Heightmap.height(x, z)
+					if (now == nil) ~= (before == nil) then
+						met += 1
+						if math.abs(y - beforeY) > SANE_STEP then
+							error(`jumps from {beforeY} to {y} at ({x}, {z})`)
+						end
+					end
+					before, beforeY = now, y
+				end
+			end
+		end
+		for _, p in beside do
+			for _, id in { "flagpole_green", "soccer_pitch", "stargazing", "waterfront_dock" } do
+				local stop = Routes.stop(id)
+				check(Routes.path(p.x, p.z, stop.x, stop.z, id))
+				check(Routes.path(stop.x, stop.z, p.x, p.z))
+			end
+		end
+		expect(#beside > 100).toBe(true)
+		expect(met > 100).toBe(true)
 	end)
 end)
