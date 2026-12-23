@@ -864,6 +864,18 @@ function Heightmap.column(x: number, z: number): Column
 	return { ground = Heightmap.height(x, z), water = Heightmap.water(x, z), bank = Heightmap.inflowBank(x, z) }
 end
 
+-- The ground as the engine draws it at (x, z): straight between the middles of the terrain's columns, so up to a few
+-- studs off `height` where the slope bends within one.
+function Heightmap.drawn(x: number, z: number): number
+	local u, v = (x - Heightmap.GRID / 2) / Heightmap.GRID, (z - Heightmap.GRID / 2) / Heightmap.GRID
+	local i, k = math.floor(u), math.floor(v)
+	local fx, fz = u - i, v - k
+	local function at(di: number, dk: number): number
+		return Heightmap.height((i + di + 0.5) * Heightmap.GRID, (k + dk + 0.5) * Heightmap.GRID)
+	end
+	return (1 - fx) * ((1 - fz) * at(0, 0) + fz * at(0, 1)) + fx * ((1 - fz) * at(1, 0) + fz * at(1, 1))
+end
+
 -- Enum.Material name for the ground at a given height.
 function Heightmap.material(height: number): string
 	if height > 135 then

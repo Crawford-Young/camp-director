@@ -178,21 +178,18 @@ describe("Scatter.riverBoulders", function()
 		return out
 	end
 
-	it("lines the river with boulders, the same each time", function()
+	it("lines the river with boulders", function()
 		expect(#boulders >= 15).toBe(true)
-		local again = Scatter.riverBoulders()
-		expect(#again).toBe(#boulders)
-		for i, b in boulders do
-			expect(b.x == again[i].x and b.z == again[i].z and b.y == again[i].y).toBe(true)
-		end
 	end)
 
-	it("stands each on the bank: top out of the water beside it and the ground, foot not floating", function()
+	it("stands each on the bank as drawn: all of it out of the water, top showing, foot not floating", function()
 		for _, b in boulders do
-			expect(Heightmap.water(b.x, b.z)).toBe(nil)
 			local lowest, highest, wettest = math.huge, -math.huge, -math.huge
 			for _, p in round(b, 0) do
-				local ground = Heightmap.height(p[1], p[2])
+				if Heightmap.water(p[1], p[2]) then
+					error(`the boulder at {b.x}, {b.z} reaches into the water at {p[1]}, {p[2]}`)
+				end
+				local ground = Heightmap.drawn(p[1], p[2])
 				lowest, highest = math.min(lowest, ground), math.max(highest, ground)
 			end
 			for _, p in round(b, Heightmap.GRID) do

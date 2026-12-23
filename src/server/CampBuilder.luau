@@ -1500,6 +1500,7 @@ local function buildWaterfall(parent: Instance)
 			name = `{f.name}Mist`,
 		}, folder)
 		local emitter = Instance.new("ParticleEmitter")
+		emitter.Texture = "rbxasset://textures/particles/smoke_main.dds"
 		emitter.Color = ColorSequence.new(foamColor)
 		emitter.Size = NumberSequence.new({
 			NumberSequenceKeypoint.new(0, small),
