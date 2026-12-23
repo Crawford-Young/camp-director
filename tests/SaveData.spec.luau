@@ -21,7 +21,7 @@ end
 
 describe("SaveData constants", function()
 	it("exposes VERSION and LOCK_TIMEOUT", function()
-		expect(SaveData.VERSION).toBe(4)
+		expect(SaveData.VERSION).toBe(5)
 		expect(SaveData.LOCK_TIMEOUT).toBe(180)
 	end)
 end)
@@ -29,7 +29,7 @@ end)
 describe("SaveData.default", function()
 	it("is a fresh v4 profile in Classic Green, owning no bought outfits", function()
 		local p = SaveData.default(30, 1)
-		expect(p.version).toBe(4)
+		expect(p.version).toBe(5)
 		expect(#p.outfits).toBe(0)
 		expect(p.outfit).toBe("classicGreen")
 		expect(p.cash).toBe(30)
@@ -50,7 +50,7 @@ end)
 describe("SaveData.migrate: missing and invalid input", function()
 	it("turns nil into a default profile", function()
 		local p = ok(nil, 45, 2)
-		expect(p.version).toBe(4)
+		expect(p.version).toBe(5)
 		expect(p.cash).toBe(45)
 		expect(p.cabinLevels).toEqual({ 1, 1 })
 		expect(p.rebirths).toBe(0)
@@ -68,7 +68,7 @@ describe("SaveData.migrate: missing and invalid input", function()
 		expect(err).toBe("corrupt")
 	end)
 	it("refuses data from a newer build", function()
-		local p, err = migrate({ version = 5, cash = 999 })
+		local p, err = migrate({ version = SaveData.VERSION + 1, cash = 999 })
 		expect(p).toBe(nil)
 		expect(err).toBe("newer")
 	end)
@@ -77,7 +77,7 @@ end)
 describe("SaveData.migrate: v0", function()
 	it("reads the scaffold-era { Cash = n }", function()
 		local p = ok({ Cash = 50 })
-		expect(p.version).toBe(4)
+		expect(p.version).toBe(5)
 		expect(#p.outfits).toBe(0)
 		expect(p.outfit).toBe("classicGreen")
 		expect(p.cash).toBe(50)
@@ -90,7 +90,7 @@ describe("SaveData.migrate: v0", function()
 	end)
 	it("reads { cash = n, rebirths = n }", function()
 		local p = ok({ cash = 7, rebirths = 2 })
-		expect(p.version).toBe(4)
+		expect(p.version).toBe(5)
 		expect(p.cash).toBe(7)
 		expect(p.rebirths).toBe(2)
 	end)
@@ -128,7 +128,7 @@ describe("SaveData.migrate: v1", function()
 
 	it("keeps a valid profile intact", function()
 		local p = ok(full())
-		expect(p.version).toBe(4)
+		expect(p.version).toBe(5)
 		expect(p.cash).toBe(123.5)
 		expect(p.rebirths).toBe(2)
 		expect(p.cabinLevels).toEqual({ 2, 1, 1, 1, 1 })
@@ -341,7 +341,7 @@ end)
 describe("SaveData.migrate: outfits", function()
 	it("gives a v1 save no bought outfits and Classic Green", function()
 		local p = ok({ version = 1, cash = 10, activities = { "messHall" } })
-		expect(p.version).toBe(4)
+		expect(p.version).toBe(5)
 		expect(#p.outfits).toBe(0)
 		expect(p.outfit).toBe("classicGreen")
 		expect(p.activities).toEqual({ "messHall" })
@@ -467,6 +467,96 @@ describe("SaveData.applyRebirth", function()
 		SaveData.applyRebirth(copy, 1, 200)
 		expect(p.cabinLevels).toEqual({ 3, 2 })
 		expect(copy.cabinLevels).toEqual({ 1 })
+	end)
+end)
+
+describe("SaveData: the season's times", function()
+	it("starts a new player and every older save with none", function()
+		expect(SaveData.default(25, 1).seasonSeconds).toBe(0)
+		expect(next(SaveData.default(25, 1).staffSeconds)).toBe(nil)
+		for version = 1, 4 do
+			local p = ok({ version = version, cash = 10 })
+			expect(p.seasonSeconds).toBe(0)
+			expect(next(p.staffSeconds)).toBe(nil)
+		end
+	end)
+	it("keeps everything else a v4 save owns", function()
+		local p = ok({
+			version = 4,
+			cash = 5000,
+			rebirths = 3,
+			cabinLevels = { 3, 2, 1, 1, 1 },
+			counselors = 6,
+			activities = { "mess", "archery" },
+			receipts = { "r1" },
+			outfits = { "lifeguard" },
+			outfit = "lifeguard",
+			trailShoes = true,
+		})
+		expect(p.cash).toBe(5000)
+		expect(p.rebirths).toBe(3)
+		expect(p.cabinLevels).toEqual({ 3, 2, 1, 1, 1 })
+		expect(p.counselors).toBe(6)
+		expect(p.activities).toEqual({ "mess", "archery" })
+		expect(p.receipts).toEqual({ "r1" })
+		expect(p.outfits).toEqual({ "lifeguard" })
+		expect(p.outfit).toBe("lifeguard")
+		expect(p.trailShoes).toBe(true)
+	end)
+	it("brings back the times it wrote, by user id", function()
+		local p = SaveData.default(25, 1)
+		SaveData.setSeasonTimes(p, 100.4, { [12] = 60.6, [9007199254] = 3 })
+		expect(p.seasonSeconds).toBe(100)
+		expect(p.staffSeconds).toEqual({ ["12"] = 61, ["9007199254"] = 3 })
+		local back = ok(p)
+		expect(back.seasonSeconds).toBe(100)
+		expect(SaveData.staffTimes(back)).toEqual({ [12] = 61, [9007199254] = 3 })
+	end)
+	it("drops times that are not whole seconds under a user id", function()
+		local p = ok({
+			version = 5,
+			seasonSeconds = -4,
+			staffSeconds = {
+				["5"] = 10,
+				["6"] = -1,
+				["7"] = "9",
+				["8"] = 0 / 0,
+				bob = 4,
+				["1.5"] = 4,
+				["-3"] = 4,
+				[4] = 4,
+			},
+		} :: any)
+		expect(p.seasonSeconds).toBe(0)
+		expect(p.staffSeconds).toEqual({ ["5"] = 10 })
+		expect(next(ok({ version = 5, staffSeconds = "none" }).staffSeconds)).toBe(nil)
+	end)
+	it("clears them for a new season, leaving a profile it was copied from alone", function()
+		local p = SaveData.default(25, 1)
+		SaveData.setSeasonTimes(p, 100, { [12] = 60 })
+		local copy = table.clone(p)
+		SaveData.applyRebirth(copy, 1, 200)
+		expect(copy.seasonSeconds).toBe(0)
+		expect(next(copy.staffSeconds)).toBe(nil)
+		expect(p.staffSeconds).toEqual({ ["12"] = 60 })
+	end)
+end)
+
+describe("SaveData.earnSeason", function()
+	it("counts the season and keeps the whole camp", function()
+		local p = SaveData.default(30, 1)
+		p.cash, p.cabinLevels, p.counselors = 900, { 2, 1 }, 3
+		p.activities, p.trailShoes = { "mess" }, true
+		SaveData.setSeasonTimes(p, 50, { [3] = 20 })
+		SaveData.earnSeason(p)
+		expect(p.rebirths).toBe(1)
+		expect(p.cash).toBe(900)
+		expect(p.cabinLevels).toEqual({ 2, 1 })
+		expect(p.counselors).toBe(3)
+		expect(p.activities).toEqual({ "mess" })
+		expect(p.trailShoes).toBe(true)
+		expect(p.seasonSeconds).toBe(50)
+		expect(p.staffSeconds).toEqual({ ["3"] = 20 })
 	end)
 end)
 

@@ -24,7 +24,6 @@ local MissingRules = require(Shared:WaitForChild("MissingRules") :: ModuleScript
 local Needs = require(Shared:WaitForChild("Needs") :: ModuleScript)
 local Outfits = require(Shared:WaitForChild("Outfits") :: ModuleScript)
 local Patrol = require(Shared:WaitForChild("Patrol") :: ModuleScript)
-local Plots = require(Shared:WaitForChild("Plots") :: ModuleScript)
 local Products = require(Shared:WaitForChild("Products") :: ModuleScript)
 local Rating = require(Shared:WaitForChild("Rating") :: ModuleScript)
 local Routes = require(Shared:WaitForChild("Routes") :: ModuleScript)
@@ -35,6 +34,7 @@ local Sites = require(Shared:WaitForChild("Sites") :: ModuleScript)
 local Speed = require(Shared:WaitForChild("Speed") :: ModuleScript)
 local Spots = require(Shared:WaitForChild("Spots") :: ModuleScript)
 local Looks = require(Shared:WaitForChild("Looks") :: ModuleScript)
+local Team = require(Shared:WaitForChild("Team") :: ModuleScript)
 local Timetable = require(Shared:WaitForChild("Timetable") :: ModuleScript)
 
 local CampBuilder = require(script.Parent:WaitForChild("CampBuilder") :: ModuleScript)
@@ -54,6 +54,7 @@ local WALK_STEP = 2
 local STAY_SECONDS = { 540, 900 }
 -- Each camper answers the bell up to this many seconds after it rings, so a camp never turns as one.
 local BELL_DELAY = 4
+local STAFF_CAMP_STARS = 3 -- the rating a staff member's closed camp is taken to have (incomePerMinute)
 local ACTION_COOLDOWN = 0.2
 -- Idle campers wander the open valley floor of these stretches: main street and the athletics meadow.
 local WANDER_STRETCHES: { [string]: boolean } = { ["Main St"] = true, Athletic = true }
@@ -235,24 +236,35 @@ type Camp = {
 	queue: ArrivalQueue.Queue,
 	traffic: Cars.Traffic,
 	stars: number,
+	-- Cash per minute and missing campers at the last tick.
+	income: number,
+	missing: number,
 	rng: Random,
 	-- By index, counselor 1 first: kept across structure rebuilds, outside the Dynamic folder.
 	counselors: { Counselor },
-	lastAction: number,
 	fights: { Fight },
 	-- The block of the day (CampDay) at the last tick.
 	block: string,
 }
 
--- Every opened player, kept so a visitor can be promoted to director from their own profile.
-type Member = { profile: Profile, persistent: boolean }
+-- Every opened player: the director, and staff ready to be promoted from their own profile.
+type Member = {
+	profile: Profile,
+	-- What staff earn into and spend from: their profile, or a copy of it beside a Studio debug camp.
+	own: Profile,
+	persistent: boolean,
+	-- When the player last bought something (guarded).
+	lastAction: number,
+}
 
 local CampService = {}
 
--- Set by the entry script so a rebirth is saved straight away.
+-- Set by the entry script so a new season is saved straight away, for the director and the staff who earned it.
 CampService.onRebirth = nil :: ((Player) -> ())?
 
-local roles = Plots.new()
+local roles = Team.new()
+-- What every client's HUD shows of the camp and its team, as attributes (ReplicatedStorage.CampState).
+local campState: Folder
 local campModel: Model
 local running: Camp? = nil
 -- Studio only: workspace attribute DebugFullCamp = true before Play fills the director's camp (read once in start).
@@ -269,8 +281,11 @@ local function tell(player: Player, text: string)
 	notifyEvent:FireClient(player, text)
 end
 
-local function notify(camp: Camp, text: string)
-	tell(camp.player, text)
+-- Camp news, for everyone in it.
+local function notify(text: string)
+	for player in members do
+		tell(player, text)
+	end
 end
 
 local function setSign(text: string)
@@ -456,12 +471,18 @@ local function multiplier(camp: Camp): number
 	return Economy.incomeMultiplier(config, camp.profile.rebirths, camp.player:GetAttribute("Cash2x") == true)
 end
 
-local function spend(camp: Camp, cost: number): boolean
-	if camp.profile.cash < cost then
-		notify(camp, `Not enough cash: need {Format.cash(cost)}`)
+-- The income multiplier of a staff member's own save and pass: what their pay is scaled by.
+local function ownMultiplier(player: Player, member: Member): number
+	return Economy.incomeMultiplier(config, member.own.rebirths, player:GetAttribute("Cash2x") == true)
+end
+
+-- Takes `cost` from `profile` (the camp's, or a staff member's own) for `by`, or tells them it's short.
+local function spend(profile: Profile, by: Player, cost: number): boolean
+	if profile.cash < cost then
+		tell(by, `Not enough cash: need {Format.cash(cost)}`)
 		return false
 	end
-	camp.profile.cash -= cost
+	profile.cash -= cost
 	return true
 end
 
@@ -710,7 +731,20 @@ local function clearMissing(camper: Camper)
 	camper.model:SetAttribute("Reason", nil)
 end
 
-local function rescue(camp: Camp, camper: Camper)
+-- Says who brought the camper back, and pays a staff member's bonus into their own save.
+local function thank(camper: Camper, by: Player)
+	local member = members[by]
+	if member and Team.roleOf(roles, by.UserId) == "staff" then
+		local bonus = Team.rescueBonus(roles, Team.DEFAULT, by.UserId, ownMultiplier(by, member))
+		member.own.cash += bonus
+		notify(`{by.DisplayName} brought {camper.name} back`)
+		tell(by, `{camper.name} is back at camp: +{Format.cash(bonus)} for you`)
+	else
+		notify(`{camper.name} is back at camp`)
+	end
+end
+
+local function rescue(camper: Camper, by: Player)
 	clearMissing(camper)
 	camper.needs = Needs.restore(camper.needs, MissingRules.RETURN_FLOOR)
 	camper.mood = Fights.calm(camper.mood)
@@ -719,12 +753,12 @@ local function rescue(camp: Camp, camper: Camper)
 	camper.graceLeft = MissingRules.RESCUE_GRACE
 	setStatus(camper, "Heading back to camp")
 	walkTo(camper, MissingRules.RESCUE_TO)
-	notify(camp, `{camper.name} is back at camp`)
+	thank(camper, by)
 end
 
--- Puts a hold prompt on the camper that only the director can use, from within reach (checked here too, since the
+-- Puts a hold prompt on the camper for anyone running the camp, from within reach (checked here too, since the
 -- prompt's own range is client-side), and only while the camper is still `state`. Replaces any prompt it had.
-local function directorPrompt(camp: Camp, camper: Camper, action: string, state: CamperState, act: () -> ())
+local function crewPrompt(camper: Camper, action: string, state: CamperState, act: (by: Player) -> ())
 	if camper.prompt then
 		camper.prompt:Destroy()
 	end
@@ -736,7 +770,7 @@ local function directorPrompt(camp: Camp, camper: Camper, action: string, state:
 	prompt.RequiresLineOfSight = false
 	prompt.Parent = camper.root
 	prompt.Triggered:Connect(function(by: Player)
-		if by ~= camp.player or camper.state ~= state then
+		if Team.roleOf(roles, by.UserId) == nil or camper.state ~= state then
 			return
 		end
 		local character = by.Character
@@ -746,7 +780,7 @@ local function directorPrompt(camp: Camp, camper: Camper, action: string, state:
 			and hrp:IsA("BasePart")
 			and MissingRules.canRescue((hrp.Position - camper.root.Position).Magnitude, MissingRules.RESCUE_RANGE + 4)
 		then
-			act()
+			act(by)
 		end
 	end)
 	camper.prompt = prompt
@@ -754,7 +788,7 @@ end
 
 -- A straying camper past the fence: marked, flagged, counted and told, with "Bring back" in place of "Call back". It
 -- keeps walking to its hideout.
-local function goMissing(camp: Camp, camper: Camper)
+local function goMissing(camper: Camper)
 	local reason: MissingRules.Reason = camper.reason or "wandered"
 	camper.state = "missing"
 	camper.model:SetAttribute("Missing", true)
@@ -780,14 +814,11 @@ local function goMissing(camp: Camp, camper: Camper)
 	corner.Parent = icon
 	camper.marker = marker
 
-	directorPrompt(camp, camper, "Bring back", "missing", function()
-		rescue(camp, camper)
+	crewPrompt(camper, "Bring back", "missing", function(by)
+		rescue(camper, by)
 	end)
 
-	notify(
-		camp,
-		if reason == "wandered" then `{camper.name} wandered off!` else `{camper.name} is unhappy and ran off!`
-	)
+	notify(if reason == "wandered" then `{camper.name} wandered off!` else `{camper.name} is unhappy and ran off!`)
 end
 
 -- A new camper at the drop-off, with bed number `bed` for its stay.
@@ -948,19 +979,19 @@ local function nextStop(camp: Camp, camper: Camper)
 	end
 end
 
--- A straying camper called back before it got out: topped up, rescue grace, on to its next stop. No penalty, and
--- no notice beyond a rescue's.
-local function callBack(camp: Camp, camper: Camper)
+-- A straying camper called back before it got out: topped up, rescue grace, on to its next stop. No penalty, and the
+-- notice and bonus of a rescue.
+local function callBack(camp: Camp, camper: Camper, by: Player)
 	clearMissing(camper)
 	camper.needs = Needs.restore(camper.needs, MissingRules.RETURN_FLOOR)
 	camper.mood = Fights.calm(camper.mood)
 	camper.graceLeft = MissingRules.RESCUE_GRACE
 	nextStop(camp, camper)
-	notify(camp, `{camper.name} is back at camp`)
+	thank(camper, by)
 end
 
 -- Sets the camper walking out to a random hideout (HidingSpots, MissingRules.walkOut), its status left as it was:
--- nothing shows until it is outside (tickCamp). The director can "Call back" a camper they catch on the way.
+-- nothing shows until it is outside (tickCamp). Whoever catches it on the way can "Call back".
 local function stray(camp: Camp, camper: Camper, reason: MissingRules.Reason)
 	getUp(camper)
 	camper.state = "straying"
@@ -970,8 +1001,8 @@ local function stray(camp: Camp, camper: Camper, reason: MissingRules.Reason)
 	setOff(camper, function(from)
 		return MissingRules.walkOut(from.x, from.z, hideout), nil, nil
 	end)
-	directorPrompt(camp, camper, "Call back", "straying", function()
-		callBack(camp, camper)
+	crewPrompt(camper, "Call back", "straying", function(by)
+		callBack(camp, camper, by)
 	end)
 end
 
@@ -1034,7 +1065,7 @@ local function breakUpFight(camp: Camp, fight: Fight, by: string)
 	endFight(camp, fight)
 	coolOff(camp, a, result.coolLeft, result.site)
 	coolOff(camp, b, result.coolLeft, result.site)
-	notify(camp, `{by} broke up {a.name} and {b.name}'s fight`)
+	notify(`{by} broke up {a.name} and {b.name}'s fight`)
 end
 
 -- A fight left too long: the stormer (Fights.stormer) strays towards the boundary like any camper (MissingRules),
@@ -1049,7 +1080,7 @@ local function stormOff(camp: Camp, fight: Fight)
 	coolOff(camp, other, Fights.COOL_OFF, Fights.COOL_OFF_SITE)
 	setStatus(stormer, "Storming off")
 	stray(camp, stormer, "unhappy")
-	notify(camp, `{stormer.name} stormed off after a fight!`)
+	notify(`{stormer.name} stormed off after a fight!`)
 end
 
 -- Steps the walker to (x, z) at the ground height it stands on now, turning to `face` (a fighter on a raised floor
@@ -1122,7 +1153,7 @@ local function fightAnchor(camp: Camp, fight: Fight)
 	prompt.RequiresLineOfSight = false
 	prompt.Parent = anchor
 	prompt.Triggered:Connect(function(by: Player)
-		if running ~= camp or not table.find(camp.fights, fight) or not Plots.canBreakUp(roles, by.UserId) then
+		if running ~= camp or not table.find(camp.fights, fight) or Team.roleOf(roles, by.UserId) == nil then
 			return
 		end
 		local character = by.Character
@@ -1133,9 +1164,6 @@ local function fightAnchor(camp: Camp, fight: Fight)
 			and MissingRules.canRescue((hrp.Position - anchor.Position).Magnitude, MissingRules.RESCUE_RANGE + 4)
 		then
 			breakUpFight(camp, fight, by.DisplayName)
-			if by ~= camp.player then
-				tell(by, `You broke up {fight.a.name} and {fight.b.name}'s fight`)
-			end
 		end
 	end)
 end
@@ -1269,7 +1297,7 @@ local function startFight(camp: Camp, a: Camper, b: Camper)
 	fightAnchor(camp, fight)
 	gather(camp, fight)
 	sendCounselor(camp, fight)
-	notify(camp, `{a.name} and {b.name} are fighting!`)
+	notify(`{a.name} and {b.name} are fighting!`)
 end
 
 leaveFight = function(camp: Camp, camper: Camper)
@@ -1356,12 +1384,11 @@ end
 local refreshStructures: (camp: Camp) -> ()
 
 local function pad(
-	camp: Camp,
 	folder: Instance,
 	at: Point,
 	title: string,
 	action: string,
-	onBuy: () -> (),
+	onBuy: (by: Player) -> (), -- checks who may (asSpender, asDirector)
 	hold: number?,
 	detail: string? -- more lines under the title, on a wider label
 )
@@ -1383,12 +1410,7 @@ local function pad(
 	prompt.HoldDuration = hold or 0.3
 	prompt.RequiresLineOfSight = false
 	prompt.Parent = part
-	prompt.Triggered:Connect(function(by: Player)
-		-- Server-authoritative: only the director buys.
-		if by == camp.player and Plots.canBuy(roles, by.UserId) then
-			onBuy()
-		end
-	end)
+	prompt.Triggered:Connect(onBuy)
 end
 
 local NEED_COLORS: { [string]: Color3 } = {
@@ -1632,10 +1654,10 @@ local function syncCounselors(camp: Camp)
 	end
 end
 
--- Tells the client the worn outfit and every owned one (free and season-earned included), in shop order.
+-- Tells every client the worn outfit and every owned one (free and season-earned included), in shop order.
 local function showOutfits(camp: Camp)
-	camp.player:SetAttribute("Outfit", wornOutfit(camp))
-	camp.player:SetAttribute("Outfits", table.concat(Outfits.ownedIds(ownedOutfits(camp)), ","))
+	campState:SetAttribute("Outfit", wornOutfit(camp))
+	campState:SetAttribute("Outfits", table.concat(Outfits.ownedIds(ownedOutfits(camp)), ","))
 end
 
 -- Re-dresses every counselor in the worn outfit (counselor 1 in the head shade while it carries the label), after a
@@ -1671,49 +1693,61 @@ local function patrol(camp: Camp, dt: number)
 	end
 end
 
-local function buyCabin(camp: Camp)
+-- Buys the cabin in slot `slot`, the next one. Any number may arrive from the client; one for a slot already bought (a
+-- second tap, or two people at once) does nothing, and so with a lodge's level and a counselor.
+local function buyCabin(camp: Camp, by: Player, slot: number)
 	local profile = camp.profile
 	local cabins = #profile.cabinLevels
+	if slot ~= cabins + 1 then
+		return
+	end
 	if not Economy.canAddCabin(config, cabins, profile.rebirths) then
 		local nextSlot = Seasons.CABIN_SLOTS[cabins + 1]
 		if cabins < config.maxCabins and nextSlot then
-			notify(camp, `{Seasons.siteName(nextSlot)} opens in Season {Seasons.tierOf(nextSlot)}`)
+			tell(by, `{Seasons.siteName(nextSlot)} opens in Season {Seasons.tierOf(nextSlot)}`)
 		else
-			notify(camp, "Your camp has every cabin it can fit")
+			tell(by, "Your camp has every cabin it can fit")
 		end
 		return
 	end
-	if spend(camp, Economy.cabinCost(config, cabins)) then
+	if spend(camp.profile, by, Economy.cabinCost(config, cabins)) then
 		table.insert(profile.cabinLevels, 1)
 		refreshStructures(camp)
 	end
 end
 
--- Raises the lodge in cabin slot `slot` a level: any number may arrive from the client.
-local function upgradeLodge(camp: Camp, slot: number)
+-- Raises the lodge in cabin slot `slot` to level `level`, its next.
+local function upgradeLodge(camp: Camp, by: Player, slot: number, level: number)
 	local levels = camp.profile.cabinLevels
-	if not Economy.canUpgrade(config, levels, slot, camp.profile.rebirths) then
-		notify(camp, "That lodge can't be upgraded now")
+	if levels[slot] == nil or level ~= levels[slot] + 1 then
 		return
 	end
-	if spend(camp, Economy.upgradeCost(config, levels[slot])) then
+	if not Economy.canUpgrade(config, levels, slot, camp.profile.rebirths) then
+		tell(by, "That lodge can't be upgraded now")
+		return
+	end
+	if spend(camp.profile, by, Economy.upgradeCost(config, levels[slot])) then
 		levels[slot] += 1
 		refreshStructures(camp)
 	end
 end
 
-local function hireCounselor(camp: Camp)
-	if not canHire(camp) then
-		notify(camp, "Your counselors already watch every bed")
+-- Hires counselor number `number` (the Head Counselor's not counted), the next.
+local function hireCounselor(camp: Camp, by: Player, number: number)
+	if number ~= camp.profile.counselors + 1 then
 		return
 	end
-	if spend(camp, Economy.counselorCost(config, camp.profile.counselors, camp.profile.rebirths)) then
+	if not canHire(camp) then
+		tell(by, "Your counselors already watch every bed")
+		return
+	end
+	if spend(camp.profile, by, Economy.counselorCost(config, camp.profile.counselors, camp.profile.rebirths)) then
 		camp.profile.counselors += 1
 		refreshStructures(camp)
 	end
 end
 
-local function buyActivity(camp: Camp, id: string)
+local function buyActivity(camp: Camp, by: Player, id: string)
 	local activity = Economy.activity(id)
 	if not activity then
 		return
@@ -1721,24 +1755,24 @@ local function buyActivity(camp: Camp, id: string)
 	local ok, why = Economy.canBuyActivity(camp.profile, id)
 	if not ok then
 		if why == "locked" then
-			notify(camp, `{activity.name} opens in Season {Seasons.tierOf(Sites.activitySite(id) :: string)}`)
+			tell(by, `{activity.name} opens in Season {Seasons.tierOf(Sites.activitySite(id) :: string)}`)
 		elseif why == "owned" then
-			notify(camp, `You already have the {activity.name}`)
+			tell(by, `You already have the {activity.name}`)
 		elseif why == "cash" then
-			notify(camp, `Not enough cash: need {Format.cash(activity.cost)}`)
+			tell(by, `Not enough cash: need {Format.cash(activity.cost)}`)
 		end
 		return
 	end
-	if spend(camp, activity.cost) then
+	if spend(camp.profile, by, activity.cost) then
 		table.insert(camp.profile.activities, id)
-		notify(camp, `Built the {activity.name}`)
+		notify(`Built the {activity.name}`)
 		refreshStructures(camp)
 	end
 end
 
 -- A cash outfit (Shared.Outfits): bought, saved with the profile and worn at once. Season and Robux outfits are
 -- never bought here (a Robux one is a game pass, see outfitBought).
-local function buyOutfit(camp: Camp, id: string)
+local function buyOutfit(camp: Camp, by: Player, id: string)
 	local profile = camp.profile
 	local ok, why = Outfits.canBuy(profile.cash, ownedOutfits(camp), id)
 	local entry = Outfits.get(id)
@@ -1746,15 +1780,15 @@ local function buyOutfit(camp: Camp, id: string)
 	if not ok or not entry or not how or how.kind ~= "cash" then
 		local refusal = Outfits.refusal(id, why)
 		if refusal then
-			notify(camp, refusal)
+			tell(by, refusal)
 		end
 		return
 	end
-	if spend(camp, how.price) then
+	if spend(camp.profile, by, how.price) then
 		profile.outfits = Outfits.grant(profile.outfits, id)
 		profile.outfit = id
 		dressCounselors(camp)
-		notify(camp, `Bought {entry.name}: your counselors wear it now`)
+		tell(by, `Bought {entry.name}: your counselors wear it now`)
 	end
 end
 
@@ -1770,7 +1804,7 @@ local function wearOutfit(camp: Camp, id: string)
 	end
 	profile.outfit = id
 	dressCounselors(camp)
-	notify(camp, `Your counselors now wear {entry.name}`)
+	tell(camp.player, `Your counselors now wear {entry.name}`)
 end
 
 -- Whether the player owns the Trail Runner pass and the Trail Shoes (Shared.Speed), from the server's attributes.
@@ -1778,32 +1812,58 @@ local function footwear(player: Player): (boolean, boolean)
 	return player:GetAttribute(passAttributes.trailRunner) == true, player:GetAttribute("TrailShoes") == true
 end
 
--- The Trail Shoes: the player's own, kept through New Season. The attribute puts them on (applySpeed).
-local function buyShoes(camp: Camp)
-	local profile = camp.profile
-	local ok, why = Speed.canBuyShoes(Speed.DEFAULT, profile.cash, footwear(camp.player))
+-- The Trail Shoes: the player's own, kept through New Season. The director pays with the camp's cash and staff with
+-- their own. The attribute puts them on (applySpeed). While Roblox hasn't said whether they own the faster pass, there
+-- are none to buy.
+local function buyShoes(camp: Camp, by: Player)
+	local member = members[by]
+	if not member then
+		return
+	end
+	if Products.isEnabled(Products.gamePasses.trailRunner) and by:GetAttribute(passAttributes.trailRunner) == nil then
+		tell(by, "Checking your game passes: try again in a moment")
+		return
+	end
+	local profile = if by == camp.player then camp.profile else member.own
+	local ok, why = Speed.canBuyShoes(Speed.DEFAULT, profile.cash, footwear(by))
 	if ok or why == "cash" then
-		if spend(camp, Speed.DEFAULT.shoesCost) then
+		if spend(profile, by, Speed.DEFAULT.shoesCost) then
 			profile.trailShoes = true
-			camp.player:SetAttribute("TrailShoes", true)
-			notify(camp, "Trail Shoes on: you walk faster")
+			by:SetAttribute("TrailShoes", true)
+			tell(by, "Trail Shoes on: you walk faster")
 		end
 	elseif why == "pass" then
-		notify(camp, "Trail Runner is already faster than Trail Shoes")
+		tell(by, "Trail Runner is already faster than Trail Shoes")
 	else
-		notify(camp, "You already have Trail Shoes")
+		tell(by, "You already have Trail Shoes")
 	end
 end
 
-local function rebirth(camp: Camp)
+-- Gives the season that just ended to the staff who were here for enough of it (Team.endSeason), in their own saves.
+local function shareSeason()
+	for _, userId in Team.endSeason(roles, Team.DEFAULT) do
+		local player = Players:GetPlayerByUserId(userId)
+		local member = if player then members[player] else nil
+		if player and member then
+			SaveData.earnSeason(member.own)
+			local season = Seasons.season(member.own.rebirths)
+			tell(player, `You earned this season too: your own camp is now in Season {season}`)
+			if CampService.onRebirth then
+				CampService.onRebirth(player)
+			end
+		end
+	end
+end
+
+local function rebirth(camp: Camp, by: Player)
 	local cost = Economy.rebirthCost(config, camp.profile.rebirths)
 	if camp.profile.cash < cost then
-		notify(camp, `A new season needs {Format.cash(cost)}`)
+		tell(by, `A new season needs {Format.cash(cost)}`)
 		return
 	end
 	if not Economy.canStartSeason(config, camp.profile) then
-		notify(
-			camp,
+		tell(
+			by,
 			`Buy the {Seasons.andList(
 				Seasons.siteNames(
 					Seasons.unbought(camp.profile.rebirths, #camp.profile.cabinLevels, camp.profile.activities)
@@ -1828,19 +1888,44 @@ local function rebirth(camp: Camp)
 	local news = if opened
 		then `Now open: {Seasons.andList(Seasons.siteNames(opened.sites))}`
 		else "Nothing new opens: every building is open"
-	notify(camp, `Season {season} begins: income x{multiplier(camp)}. {news}`)
+	notify(`Season {season} begins: income x{multiplier(camp)}. {news}`)
+	shareSeason()
 	if CampService.onRebirth then
 		CampService.onRebirth(camp.player)
 	end
 end
 
-local function guarded(camp: Camp, action: () -> ())
+-- Runs a purchase unless `by` made another a moment ago.
+local function guarded(by: Player, action: () -> ())
+	local member = members[by]
 	local now = os.clock()
-	if now - camp.lastAction < ACTION_COOLDOWN then
+	if not member or now - member.lastAction < ACTION_COOLDOWN then
 		return
 	end
-	camp.lastAction = now
+	member.lastAction = now
 	action()
+end
+
+-- Runs a purchase from the camp's cash if `by` may spend it now, else tells them why not.
+local function asSpender(by: Player, action: () -> ())
+	guarded(by, function()
+		if Team.canSpend(roles, by.UserId) then
+			action()
+		else
+			tell(by, "The director hasn't let staff spend the camp's cash")
+		end
+	end)
+end
+
+-- Runs what only the director may do, however staff may spend: the New Season and the counselors' outfit.
+local function asDirector(by: Player, action: () -> ())
+	guarded(by, function()
+		if Team.roleOf(roles, by.UserId) == "director" then
+			action()
+		else
+			tell(by, "Only the director can do that")
+		end
+	end)
 end
 
 refreshStructures = function(camp: Camp)
@@ -1855,14 +1940,13 @@ refreshStructures = function(camp: Camp)
 		buildCabin(dynamic, site)
 		if Economy.canUpgrade(config, levels, slot, rebirths) then
 			pad(
-				camp,
 				dynamic,
 				frontOf(site, shellOf(site) :: Scale.Building, PAD_STANDOFF, UPGRADE_PAD_SIDE),
 				`{site.name} level {level + 1} {Format.cash(Economy.upgradeCost(config, level))}`,
 				"Upgrade",
-				function()
-					guarded(camp, function()
-						upgradeLodge(camp, slot)
+				function(by)
+					asSpender(by, function()
+						upgradeLodge(camp, by, slot, level + 1)
 					end)
 				end
 			)
@@ -1874,18 +1958,11 @@ refreshStructures = function(camp: Camp)
 		if owned[activity.id] then
 			buildActivity(dynamic, activity)
 		elseif Seasons.open(ACTIVITY_SITES[activity.id].id, rebirths) then
-			pad(
-				camp,
-				dynamic,
-				activityPad(activity.id),
-				`{activity.name} {Format.cash(activity.cost)}`,
-				"Build",
-				function()
-					guarded(camp, function()
-						buyActivity(camp, activity.id)
-					end)
-				end
-			)
+			pad(dynamic, activityPad(activity.id), `{activity.name} {Format.cash(activity.cost)}`, "Build", function(by)
+				asSpender(by, function()
+					buyActivity(camp, by, activity.id)
+				end)
+			end)
 		end
 	end
 
@@ -1895,45 +1972,42 @@ refreshStructures = function(camp: Camp)
 	if Economy.canAddCabin(config, #levels, rebirths) then
 		local slot = CABIN_SITES[#levels + 1]
 		pad(
-			camp,
 			dynamic,
 			frontOf(slot, shellOf(slot) :: Scale.Building, PAD_STANDOFF, 0),
 			`{slot.name} {Format.cash(Economy.cabinCost(config, #levels))}`,
 			"Buy",
-			function()
-				guarded(camp, function()
-					buyCabin(camp)
+			function(by)
+				asSpender(by, function()
+					buyCabin(camp, by, #levels + 1)
 				end)
 			end
 		)
 	end
 	if canHire(camp) then
 		pad(
-			camp,
 			dynamic,
 			Sites.PADS.counselor,
 			`Counselor {Format.cash(Economy.counselorCost(config, camp.profile.counselors, camp.profile.rebirths))}`,
 			"Hire",
-			function()
-				guarded(camp, function()
-					hireCounselor(camp)
+			function(by)
+				asSpender(by, function()
+					hireCounselor(camp, by, camp.profile.counselors + 1)
 				end)
 			end
 		)
 	end
-	-- The season pad and the HUD's shop (attribute SeasonPlan) say the same: this season, what of its tier is still
+	-- The season pad and the HUD's shop (CampState's SeasonPlan) say the same: this season, what of its tier is still
 	-- unbought, and what the next one opens.
 	local plan = Seasons.plan(camp.profile.rebirths, #levels, camp.profile.activities)
-	camp.player:SetAttribute("SeasonPlan", plan)
+	campState:SetAttribute("SeasonPlan", plan)
 	pad(
-		camp,
 		dynamic,
 		Sites.PADS.rebirth,
 		`New Season {Format.cash(Economy.rebirthCost(config, camp.profile.rebirths))}`,
 		"Start (resets camp)",
-		function()
-			guarded(camp, function()
-				rebirth(camp)
+		function(by)
+			asDirector(by, function()
+				rebirth(camp, by)
 			end)
 		end,
 		2, -- a long hold, because a new season wipes the camp
@@ -2001,6 +2075,53 @@ local function stepCars(dt: number)
 	CarModels.show(camp.traffic.cars, campModel)
 end
 
+local function setStat(player: Player, name: string, value: number)
+	local leaderstats = player:FindFirstChild("leaderstats")
+	local stat = leaderstats and leaderstats:FindFirstChild(name)
+	if stat and (stat:IsA("IntValue") or stat:IsA("NumberValue")) then
+		stat.Value = value
+	end
+end
+
+-- Runs the season's clock into the director's save, and pays staff for their time into their own.
+local function runTeam(camp: Camp, dt: number)
+	Team.tick(roles, dt)
+	SaveData.setSeasonTimes(camp.profile, roles.seasonSeconds, roles.staffSeconds)
+	for player, member in members do
+		if player ~= camp.player then
+			local boost = ownMultiplier(player, member)
+			member.own.cash += Team.pay(roles, Team.DEFAULT, player.UserId, dt, boost)
+			local cash = math.floor(member.own.cash)
+			player:SetAttribute("OwnCash", cash)
+			player:SetAttribute("PayPerMinute", Team.DEFAULT.payPerSecond * 60 * boost)
+			player:SetAttribute("OwnIncome", CampService.incomePerMinute(player))
+			setStat(player, "Cash", cash)
+		end
+	end
+end
+
+-- Shows every client the camp's figures, and the leaderboard the director's cash and stars.
+local function publish(camp: Camp)
+	local profile = camp.profile
+	local cash, stars = math.floor(profile.cash), Rating.halfStars(camp.stars)
+	campState:SetAttribute("Cash", cash)
+	campState:SetAttribute("IncomePerMinute", camp.income)
+	campState:SetAttribute("Multiplier", multiplier(camp))
+	campState:SetAttribute("Stars", stars)
+	campState:SetAttribute("Campers", #camp.campers)
+	campState:SetAttribute("Waiting", camp.queue.waiting)
+	campState:SetAttribute("Missing", camp.missing)
+	campState:SetAttribute("Capacity", Economy.capacity(config, profile.cabinLevels))
+	campState:SetAttribute("CabinLevels", table.concat(profile.cabinLevels, ","))
+	campState:SetAttribute("Counselors", profile.counselors)
+	campState:SetAttribute("CanHire", canHire(camp))
+	campState:SetAttribute("Rebirths", profile.rebirths)
+	campState:SetAttribute("Activities", table.concat(profile.activities, ","))
+	showOutfits(camp)
+	setStat(camp.player, "Cash", cash)
+	setStat(camp.player, "Stars", stars)
+end
+
 local function tickCamp(camp: Camp, dt: number)
 	local profile = camp.profile
 	local boost = multiplier(camp)
@@ -2062,7 +2183,7 @@ local function tickCamp(camp: Camp, dt: number)
 			-- Still counted as in camp, with no penalty, until it is past the fence.
 			local at = camper.root.Position
 			if MissingRules.stage(at.X, at.Z) == "outside" then
-				goMissing(camp, camper)
+				goMissing(camper)
 				missing += 1
 			else
 				present += 1
@@ -2208,50 +2329,41 @@ local function tickCamp(camp: Camp, dt: number)
 	})
 	profile.cash += Economy.tuitionPerSecond(config, present, camp.stars, boost) * dt
 
-	local player = camp.player
-	player:SetAttribute("Cash", math.floor(profile.cash))
-	player:SetAttribute("IncomePerMinute", Economy.incomePerMinute(config, present, camp.stars, boost))
-	player:SetAttribute("Stars", Rating.halfStars(camp.stars))
-	player:SetAttribute("Campers", #camp.campers)
-	player:SetAttribute("Waiting", camp.queue.waiting)
-	player:SetAttribute("Missing", missing)
-	player:SetAttribute("Capacity", capacity)
-	player:SetAttribute("CabinLevels", table.concat(profile.cabinLevels, ","))
-	player:SetAttribute("Counselors", profile.counselors)
-	player:SetAttribute("Rebirths", profile.rebirths)
-	player:SetAttribute("Activities", table.concat(profile.activities, ","))
-	showOutfits(camp)
-
-	local leaderstats = player:FindFirstChild("leaderstats")
-	local cash = leaderstats and leaderstats:FindFirstChild("Cash")
-	if cash and cash:IsA("IntValue") then
-		cash.Value = math.floor(profile.cash)
-	end
-	local stars = leaderstats and leaderstats:FindFirstChild("Stars")
-	if stars and stars:IsA("NumberValue") then
-		stars.Value = Rating.halfStars(camp.stars)
-	end
+	camp.income = Economy.incomePerMinute(config, present, camp.stars, boost)
+	camp.missing = missing
+	runTeam(camp, dt)
+	publish(camp)
 
 	patrol(camp, dt)
 end
 
--- Public API ---------------------------------------------------------------------------------
-
 -- Roles and the camp's lifecycle ---------------------------------------------------------------
 
 local function directorName(): string
-	local id = Plots.director(roles)
+	local id = Team.director(roles)
 	local director = if id then Players:GetPlayerByUserId(id) else nil
 	return if director then director.DisplayName else ""
 end
 
--- Tells every player their role and who directs the camp.
+-- Tells every client who directs the camp, who is on staff (user ids, longest here first) and whether they may spend,
+-- and every player their own role.
 local function updateRoles()
-	local name = directorName()
+	campState:SetAttribute("Director", directorName())
+	campState:SetAttribute("Staff", table.concat(Team.staff(roles), ","))
+	campState:SetAttribute("StaffCanSpend", roles.staffCanSpend)
 	for player in members do
-		player:SetAttribute("Role", Plots.roleOf(roles, player.UserId))
-		player:SetAttribute("Director", name)
+		player:SetAttribute("Role", Team.roleOf(roles, player.UserId))
 	end
+end
+
+-- The director's "Staff can spend" switch.
+local function letStaffSpend(by: Player, on: boolean)
+	if roles.staffCanSpend == on then
+		return
+	end
+	Team.setStaffCanSpend(roles, by.UserId, on)
+	updateRoles()
+	notify(if on then "Staff can now spend the camp's cash" else "Only the director can spend the camp's cash now")
 end
 
 -- DebugFullCamp's camp: a copy of the profile owning every cabin, every lodge at its top level, and every counselor and
@@ -2278,18 +2390,16 @@ local function seasonCamp(profile: Profile, season: number): Profile
 	return copy
 end
 
--- Opens the camp for its director: leaderstats, structures and the sign.
+-- Opens the camp for its director: structures, the sign and the season under way in their save.
 local function startCamp(player: Player, member: Member)
-	if not player:FindFirstChild("leaderstats") then
-		local leaderstats = Instance.new("Folder")
-		leaderstats.Name = "leaderstats"
-		local cash = Instance.new("IntValue")
-		cash.Name = "Cash"
-		cash.Parent = leaderstats
+	local leaderstats = player:FindFirstChild("leaderstats")
+	if leaderstats and not leaderstats:FindFirstChild("Stars") then
 		local stars = Instance.new("NumberValue")
 		stars.Name = "Stars"
 		stars.Parent = leaderstats
-		leaderstats.Parent = player
+	end
+	for _, name in { "OwnCash", "OwnIncome", "PayPerMinute" } do
+		player:SetAttribute(name, nil) -- staff only (runTeam)
 	end
 
 	local profile = member.profile
@@ -2308,15 +2418,17 @@ local function startCamp(player: Player, member: Member)
 		queue = ArrivalQueue.new(ArrivalQueue.DEFAULT),
 		traffic = Cars.new(),
 		stars = 3,
+		income = 0,
+		missing = 0,
 		rng = Random.new(),
 		counselors = {},
-		lastAction = 0,
 		fights = {},
 		block = DayClock.now().block.id,
 	}
 	running = camp
+	Team.startSeason(roles, profile.seasonSeconds, SaveData.staffTimes(profile))
 	refreshStructures(camp)
-	showOutfits(camp)
+	publish(camp)
 end
 
 -- Tears the director's camp down to a free camp.
@@ -2341,10 +2453,15 @@ local function promote(userId: number?)
 		local member = if heir then members[heir] else nil
 		if heir and member then
 			startCamp(heir, member)
-			tell(heir, "The director left: you now run the camp")
+			for player in members do
+				local news = if player == heir
+					then "you now run the camp, from your own save"
+					else `{heir.DisplayName} now runs the camp`
+				tell(player, `The director left: {news}`)
+			end
 			return
 		end
-		userId = Plots.leave(roles, userId)
+		userId = Team.leave(roles, userId)
 	end
 end
 
@@ -2371,9 +2488,19 @@ function CampService.isReady(player: Player): boolean
 	return members[player] ~= nil
 end
 
+-- What the player's camp earns, for a Cash Pack: the running camp's income for its director. A staff member's own camp
+-- is closed, so theirs is what it earns full at STAFF_CAMP_STARS.
 function CampService.incomePerMinute(player: Player): number
-	local value = player:GetAttribute("IncomePerMinute")
-	return if type(value) == "number" then value else 0
+	local camp = running
+	if camp and camp.player == player then
+		return camp.income
+	end
+	local member = members[player]
+	if not member then
+		return 0
+	end
+	local beds = Economy.capacity(config, member.own.cabinLevels)
+	return Economy.incomePerMinute(config, beds, STAFF_CAMP_STARS, ownMultiplier(player, member))
 end
 
 function CampService.notify(player: Player, text: string)
@@ -2415,13 +2542,25 @@ local function buildOutfitPreviews()
 	folder.Parent = ReplicatedStorage
 end
 
--- Joins the player to the server's one camp: the first to join directs it, later joiners visit and
--- keep their profile for a later promotion.
+-- Joins the player to the server's one camp: the first to join directs it, later joiners are its staff, paid into their
+-- own save, and keep their profile for a later promotion.
 function CampService.open(player: Player, profile: Profile, persistent: boolean)
-	local member: Member = { profile = profile, persistent = persistent }
+	local debugging = debugFullCamp or debugSeason ~= nil
+	local member: Member = {
+		profile = profile,
+		own = if debugging then table.clone(profile) else profile,
+		persistent = persistent,
+		lastAction = 0,
+	}
 	members[player] = member
 	player:SetAttribute("Saving", persistent)
-	local role = Plots.join(roles, player.UserId)
+	local leaderstats = Instance.new("Folder")
+	leaderstats.Name = "leaderstats"
+	local cash = Instance.new("IntValue")
+	cash.Name = "Cash"
+	cash.Parent = leaderstats
+	leaderstats.Parent = player
+	local role = Team.join(roles, player.UserId)
 	if role == "director" then
 		startCamp(player, member)
 	end
@@ -2448,7 +2587,7 @@ function CampService.open(player: Player, profile: Profile, persistent: boolean)
 	if player.Character then
 		sendHome(player.Character)
 	end
-	-- Visitors too: the pass and the shoes are the player's own. A pass bought or answered mid-game applies at once.
+	-- Staff too: the pass and the shoes are the player's own. A pass bought or answered mid-game applies at once.
 	player:SetAttribute("TrailShoes", profile.trailShoes)
 	local function hurry()
 		applySpeed(player)
@@ -2458,15 +2597,16 @@ function CampService.open(player: Player, profile: Profile, persistent: boolean)
 		player:GetAttributeChangedSignal(name):Connect(hurry)
 	end
 	task.spawn(hurry)
-	if role == "visitor" then
-		tell(player, `Visiting {directorName()}'s camp`)
+	if role == "staff" then
+		tell(player, `You're on staff at {directorName()}'s camp: bring back missing campers for a bonus`)
 	end
 	if not persistent then
 		tell(player, "Progress can't be saved right now: this session won't be kept")
 	end
 end
 
--- A visitor just leaves; a leaving director's camp is torn down and handed to the earliest visitor.
+-- Staff just leave; a leaving director's camp is torn down and handed to the staff member here longest, who runs it
+-- from their own save. The season's times are already in the director's profile (runTeam).
 function CampService.close(player: Player)
 	if not members[player] then
 		return
@@ -2476,7 +2616,7 @@ function CampService.close(player: Player)
 	if camp and camp.player == player then
 		stopCamp(camp)
 	end
-	promote(Plots.leave(roles, player.UserId))
+	promote(Team.leave(roles, player.UserId))
 	updateRoles()
 end
 
@@ -2496,6 +2636,9 @@ function CampService.start()
 	buy.Name = "Buy"
 	buy.Parent = remotes
 	remotes.Parent = ReplicatedStorage
+	campState = Instance.new("Folder")
+	campState.Name = "CampState"
+	campState.Parent = ReplicatedStorage
 
 	campModel = CampBuilder.build()
 	-- Counselors live outside Dynamic, so rebuilding the structures never respawns them.
@@ -2512,32 +2655,49 @@ function CampService.start()
 	end
 	buildOutfitPreviews()
 
-	-- The client only asks; every argument is checked here, and spending is rate limited. Only the
-	-- director buys.
-	buy.OnServerEvent:Connect(function(player: Player, kind: unknown, arg: unknown)
+	-- The client only asks; every argument and the asker's role are checked here, and spending is rate limited.
+	buy.OnServerEvent:Connect(function(player: Player, kind: unknown, arg: unknown, more: unknown)
 		local camp = running
-		if not camp or camp.player ~= player or not Plots.canBuy(roles, player.UserId) or type(kind) ~= "string" then
+		if not camp or not members[player] or type(kind) ~= "string" then
 			return
 		end
-		guarded(camp, function()
-			if kind == "cabin" then
-				buyCabin(camp)
-			elseif kind == "upgrade" and type(arg) == "number" then
-				upgradeLodge(camp, arg)
-			elseif kind == "counselor" then
-				hireCounselor(camp)
-			elseif kind == "activity" and type(arg) == "string" and Economy.activity(arg) then
-				buyActivity(camp, arg)
-			elseif kind == "shoes" then
-				buyShoes(camp)
-			elseif kind == "rebirth" then
-				rebirth(camp)
-			elseif kind == "outfit" and type(arg) == "string" and Outfits.get(arg) then
-				buyOutfit(camp, arg)
-			elseif kind == "wear" and type(arg) == "string" and Outfits.get(arg) then
+		if kind == "cabin" and type(arg) == "number" then
+			asSpender(player, function()
+				buyCabin(camp, player, arg)
+			end)
+		elseif kind == "upgrade" and type(arg) == "number" and type(more) == "number" then
+			asSpender(player, function()
+				upgradeLodge(camp, player, arg, more)
+			end)
+		elseif kind == "counselor" and type(arg) == "number" then
+			asSpender(player, function()
+				hireCounselor(camp, player, arg)
+			end)
+		elseif kind == "activity" and type(arg) == "string" and Economy.activity(arg) then
+			asSpender(player, function()
+				buyActivity(camp, player, arg)
+			end)
+		elseif kind == "shoes" then
+			guarded(player, function()
+				buyShoes(camp, player)
+			end)
+		elseif kind == "rebirth" then
+			asDirector(player, function()
+				rebirth(camp, player)
+			end)
+		elseif kind == "outfit" and type(arg) == "string" and Outfits.get(arg) then
+			asDirector(player, function()
+				buyOutfit(camp, player, arg)
+			end)
+		elseif kind == "wear" and type(arg) == "string" and Outfits.get(arg) then
+			asDirector(player, function()
 				wearOutfit(camp, arg)
-			end
-		end)
+			end)
+		elseif kind == "staffSpend" and type(arg) == "boolean" then
+			asDirector(player, function()
+				letStaffSpend(player, arg)
+			end)
+		end
 	end)
 
 	Players.PlayerRemoving:Connect(CampService.close)
