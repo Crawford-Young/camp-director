@@ -87,6 +87,7 @@ local CLASS = {
 	ScaleTo = "Model",
 	SetAttribute = "Instance",
 	SetMaterialColor = "Terrain",
+	Stop = "Sound",
 	UserOwnsGamePassAsync = "MarketplaceService",
 	WaitForChild = "Instance",
 	WriteVoxelChannels = "Terrain",
@@ -124,6 +125,9 @@ function Roblox.new(seed: number, store: { [string]: any }?): World
 		warnings = {} :: { string },
 		told = {} :: { [any]: { string } },
 		kicked = {} :: { [any]: string },
+		-- By the name of the part a sound is in: how many times it has played, and whether it was last played or stopped.
+		played = {} :: { [string]: number },
+		playing = {} :: { [string]: boolean },
 		store = store or {},
 		-- Pass ids a player owns, by user id.
 		passes = {} :: { [number]: { [number]: boolean } },
@@ -498,7 +502,15 @@ function Roblox.new(seed: number, store: { [string]: any }?): World
 		})
 	end
 
-	function METHODS:Play() end
+	-- A Sound's.
+	function METHODS:Play()
+		local at = self.Parent.Name
+		world.played[at] = (world.played[at] or 0) + 1
+		world.playing[at] = true
+	end
+	function METHODS:Stop()
+		world.playing[self.Parent.Name] = false
+	end
 
 	function METHODS:GetPlayers()
 		return Players:GetChildren()
