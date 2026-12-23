@@ -183,6 +183,9 @@ describe("Scatter.riverBoulders", function()
 				end
 			end
 		end
+		for a = 1, 360 do
+			table.insert(out, { b.x + reach * math.cos(math.rad(a)), b.z + reach * math.sin(math.rad(a)) })
+		end
 		return out
 	end
 
@@ -229,7 +232,7 @@ describe("Scatter.riverBoulders", function()
 			for _, f in Heightmap.FALLS do
 				for n = 0, 8 do
 					local x, _, z = Heightmap.fallPoint(f, n / 8)
-					expect(math.sqrt((b.x - x) ^ 2 + (b.z - z) ^ 2) > f.width / 2).toBe(true)
+					expect(math.sqrt((b.x - x) ^ 2 + (b.z - z) ^ 2) > f.width / 2 + b.radius).toBe(true)
 				end
 			end
 			for j = i + 1, #boulders do
