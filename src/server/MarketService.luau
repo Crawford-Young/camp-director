@@ -1,6 +1,6 @@
 --!strict
--- Game passes and the Cash Pack developer product. Ownership is checked here, never trusted from
--- the client; passes show up as player attributes (Products.passAttributes) that CampService reads: true or
+-- Game passes and the Cash Pack developer product. Ownership is always Roblox's answer, never the word of a purchase
+-- prompt or the client; passes show up as player attributes (Products.passAttributes) that CampService reads: true or
 -- false once Roblox has answered, nil until then.
 
 local MarketplaceService = game:GetService("MarketplaceService")
@@ -19,12 +19,16 @@ local DataService = require(script.Parent:WaitForChild("DataService") :: ModuleS
 
 local PASS_ATTRIBUTES: { [string]: string } = Products.passAttributes
 local WARN_AT = 3 -- failed checks of one pass before a warning
+local CONFIRM_ANSWERS = 8 -- "not owned" answers before a purchase isn't believed: 2 minutes of asking (PassCheck.delay)
 
 local MarketService = {}
 
 -- Purchase IDs being granted right now, so a second ProcessReceipt call for the same purchase
 -- (Roblox may retry while the first is still saving) waits instead of granting twice.
 local inFlight: { [string]: boolean } = {}
+
+-- Passes whose purchase is being confirmed, by player.
+local confirming: { [Player]: { [string]: boolean } } = {}
 
 -- Sets the pass's attribute to whether the player owns it, retrying a failed check until Roblox answers, the player
 -- leaves or the pass is bought this session. Yields.
@@ -55,6 +59,58 @@ function MarketService.checkPasses(player: Player)
 		if Products.isEnabled(passId) then
 			task.spawn(checkPass, player, PASS_ATTRIBUTES[key], passId)
 		end
+	end
+end
+
+-- Gives the pass `key` to a player whose purchase prompt closed as bought, once Roblox says they own it. The prompt's
+-- own word isn't enough: it may come from their client. Roblox can take a moment to know, so "not owned" is asked again
+-- for a while. Yields.
+local function confirmPass(player: Player, key: string, passId: number)
+	local pending = confirming[player] or {}
+	if pending[key] then
+		return
+	end
+	confirming[player] = pending
+	pending[key] = true
+	local denied = 0
+	local owns = PassCheck.run({
+		ask = function(): boolean
+			if not MarketplaceService:UserOwnsGamePassAsync(player.UserId, passId) then
+				denied += 1
+				error("not owned yet")
+			end
+			return true
+		end,
+		wanted = function(): boolean
+			return player.Parent ~= nil and denied < CONFIRM_ANSWERS
+		end,
+		wait = function(seconds: number)
+			if denied < CONFIRM_ANSWERS then
+				task.wait(seconds)
+			end
+		end,
+		failed = function(failures: number, message: string)
+			if failures == 1 then
+				CampService.notify(player, "Roblox is confirming your purchase: it starts working in a moment")
+			elseif failures == WARN_AT then
+				warn(`[MarketService] pass {passId} bought by {player.UserId} isn't confirmed, still asking: {message}`)
+			end
+		end,
+	})
+	pending[key] = nil
+	if next(pending) == nil then
+		confirming[player] = nil
+	end
+	if player.Parent == nil then
+		return
+	elseif not owns then
+		CampService.notify(player, "Roblox hasn't confirmed that purchase. If you bought it, it works when you rejoin")
+		return
+	end
+	player:SetAttribute(PASS_ATTRIBUTES[key], true)
+	local outfit = Outfits.forPass(key)
+	if outfit then
+		CampService.outfitBought(player, outfit)
 	end
 end
 
@@ -107,11 +163,7 @@ function MarketService.start()
 		function(player: Player, passId: number, purchased: boolean)
 			local key = Products.passKey(passId)
 			if purchased and key then
-				player:SetAttribute(PASS_ATTRIBUTES[key], true)
-				local outfit = Outfits.forPass(key)
-				if outfit then
-					CampService.outfitBought(player, outfit)
-				end
+				confirmPass(player, key, passId)
 			end
 		end
 	)

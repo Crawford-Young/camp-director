@@ -1,0 +1,260 @@
+--!nocheck
+-- Plays the real server code (src/server, on the stand-ins in tests/roblox.luau) against clients that lie: passes they
+-- never bought, purchases with nonsense in them, and asks from someone with no right to ask. What the engine itself
+-- lets a client do (move its own character, press a prompt from afar) isn't shown here.
+
+local Economy = require("../src/shared/Economy")
+local Harness = require("./harness")
+local Outfits = require("../src/shared/Outfits")
+local Products = require("../src/shared/Products")
+local Roblox = require("./roblox")
+local SaveData = require("../src/shared/SaveData")
+
+local describe, it, expect = Harness.describe, Harness.it, Harness.expect
+
+local FRAME = 1 / 4
+local ANN, BEN = 11, 22
+local CASH2X = Products.gamePasses.cash2x
+local RICH = 1e9
+
+-- A server with Ann directing a rich camp of the first season and Ben on her staff.
+local function open(): any
+	local profile = SaveData.default(RICH, 1)
+	local world = Roblox.new(1, { [`player_{ANN}`] = profile })
+	world.start()
+	while not world.ReplicatedStorage:FindFirstChild("OutfitPreviews") do
+		assert(#world.errors == 0 and world.now < 60, `the server didn't start: {world.errors[1]}`)
+		world.step(FRAME)
+	end
+	local ann = world.join("Ann", ANN)
+	for _ = 1, 8 do
+		world.step(FRAME) -- the first whose save has loaded directs
+	end
+	local ben = world.join("Ben", BEN)
+	local here = { world = world, ann = ann, ben = ben, state = world.ReplicatedStorage.CampState }
+	function here.run(seconds: number)
+		local ends = world.now + seconds
+		while world.now < ends do
+			world.step(FRAME)
+		end
+	end
+	-- All the camp shows for what its director owns.
+	function here.owned(): string
+		local list = {}
+		for _, name in { "Activities", "CabinLevels", "Counselors", "Outfit", "Outfits", "Rebirths" } do
+			table.insert(list, `{name}={here.state:GetAttribute(name)}`)
+		end
+		return table.concat(list, " ")
+	end
+	here.run(2)
+	return here
+end
+
+describe("a game pass a client says it bought", function()
+	local at = open()
+	local world = at.world
+	local ids = 100
+	-- Someone new on the staff, whom Roblox has said doesn't own the pass.
+	local function join(): (any, number)
+		ids += 1
+		local player = world.join(`Player {ids}`, ids)
+		at.run(2)
+		expect(player:GetAttribute("Cash2x")).toBe(false)
+		return player, ids
+	end
+	local function heard(player: any, text: string): boolean
+		return string.find(table.concat(world.told[player] or {}, "\n"), text, 1, true) ~= nil
+	end
+
+	it("isn't given to a player who doesn't own it, however often they say so", function()
+		local liar = join()
+		for _ = 1, 20 do
+			world.passPrompt(at.ann, CASH2X, true) -- the director
+			world.passPrompt(liar, CASH2X, true)
+			at.run(0.5)
+		end
+		at.run(130)
+		expect(at.ann:GetAttribute("Cash2x")).toBe(false)
+		expect(liar:GetAttribute("Cash2x")).toBe(false)
+		expect(at.state:GetAttribute("Multiplier")).toBe(1)
+		expect(heard(liar, "hasn't confirmed")).toBe(true)
+	end)
+
+	it("is given at once to a player who does own it now", function()
+		local buyer, id = join()
+		world.passes[id] = { [CASH2X] = true }
+		world.passPrompt(buyer, CASH2X, true)
+		at.run(0.5)
+		expect(buyer:GetAttribute("Cash2x")).toBe(true)
+		expect(heard(buyer, "confirm")).toBe(false)
+	end)
+
+	it("is given when Roblox takes a minute to know, and the buyer is told to wait", function()
+		local buyer, id = join()
+		world.passPrompt(buyer, CASH2X, true)
+		at.run(60)
+		expect(buyer:GetAttribute("Cash2x")).toBe(false)
+		expect(heard(buyer, "confirming your purchase")).toBe(true)
+		world.passes[id] = { [CASH2X] = true }
+		at.run(70)
+		expect(buyer:GetAttribute("Cash2x")).toBe(true)
+		expect(heard(buyer, "hasn't confirmed")).toBe(false)
+	end)
+
+	it("is given once Roblox answers again after minutes of errors", function()
+		local buyer, id = join()
+		world.passes[id] = { [CASH2X] = true }
+		world.passesDown = true
+		world.passPrompt(buyer, CASH2X, true)
+		at.run(200)
+		expect(buyer:GetAttribute("Cash2x")).toBe(false)
+		world.passesDown = false
+		at.run(61)
+		expect(buyer:GetAttribute("Cash2x")).toBe(true)
+	end)
+
+	it("changes nothing when the prompt was closed, or for an ID that is no pass", function()
+		local player, id = join()
+		world.passes[id] = { [CASH2X] = true }
+		world.passPrompt(player, CASH2X, false)
+		for _, passId in { 0, -1, 0 / 0, math.huge, 1.5, "2117004326", {}, true } do
+			world.passPrompt(player, passId, true)
+		end
+		at.run(5)
+		expect(player:GetAttribute("Cash2x")).toBe(false)
+	end)
+
+	it("stops being asked about once the player has left", function()
+		local player = join()
+		world.passPrompt(player, CASH2X, true)
+		at.run(1)
+		world.leave(player)
+		at.run(130)
+		expect(player:GetAttribute("Cash2x")).toBe(false)
+		expect(world.errors).toEqual({})
+	end)
+end)
+
+-- What a client can put in a remote's argument.
+local NONSENSE = {
+	0,
+	-1,
+	0.5,
+	1.5,
+	2.5,
+	-0 / 1,
+	0 / 0,
+	math.huge,
+	-math.huge,
+	1e308,
+	2 ^ 53,
+	"",
+	"2",
+	"nan",
+	"__index",
+	string.rep("x", 100000),
+	{},
+	{ 2 },
+	true,
+	false,
+}
+local KINDS =
+	{ "cabin", "upgrade", "counselor", "activity", "outfit", "wear", "rebirths", "cash", "", 1, 0 / 0, {}, true }
+
+describe("what a client asks the server to buy", function()
+	it("gets nothing for nonsense, from a director who could pay for anything", function()
+		local at = open()
+		local before = at.owned()
+		local function ask(...)
+			at.world.ask(at.ann, ...)
+			at.world.step(FRAME) -- longer than the wait between purchases
+		end
+		for _, kind in KINDS do
+			ask(kind)
+			for _, value in NONSENSE do
+				ask(kind, value)
+				ask(kind, value, value)
+			end
+		end
+		for _, value in NONSENSE do
+			ask("upgrade", 1, value) -- the lodge the camp has, to no real level
+			ask("upgrade", value, 2) -- no real lodge, to the next level
+		end
+		ask()
+		expect(at.owned()).toBe(before)
+		expect(at.world.errors).toEqual({})
+		expect(at.state:GetAttribute("Cash") >= RICH).toBe(true)
+	end)
+
+	it("gets staff nothing of the camp's while the director hasn't said they may", function()
+		local at = open()
+		local before = at.owned()
+		local asks = { { "cabin", 2 }, { "counselor", 1 }, { "upgrade", 1, 2 }, { "rebirth" }, { "staffSpend", true } }
+		for _, activity in Economy.ACTIVITIES do
+			table.insert(asks, { "activity", activity.id })
+		end
+		for _, outfit in Outfits.CATALOG do
+			table.insert(asks, { "outfit", outfit.id })
+			table.insert(asks, { "wear", outfit.id })
+		end
+		for _, ask in asks do
+			at.world.ask(at.ben, table.unpack(ask))
+			at.world.step(FRAME)
+		end
+		expect(at.owned()).toBe(before)
+		expect(at.state:GetAttribute("StaffCanSpend")).toBe(false)
+		-- The same asks do work for the director: this isn't a camp where nothing can be bought.
+		for _, ask in asks do
+			if ask[1] ~= "rebirth" then
+				at.world.ask(at.ann, table.unpack(ask))
+				at.world.step(FRAME)
+			end
+		end
+		expect(at.owned() ~= before).toBe(true)
+	end)
+
+	it("sells one thing for a burst of asks in the same moment", function()
+		local at = open()
+		local before = at.state:GetAttribute("Counselors")
+		for number = 1, 50 do
+			at.world.ask(at.ann, "counselor", number)
+		end
+		at.run(1)
+		expect(at.state:GetAttribute("Counselors") - before).toBe(1)
+	end)
+
+	it("gets someone who has left nothing, and the next director's camp stays theirs", function()
+		local at = open()
+		at.world.leave(at.ann)
+		at.run(5)
+		local before, saved = at.owned(), at.world.store[`player_{ANN}`]
+		local cash = saved.cash
+		at.world.ask(at.ann, "cabin", 2)
+		at.world.ask(at.ann, "staffSpend", true)
+		at.world.passPrompt(at.ann, CASH2X, true)
+		at.run(5)
+		expect(at.owned()).toBe(before)
+		expect(at.world.store[`player_{ANN}`].cash).toBe(cash)
+		expect(at.world.errors).toEqual({})
+	end)
+end)
+
+describe("a bunk", function()
+	it("is free again when the player lying in it leaves", function()
+		local at = open()
+		local bunk
+		for _, found in at.world.workspace.Camp:GetDescendants() do
+			if found.ClassName == "ProximityPrompt" and found.ActionText == "Lie down" and found.Enabled then
+				bunk = found
+				break
+			end
+		end
+		at.world.press(at.ben, bunk)
+		expect(bunk.ActionText).toBe("Get up")
+		at.world.leave(at.ben)
+		at.run(1)
+		expect(bunk.ActionText).toBe("Lie down")
+		at.world.press(at.ann, bunk)
+		expect(at.ann.Character.HumanoidRootPart.Anchored).toBe(true)
+	end)
+end)
