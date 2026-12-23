@@ -9,6 +9,7 @@ local Heightmap = require("./Heightmap")
 local Paths = require("./Paths")
 local Scale = require("./Scale")
 local Sites = require("./Sites")
+local Treads = require("./Treads")
 
 type Point = Sites.Point
 export type Node = { id: number, x: number, z: number }
@@ -397,9 +398,10 @@ local function dry(a: Point, b: Point): boolean
 	return true
 end
 
--- The point on the network nearest (x, z) that a straight hop reaches without crossing a shell, and the leg it is on;
--- the nearest of all if none does. With `dryOnly`, one the hop also reaches dry, or nil. Looks from the nearest leg
--- outward and stops at the first that will do: asking about water is the slow part.
+-- The point on the network nearest (x, z) that a straight hop reaches without crossing a shell or the side of the
+-- stairs or the bridge, and the leg it is on; if none does, the nearest leg's end one reaches so, then the nearest
+-- without a shell in the way, then the nearest of all. With `dryOnly`, one the hop also reaches dry, or nil. Looks from the nearest leg outward and stops at the first that will do: asking about water is
+-- the slow part.
 local function join(x: number, z: number, dryOnly: boolean): (Leg?, Point)
 	local here = point(x, z)
 	local near: { { leg: Leg, p: Point, d: number, at: number } } = {}
@@ -410,15 +412,36 @@ local function join(x: number, z: number, dryOnly: boolean): (Leg?, Point)
 	table.sort(near, function(a, b)
 		return if a.d == b.d then a.at < b.at else a.d < b.d
 	end)
+	local over = near[1]
+	local walled = true
 	for _, n in near do
-		if not crossesShell(here, n.p) and (not dryOnly or dry(here, n.p)) then
-			return n.leg, n.p
+		if not crossesShell(here, n.p) then
+			if not Treads.overSide(x, z, n.p.x, n.p.z) then
+				if not dryOnly or dry(here, n.p) then
+					return n.leg, n.p
+				end
+			elseif walled then
+				over, walled = n, false
+			end
 		end
 	end
 	if dryOnly then
 		return nil, here
 	end
-	return near[1].leg, near[1].p
+	local corner: Leg?, cornerPoint, cornerDistance = nil, here, math.huge
+	for _, l in legs do
+		for _, i in { l.i, l.j } do
+			local n = nodes[i]
+			local d = dist(n.x, n.z, x, z)
+			if d < cornerDistance and not crossesShell(here, n) and not Treads.overSide(x, z, n.x, n.z) then
+				corner, cornerPoint, cornerDistance = l, point(n.x, n.z), d
+			end
+		end
+	end
+	if corner then
+		return corner, cornerPoint
+	end
+	return over.leg, over.p
 end
 
 -- Where a camper at (x, z) can join the network: out through its door from inside a walk-in; otherwise a hop to the
@@ -502,12 +525,17 @@ function Routes.path(fromX: number, fromZ: number, toX: number, toZ: number, sit
 			end
 		end
 	end
-	-- A target on the last edge: stop on it there rather than walk on to the stop and back.
+	-- A target on the last edge: stop on it there rather than walk on to the stop and back, unless that cuts the corner
+	-- of the stairs or the bridge.
 	local n = #route
 	if n >= 2 then
 		local last, before = route[n], route[n - 1]
 		local turn = (last.x - before.x) * (toX - last.x) + (last.z - before.z) * (toZ - last.z)
-		if turn < 0 and Paths.pointToSegment(toX, toZ, before, last) <= ON_LEG then
+		if
+			turn < 0
+			and Paths.pointToSegment(toX, toZ, before, last) <= ON_LEG
+			and not Treads.overSide(before.x, before.z, toX, toZ)
+		then
 			table.remove(route)
 		end
 	end
@@ -516,6 +544,11 @@ function Routes.path(fromX: number, fromZ: number, toX: number, toZ: number, sit
 		if dist(p.x, p.z, out[#out].x, out[#out].z) >= 1 then
 			table.insert(out, p)
 		end
+	end
+	-- The last hop from a point within a stud of where it was meant to start can still cut a corner of the stairs.
+	local leave = route[#route]
+	if #out > 1 and leave and Treads.overSide(out[#out].x, out[#out].z, toX, toZ) then
+		out[#out] = leave
 	end
 	while #out > 1 and dist(toX, toZ, out[#out].x, out[#out].z) < 1 do
 		table.remove(out)

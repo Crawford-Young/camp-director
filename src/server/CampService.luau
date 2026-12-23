@@ -1182,18 +1182,19 @@ local function stormOff(camp: Camp, fight: Fight)
 end
 
 -- Steps the walker to (x, z) at the ground height it stands on now, turning to `face` (a fighter on a raised floor
--- stays on it).
+-- stays on it; one on the stairs or the bridge follows them).
 local function standTo(walker: Walker, x: number, z: number, face: Point)
 	local here = walker.root.Position
 	local y = here.Y - walker.lift
-	local level: Floor = function(_: number, _: number): number?
-		return y
+	local level: Floor = function(px: number, pz: number): number?
+		return Treads.height(px, pz) or y
 	end
 	walkAlong(walker, { { x = here.X, z = here.Z }, { x = x, z = z } }, { [1] = level }, face)
 end
 
 -- The fighters face each other across the centre, one shoved back each tick, the other the next. A shove that would put
--- one off the deck, stairs or bridge they fight on leaves it where it is. Each shove lands with a thud, by turns lower and higher.
+-- one off the deck, stairs or bridge they fight on leaves it where it is. Each shove lands with a thud, by turns lower
+-- and higher.
 local function shove(fight: Fight)
 	local pa, pb = fight.a.root.Position, fight.b.root.Position
 	local dx, dz = pb.X - pa.X, pb.Z - pa.Z
@@ -1279,7 +1280,8 @@ local function fightAnchor(camp: Camp, fight: Fight)
 end
 
 -- Idle and walking campers within WATCH_RADIUS gather round to watch, the nearest first, up to WATCHERS_PER_FIGHT. One
--- that would cross water, a deck or a shell to get there watches from where it stands.
+-- that would cross water, a deck, a shell or the side of the stairs or the bridge to get there watches from where it
+-- stands.
 local function gather(camp: Camp, fight: Fight)
 	local room = WATCHERS_PER_FIGHT
 	for _, watcher in fight.watchers do
@@ -1324,7 +1326,7 @@ local function gather(camp: Camp, fight: Fight)
 end
 
 -- Sends the nearest counselor not already at a fight, when none of the camp's is on its way to this one: beside it on
--- open ground, to the standing spot by it on a raised floor.
+-- open ground, the stairs or the bridge, to the standing spot by it on a raised floor.
 local function sendCounselor(camp: Camp, fight: Fight)
 	local sent = fight.counselor
 	if sent and table.find(camp.counselors, sent) then
