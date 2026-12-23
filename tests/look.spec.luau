@@ -460,7 +460,12 @@ describe("the light and the views", function()
 		do
 			expect(`{name} {names[name] ~= nil}`).toBe(`{name} true`)
 		end
-		expect(names["stairs-top"].from[2] > names["stairs-foot"].from[2] + 20).toBe(true)
+		local rise = 0
+		for _, f in Treads.FLIGHTS do
+			rise = if f.yHigh == names["stairs-top"].head[2] - Views.EYE then f.yHigh - f.yLow else rise
+		end
+		expect(rise > 0).toBe(true)
+		expect(names["stairs-top"].from[2] - names["stairs-foot"].from[2] > rise - 1).toBe(true)
 	end)
 
 	it("come in from behind a wall, as Roblox's camera does", function()

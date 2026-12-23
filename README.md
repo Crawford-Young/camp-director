@@ -96,11 +96,12 @@ Two settings live in the place, not the code: **Lighting → Technology** is `Fu
 - `just look-at "24,34,318" "0,24,280"` takes one picture, from the first point towards the second (keep the quotes: PowerShell splits bare commas). `x,z` means a player's eye over the ground there. A season, an hour and `full` can follow, and `--no-labels`, `--boxes` (labels' edges), `--unseen` (invisible parts) and `--bright`. The page shows the command for the view you have flown to.
 - `just look-page` builds the page alone, with no browser.
 
-True in the pictures, and checked: `tests/look.spec.luau` holds what is read out of the server to the modules the camp is built from, and `just look` fails if what the page draws differs from that in any of these:
+True in the pictures, and checked: `tests/look.spec.luau` holds the parts, ground and labels read out of the server to the modules the camp is built from (but not the colours of labels' words, campers or water), and `just look` fails if what the page draws differs from that in any of these:
 
 - **Parts**: every one's place, size, turn, colour and see-through, and that no part is drawn that the server never made; the figures that stand for campers and counselors; the hatching on every kind of stand-in. A tree's or rock's stand-in is held to its real size only within a third, and not to a colour.
-- **Ground and water**: each column's height, and its colour.
-- **Labels**: how many there are and which are in range from one viewpoint; every floating label's words, their size in pixels and place, and whether a wall hides it; every sign's corners, which way it faces, its words and how much of the light it takes.
+- **Ground and water**: each column's height and colour, and one of each kind as it looks from above.
+- **The camera**: that each picture is taken from its viewpoint.
+- **Labels**: how many there are and which are in range from one viewpoint; every floating label's size in pixels and place; every sign's corners, which way it faces and how dark it gets at night; that a wall hides those it should; and that at least 70% of the ink of each one's words is in place, which can miss one wrong digit.
 
 A picture is a 1280x720 window, so a label is as large in it as on a player's screen of that size.
 
