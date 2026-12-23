@@ -14,7 +14,8 @@ local WorldArt = require("../src/shared/WorldArt")
 local describe, it, expect = Harness.describe, Harness.it, Harness.expect
 
 local PORCH_DEPTH, PORCH_EXTRA = 5, 4 -- Greybox.exterior's porch deck: 5 deep, the door's width + 4 wide
-local LABEL_UP, EYE = 6.5, 5 -- CampBuilder.lot's label over the ground, and a standing player's camera
+local LABEL_UP, EYE = 6.5, 5 -- CampBuilder.lot's label over the ground, and a standing player's eyes
+local CAMERA_BACK = 12.5 -- the default camera stands this far behind the player, and a label's range counts from it
 local TERRACE_JUNCTION = { x = 44, z = 47 } -- where the terrace 1 trail leaves main street's corridor (Paths)
 
 local function site(id: string): Sites.Site
@@ -266,12 +267,21 @@ describe("Decor: facing", function()
 end)
 
 describe("Decor: for-sale labels", function()
-	it("show from a stretch of the nearest trail, with no ground in the way", function()
+	it("stand by a trail, all but the ones across the lake", function()
+		for _, id in Lots.PURCHASABLE do
+			local e = Decor.forLot(id)
+			if id ~= "high_dive" and id ~= "water_blob" and id ~= "waterslide" then
+				expect((nearestStrip(e.x, e.z)) < 10).toBe(true)
+			end
+		end
+	end)
+
+	it("show to a player on a stretch of trail, camera behind them, with no ground in the way", function()
 		local bad: { string } = {}
 		for _, id in Lots.PURCHASABLE do
 			local e, range = Decor.forLot(id), Decor.labelRange(id)
 			local top = Heightmap.height(e.x, e.z) + LABEL_UP
-			-- How many points 2 apart along the trails a camera at eye height reads it from.
+			-- How many points 2 apart along the trails a player at eye height reads it from.
 			local seen = 0
 			for _, s in Paths.BUILT do
 				local length = math.sqrt((s.b.x - s.a.x) ^ 2 + (s.b.z - s.a.z) ^ 2)
@@ -279,7 +289,7 @@ describe("Decor: for-sale labels", function()
 					local x, z = s.a.x + (s.b.x - s.a.x) * along / length, s.a.z + (s.b.z - s.a.z) * along / length
 					local eye = Heightmap.height(x, z) + EYE
 					local flat = math.sqrt((x - e.x) ^ 2 + (z - e.z) ^ 2)
-					local clear = math.sqrt(flat * flat + (top - eye) ^ 2) < range
+					local clear = math.sqrt((flat + CAMERA_BACK) ^ 2 + (top - eye) ^ 2) < range
 					for k = 1, if clear then math.floor(flat) else 0 do
 						local t = k / flat
 						if Heightmap.height(x + (e.x - x) * t, z + (e.z - z) * t) > eye + (top - eye) * t then
@@ -295,6 +305,15 @@ describe("Decor: for-sale labels", function()
 			end
 		end
 		expect(bad).toEqual({})
+	end)
+
+	it("show from the gate for the lots nearest it, which a new camp sees first", function()
+		for _, id in { "mess_hall", "snack_shack", "basketball_pavilion", "arts_crafts", "soccer_pitch" } do
+			local e = Decor.forLot(id)
+			local gate = math.sqrt((e.x - Sites.GATE.x) ^ 2 + (e.z - Sites.GATE.z) ^ 2)
+			expect(Decor.labelRange(id) >= gate + 30).toBe(true)
+		end
+		expect(Decor.labelRange("stargazing")).toBe(85)
 	end)
 
 	it("the campfire ring's sign faces the ring's own trail", function()

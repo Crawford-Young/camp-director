@@ -307,4 +307,15 @@ function Sites.flats(): { Site }
 	return out
 end
 
+-- A name or for-sale label shows LABEL_RANGE off, and LABEL_PAST beyond where it has to read from: the camera stands
+-- behind the player (12.5 studs, 20 zoomed out a little) and the label hangs over its place. Every label within
+-- GATE_VIEW of the entrance arch reads from there.
+local LABEL_RANGE, LABEL_PAST, GATE_VIEW = 85, 30, 170
+
+-- How far off a label over (x, z) shows; given `reach`, at least from that far.
+function Sites.labelRange(x: number, z: number, reach: number?): number
+	local gate = math.sqrt((x - Sites.GATE.x) ^ 2 + (z - Sites.GATE.z) ^ 2)
+	return math.max(LABEL_RANGE, (reach or 0) + LABEL_PAST, if gate <= GATE_VIEW then gate + LABEL_PAST else 0)
+end
+
 return table.freeze(Sites)

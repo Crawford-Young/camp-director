@@ -146,6 +146,11 @@ function CampBuilder.label(
 	return textLabel
 end
 
+-- `site`'s name over `parent`.
+local function nameLabel(site: Site, parent: BasePart, offset: number)
+	CampBuilder.label(site.name, parent, offset, nil, nil, Sites.labelRange(site.x, site.z))
+end
+
 -- The point on the ground at a site, lifted by `lift` studs: the one way to place anything.
 function CampBuilder.ground(site: { x: number, z: number }, lift: number?): Vector3
 	return Vector3.new(site.x, Heightmap.height(site.x, site.z) + (lift or 0), site.z)
@@ -378,7 +383,14 @@ local function building(
 		)
 	end
 	if label ~= nil then
-		CampBuilder.label(label, parts.Roof, labelOver)
+		CampBuilder.label(
+			label,
+			parts.Roof,
+			labelOver,
+			nil,
+			nil,
+			Sites.labelRange(origin.Position.X, origin.Position.Z)
+		)
 	end
 end
 
@@ -763,7 +775,7 @@ local function bridgeDeck(site: Site, parent: Instance)
 		return Vector3.new(x, math.max(Heightmap.height(x, site.z), surface + 0.5) + DECK_LIFT, site.z)
 	end
 	local deck = footbridge(parent, bank(site.x - site.w / 2), bank(site.x + site.w / 2), site.d)
-	CampBuilder.label(site.name, deck, 5)
+	nameLabel(site, deck, 5)
 end
 
 -- The flagpole and its flag on the green's west side, clear of main street (x = 0) and the spawn (east); the bell post
@@ -781,7 +793,7 @@ local function flagpoleGreen(site: Site, parent: Instance)
 		Enum.Material.Fabric,
 		false
 	)
-	CampBuilder.label(site.name, pole, 18)
+	nameLabel(site, pole, 18)
 end
 
 -- Low log seats around an open middle with the fire pit, gaps between them to walk in.
@@ -821,7 +833,7 @@ local function campfireRing(site: Site, parent: Instance)
 	light.Brightness = 2.6
 	light.Shadows = false
 	light.Parent = glow
-	CampBuilder.label(site.name, glow, 3)
+	nameLabel(site, glow, 3)
 end
 
 -- The pitch at size along x, a halfway line and a low goal at each end.
@@ -844,7 +856,7 @@ local function soccerPitch(site: Site, parent: Instance)
 			Enum.Material.Metal
 		)
 	end
-	CampBuilder.label(site.name, pitch, 6)
+	nameLabel(site, pitch, 6)
 end
 
 -- The court at size along z with a low net across the middle.
@@ -869,7 +881,7 @@ local function tennisCourt(site: Site, parent: Instance)
 		Color3.fromRGB(40, 40, 40),
 		Enum.Material.Fabric
 	)
-	CampBuilder.label(site.name, court, 6)
+	nameLabel(site, court, 6)
 end
 
 -- The open pavilion (Scale's 54 x 84) with a hoop at each end.
@@ -967,7 +979,7 @@ local function waterfront(site: Site, parent: Instance)
 			bar(parent, q.name, a, b, q.width, q.height, SLIDE, Enum.Material.SmoothPlastic, true)
 		end
 	end
-	CampBuilder.label(site.name, labelled :: BasePart, 5)
+	nameLabel(site, labelled :: BasePart, 5)
 end
 
 -- A shooting line on the west side, targets facing it and an earth berm behind them on the east edge: shoots +X.
@@ -998,7 +1010,7 @@ local function archery(site: Site, parent: Instance)
 		Color3.fromRGB(110, 86, 60),
 		Enum.Material.Ground
 	)
-	CampBuilder.label(site.name, line, 6)
+	nameLabel(site, line, 6)
 end
 
 local function hammockGrove(site: Site, parent: Instance)
@@ -1018,7 +1030,7 @@ local function hammockGrove(site: Site, parent: Instance)
 			false
 		)
 	end
-	CampBuilder.label(site.name, marker :: Part, 5)
+	nameLabel(site, marker :: Part, 5)
 end
 
 -- Stump seats in a ring around an open middle.
@@ -1044,7 +1056,7 @@ local function guitarClearing(site: Site, parent: Instance)
 		false
 	)
 	centre.Transparency = 1
-	CampBuilder.label(site.name, centre, 5)
+	nameLabel(site, centre, 5)
 end
 
 -- The summit deck: planks over the pad, a rail on the headwall (-Z) and west sides, the stairs arriving from the
@@ -1092,7 +1104,7 @@ local function stargazing(site: Site, parent: Instance)
 		CFrame.new(site.x, top + 3.6, site.z - 8) * CFrame.Angles(0, math.pi / 2, 0) * CFrame.Angles(0, 0, math.rad(30)),
 		STONE
 	)
-	CampBuilder.label(site.name, deck, 6)
+	nameLabel(site, deck, 6)
 end
 
 -- Every non-building dataset site with something to stand on or look at, by id. The stair sites are Paths'
