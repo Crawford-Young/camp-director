@@ -131,6 +131,15 @@ local OVER_WATER, OVER_GROUND = 1, 1 -- how far its top must show
 local function footing(x: number, z: number, radius: number, tall: number): number?
 	local lowest, highest, wettest = math.huge, -math.huge, -math.huge
 	local reach = radius + Heightmap.GRID
+	for k = 1, 48 do -- the rim, which the grid below falls short of
+		local a = k * math.pi / 24
+		local px, pz = x + radius * math.cos(a), z + radius * math.sin(a)
+		if Heightmap.water(px, pz) then
+			return nil
+		end
+		local ground = Heightmap.drawn(px, pz)
+		lowest, highest = math.min(lowest, ground), math.max(highest, ground)
+	end
 	for dx = -reach, reach do
 		for dz = -reach, reach do
 			local away = math.sqrt(dx * dx + dz * dz)
@@ -172,7 +181,7 @@ local function fits(x: number, z: number, radius: number): boolean
 			return false
 		end
 	end
-	return not overFall(x, z, 1)
+	return not overFall(x, z, radius)
 end
 
 do
