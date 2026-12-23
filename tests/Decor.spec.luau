@@ -217,6 +217,16 @@ describe("Decor: every prop", function()
 	end)
 end)
 
+describe("Decor.world", function()
+	it("has nothing that waits for its site to be bought", function()
+		local built = Decor.world()
+		expect(#built > 0).toBe(true)
+		for _, e in built do
+			expect(e.site).toBe(nil)
+		end
+	end)
+end)
+
 describe("Decor: for-sale signs", function()
 	it("stands exactly one on every lot and none anywhere else", function()
 		local seen: { [string]: number } = {}

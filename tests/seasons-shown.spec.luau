@@ -102,7 +102,27 @@ local function seasonPad(world: any): string
 	error("no season pad")
 end
 
+local function padSaysThePlan(world: any): boolean
+	return string.find(seasonPad(world), plan(world), 1, true) ~= nil
+end
+
 local starting = Seasons.ownedSites(config.startingCabins, {})
+local every = {}
+for _, id in Lots.PURCHASABLE do
+	every[id] = true
+end
+
+-- A save that owns more than a new season starts with.
+local function grown(): any
+	local save = SaveData.default(1e9, config.startingCabins)
+	save.rebirths = 1
+	save.cabinLevels = table.clone(Economy.fullLevels(config))
+	save.counselors = 2
+	for _, activity in Economy.ACTIVITIES do
+		table.insert(save.activities, activity.id)
+	end
+	return save
+end
 
 describe("a camp's seasons on the ground", function()
 	it("shows a lot for what this season sells and nothing at all of a later season's", function()
@@ -121,7 +141,7 @@ describe("a camp's seasons on the ground", function()
 					true
 				) ~= nil
 			).toBe(true)
-			expect(string.find(seasonPad(world), plan(world), 1, true) ~= nil).toBe(true)
+			expect(padSaysThePlan(world)).toBe(true)
 		end
 	end)
 
@@ -134,6 +154,7 @@ describe("a camp's seasons on the ground", function()
 		world.step(FRAME)
 		expect(shows(world, Sites.activitySite("campfire"))).toBe("building")
 		expect(string.find(plan(world), name, 1, true)).toBe(nil)
+		expect(padSaysThePlan(world)).toBe(true)
 	end)
 
 	it("takes a cabin off the list once it is bought", function()
@@ -147,6 +168,7 @@ describe("a camp's seasons on the ground", function()
 		world.step(FRAME)
 		expect(shows(world, site)).toBe("building")
 		expect(string.find(plan(world), name, 1, true)).toBe(nil)
+		expect(padSaysThePlan(world)).toBe(true)
 	end)
 
 	it("still raises income after the last season, and says there is nothing left to open", function()
@@ -167,17 +189,14 @@ describe("a camp's seasons on the ground", function()
 		expect(state:GetAttribute("Multiplier") > before).toBe(true)
 		expect(plan(world)).toBe(`Season {season}\nEvery building is open: new seasons raise income`)
 		expect(expectSites(world, season, starting).nothing).toBe(0)
+		expect(padSaysThePlan(world)).toBe(true)
 	end)
 end)
 
 describe("the Studio attributes that start a camp further on", function()
 	it("DebugFullCamp builds the whole camp", function()
 		local world = open({ full = true })
-		local built = {}
-		for _, id in Lots.PURCHASABLE do
-			built[id] = true
-		end
-		expect(expectSites(world, 1, built).building).toBe(#Lots.PURCHASABLE)
+		expect(expectSites(world, 1, every).building).toBe(#Lots.PURCHASABLE)
 		local state, beds = world.ReplicatedStorage.CampState, Economy.capacity(config, Economy.fullLevels(config))
 		expect(state:GetAttribute("Capacity")).toBe(beds)
 		expect(state:GetAttribute("Counselors")).toBe(Economy.maxCounselors(config, beds))
@@ -189,5 +208,35 @@ describe("the Studio attributes that start a camp further on", function()
 		world = open({ season = 4, full = true, studio = false })
 		expect(world.ReplicatedStorage.CampState:GetAttribute("Rebirths")).toBe(0)
 		expectSites(world, 1, starting)
+	end)
+
+	it("DebugSeason leaves the save's extra buildings out", function()
+		local world = open({ season = 4, save = grown() })
+		expectSites(world, 4, starting)
+		local state = world.ReplicatedStorage.CampState
+		local levels = table.create(config.startingCabins, 1)
+		expect(state:GetAttribute("Capacity")).toBe(Economy.capacity(config, levels))
+		expect(state:GetAttribute("Counselors")).toBe(0)
+	end)
+
+	it("DebugSeason leaves the saved camp as it was", function()
+		local world = open({ season = 4, save = grown() })
+		world.close(FRAME)
+		assert(#world.errors == 0, world.errors[1])
+		local kept, before = world.store[`player_{ANN}`], grown()
+		expect(kept.rebirths).toBe(before.rebirths)
+		expect(kept.cash).toBe(before.cash)
+		expect(kept.counselors).toBe(before.counselors)
+		expect(kept.cabinLevels).toEqual(before.cabinLevels)
+		expect(kept.activities).toEqual(before.activities)
+	end)
+
+	it("DebugSeason and DebugFullCamp together give the full camp at that season", function()
+		local world = open({ season = 3, full = true })
+		local state, beds = world.ReplicatedStorage.CampState, Economy.capacity(config, Economy.fullLevels(config))
+		expect(state:GetAttribute("Rebirths")).toBe(2)
+		expect(expectSites(world, 3, every).building).toBe(#Lots.PURCHASABLE)
+		expect(state:GetAttribute("Capacity")).toBe(beds)
+		expect(state:GetAttribute("Counselors")).toBe(Economy.maxCounselors(config, beds))
 	end)
 end)
