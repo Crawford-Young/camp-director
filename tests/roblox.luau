@@ -135,6 +135,7 @@ function Roblox.new(seed: number, store: { [string]: any }?, swaps: { [string]: 
 		store = store or {},
 		-- Pass ids a player owns, by user id.
 		passes = {} :: { [number]: { [number]: boolean } },
+		passesDown = false, -- asking who owns a pass errors
 	}
 
 	-- The task scheduler ------------------------------------------------------------------------
@@ -471,6 +472,7 @@ function Roblox.new(seed: number, store: { [string]: any }?, swaps: { [string]: 
 
 	function METHODS:UserOwnsGamePassAsync(userId: number, passId: number): boolean
 		task.wait(0.2)
+		assert(not world.passesDown, "the pass service is down")
 		return (world.passes[userId] or {})[passId] == true
 	end
 
@@ -571,6 +573,10 @@ function Roblox.new(seed: number, store: { [string]: any }?, swaps: { [string]: 
 		assert(prompt.Enabled, `{player}'s prompt "{prompt.ActionText}" is off`)
 		player.Character:PivotTo(prompt.Parent.CFrame)
 		fire(prompt, "Triggered", player)
+	end
+	-- A game pass prompt closes on the player's screen, or their client says one did.
+	function world.passPrompt(player: any, passId: any, purchased: any)
+		fire(game:GetService("MarketplaceService"), "PromptGamePassPurchaseFinished", player, passId, purchased)
 	end
 	-- What the client's HUD sends.
 	function world.ask(player: any, ...)

@@ -5,6 +5,7 @@
 -- load through Art (once per server) in their own thread so no world build or purchase waits; a failed load warns once
 -- and its pieces stay boxes. A piece whose building was cleared before its mesh arrived is left alone.
 
+local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
@@ -167,16 +168,17 @@ local function bed(parent: Instance, s: Furniture.Spot, origin: CFrame)
 	local prompt = spotPrompt(part, "Lie down", `{s.name} bunk`)
 	local top = (part.CFrame * CFrame.new(0, SEAT_SIZE.Y / 2, 0)).Position
 	local sleeper: Player? = nil
-	local died: RBXScriptConnection? = nil
+	-- Up when they die or leave the game (leaving isn't dying).
+	local gone: { RBXScriptConnection } = {}
 
 	local function release(stand: boolean)
 		local player = sleeper
 		sleeper = nil
 		prompt.ActionText = "Lie down"
-		if died then
-			died:Disconnect()
-			died = nil
+		for _, connection in gone do
+			connection:Disconnect()
 		end
+		table.clear(gone)
 		local character = player and player.Character
 		local root = character and character:FindFirstChild("HumanoidRootPart") :: BasePart?
 		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
@@ -214,9 +216,20 @@ local function bed(parent: Instance, s: Furniture.Spot, origin: CFrame)
 		root.CFrame = Furnishings.lying(top, -part.CFrame.LookVector)
 		root.AssemblyLinearVelocity = Vector3.zero
 		root.Anchored = true
-		died = humanoid.Died:Connect(function()
-			release(false)
-		end)
+		table.insert(
+			gone,
+			humanoid.Died:Connect(function()
+				release(false)
+			end)
+		)
+		table.insert(
+			gone,
+			Players.PlayerRemoving:Connect(function(leaver: Player)
+				if leaver == player then
+					release(false)
+				end
+			end)
+		)
 	end)
 	local entry: Bed = {
 		top = top,
