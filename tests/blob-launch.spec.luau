@@ -17,9 +17,10 @@ local DIRECTOR = 11
 local STAND = BlobPhysics.STAND
 local top, jump, launch = BlobPhysics.BLOB.top, BlobPhysics.JUMP_ANCHOR, BlobPhysics.LAUNCH_ANCHOR
 
-local profile = SaveData.default(0, 1)
+-- Ann's camp owns every building of its season, and has the cash for the next one.
+local profile = SaveData.default(Economy.rebirthCost(Economy.DEFAULT, 4) + 1000, 1)
 profile.rebirths = 4
-profile.cabinLevels = { 3, 3, 3, 3, 3 }
+profile.cabinLevels = table.create(10, 1)
 for _, activity in Economy.ACTIVITIES do
 	table.insert(profile.activities, activity.id)
 end
@@ -224,28 +225,62 @@ describe("players on the water blob", function()
 		expect(back).toBe(true)
 	end)
 
-	it("goes with the site, and comes back with a new one", function()
+	it("leaves out the dead, on the tip, on the prompt and coming down", function()
 		put(ben, launch, top + STAND)
-		local old = model:Clone()
-		model:Destroy()
+		ben.Character.Humanoid.Health = 0
+		expect(during(function()
+			dropOnto(ann, 10.5, 2)
+			world.press(ben, promptOf(model))
+		end)).toEqual({ "Ann bounce" })
+		ben.Character.Humanoid.Health = 100
+		ann.Character.Humanoid.Health = 0
 		expect(during(function()
 			dropOnto(ann, 10.5, 2)
 		end)).toEqual({})
-		for _, child in old:GetChildren() do -- what BlobService added
-			if
-				string.find(child.Name, "Pad$")
-				or string.find(child.Name, "Splash$")
-				or child.Name == "LaunchPromptAnchor"
-			then
-				child:Destroy()
-			end
-		end
-		old:SetAttribute("BlobAttached", nil)
-		old.Parent = sites
+		ann.Character.Humanoid.Health = 100
+	end)
+
+	it("carries on when someone on it leaves the game", function()
+		put(ben, launch, top + STAND)
+		run(0.1)
+		world.leave(ben)
+		expect(during(function()
+			dropOnto(ann, 10.5, 2)
+		end)).toEqual({ "Ann bounce" })
+		ben = world.join("Ben", 22)
 		run(1)
+	end)
+
+	it("goes with a camp that closes, and works in the next one that has it", function()
+		world.leave(ann) -- Ben directs his own new camp, without a blob
+		run(3)
+		expect(model.Parent).toBe(nil)
+		put(ben, launch, top + STAND)
+		run(1)
+		world.leave(ben)
+		run(3)
+		ann = world.join("Ann", DIRECTOR)
+		run(3)
+		ben = world.join("Ben", 22)
+		run(1)
+		expect(sites.water_blob ~= model).toBe(true)
+		model = sites.water_blob
+		put(ben, launch, top + STAND)
 		expect(during(function()
 			dropOnto(ann, 10.5, 2)
 		end)).toEqual({ "Ben launch", "Ann bounce" })
+	end)
+
+	it("launches nobody once a new season takes it away, even in mid-squash", function()
+		put(ben, launch, top + STAND)
+		expect(during(function()
+			world.press(ben, promptOf(model))
+			world.ask(ann, "rebirth")
+			run(2)
+			put(ben, launch, top + STAND)
+			dropOnto(ann, 10.5, 2)
+		end)).toEqual({ "Ben launch" })
+		expect(model.Parent).toBe(nil)
 	end)
 
 	it("plays without a script error", function()

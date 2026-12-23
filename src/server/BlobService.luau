@@ -3,8 +3,9 @@
 -- Watches Camp.Sites for `water_blob` (handles DebugFullCamp, Season 4 purchase, and New Season rebuilds),
 -- follows each player's fall on Heartbeat (BlobPhysics.fall), sends launch/bounce impulses to client-network-owned
 -- characters via Remotes.BlobLaunch, and plays spring squash-and-stretch plus splash particle bursts on both ends.
--- Nothing listens to that remote here: a launch comes only from where the server sees the players. Campers' rides
--- (ToyTrip) are theirs alone: no player moves a camper, and no camper launches a player.
+-- Nothing listens to that remote here: a launch comes only from where the server sees the players. Roblox lets a client
+-- move its own character, so a cheater can still fake a fall; that launches only whoever stands on the tip, at most once
+-- a COOLDOWN. Campers' rides (ToyTrip) are theirs alone: no player moves a camper, and no camper launches a player.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -81,14 +82,18 @@ type AnimTarget = { part: BasePart, baseSize: Vector3, baseCFrame: CFrame }
 -- swimmer under it, who can't be launched.
 local PROMPT_REACH = 10
 
-local function attach(model: Model)
-	if model:GetAttribute("BlobAttached") == true then
-		return
-	end
-	model:SetAttribute("BlobAttached", true)
+-- Where the player's character is, while it lives.
+local function whereIs(player: Player): Vector3?
+	local character = player.Character
+	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+	local root = character and character:FindFirstChild("HumanoidRootPart")
+	return if humanoid and humanoid.Health > 0 and root and root:IsA("BasePart") then root.Position else nil
+end
 
-	local blobPart = model:WaitForChild("Blob", 5)
-	if not (blobPart and blobPart:IsA("BasePart")) then
+-- Makes a built blob work. CampBuilder parents a site once its parts stand, so a model without a Blob is the lot's sign.
+local function attach(model: Model)
+	local blobPart = model:FindFirstChild("Blob")
+	if model.Parent == nil or not (blobPart and blobPart:IsA("BasePart")) then
 		return
 	end
 
@@ -204,13 +209,8 @@ local function attach(model: Model)
 			if not BlobPhysics.canTrigger(lastTrigger, now) then
 				return
 			end
-			local character = player.Character
-			local hrp = character and character:FindFirstChild("HumanoidRootPart")
-			if not (hrp and hrp:IsA("BasePart")) then
-				return
-			end
-			local pos = hrp.Position
-			if BlobPhysics.zone(pos.X, pos.Y, pos.Z) ~= "launch" then
+			local pos = whereIs(player)
+			if not pos or BlobPhysics.zone(pos.X, pos.Y, pos.Z) ~= "launch" then
 				return
 			end
 			lastTrigger = now
@@ -262,14 +262,8 @@ local function attach(model: Model)
 			local impactSpeed = 0
 
 			for _, player in Players:GetPlayers() do
-				local character = player.Character
-				local hrp = character and character:FindFirstChild("HumanoidRootPart")
-				if not (hrp and hrp:IsA("BasePart")) then
-					falls[player] = nil
-					continue
-				end
-				local pos = hrp.Position
-				if math.sqrt((pos.X - blob.cx) ^ 2 + (pos.Z - blob.cz) ^ 2) > 35 then
+				local pos = whereIs(player)
+				if not pos or math.sqrt((pos.X - blob.cx) ^ 2 + (pos.Z - blob.cz) ^ 2) > 35 then
 					falls[player] = nil
 					continue
 				end
@@ -287,15 +281,9 @@ local function attach(model: Model)
 				local bounceY = BlobPhysics.jumperBounce(impactSpeed)
 				lastTrigger = now
 				for _, other in Players:GetPlayers() do
-					if other ~= jumper then
-						local otherChar = other.Character
-						local otherHrp = otherChar and otherChar:FindFirstChild("HumanoidRootPart")
-						if otherHrp and otherHrp:IsA("BasePart") then
-							local p = otherHrp.Position
-							if BlobPhysics.zone(p.X, p.Y, p.Z) == "launch" then
-								launchPlayer(other, p, power)
-							end
-						end
+					local p = if other ~= jumper then whereIs(other) else nil
+					if p and BlobPhysics.zone(p.X, p.Y, p.Z) == "launch" then
+						launchPlayer(other, p, power)
 					end
 				end
 				launchRemote:FireClient(jumper, "bounce", Vector3.new(0, bounceY, 0))
