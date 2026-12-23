@@ -27,6 +27,10 @@ local BLUR = 5 -- grid cells each side: a band edge eases over 2 * BLUR * GRID s
 local NOISE_AMP, NOISE_SCALE, NOISE_RAMP = 10, 60, 30 -- the ramp: studs outside the fence to full noise
 local BANK = 1 -- steepest cut or fill (rise per run) beside a pad or a path
 local BEACH_Y0, BEACH_Y1, BEACH_RUN = 16.5, 17.5, 12 -- the beach rises from the water's edge over BEACH_RUN
+local FOOTHILL_FROM, FOOTHILL_EASE, FOOTHILL_RISE = 34, 60, 20 -- studs outside the fence, and up
+local PEAK_RUN, PEAK_LOW, PEAK_RIDGE = 20, 60, 78 -- the peaks climb this near the map's edge, by low to low + ridge
+local PASS_Z, PASS_HALF, PASS_EASE = 205, 120, 48 -- south of PASS_Z no mountain stands this near x = 0
+local EDGE_FLOOR, EDGE_TOP, EDGE_THICK = -8, 320, 4 -- the walls round the map: from under the ground to over the peaks
 local SHORE = 20 -- beyond the beach the ground eases from beach height to the band over SHORE studs
 local BED_RUN = 12 -- the lake bed reaches LAKE_BED_Y this far inside the water's edge
 local CREEK_HALF, CREEK_BANK, CREEK_DEPTH = 3, 6, 1.5
@@ -282,6 +286,25 @@ local function beachHeight(x: number, z: number): number
 	return BEACH_Y0 + (BEACH_Y1 - BEACH_Y0) * smoothstep(toOutline(WATER, x, z) / BEACH_RUN)
 end
 
+-- 0 where the county road leaves through the mountains, 1 clear of its pass.
+local function offPass(x: number, z: number): number
+	return if z > PASS_Z then smoothstep((math.abs(x) - PASS_HALF) / PASS_EASE) else 1
+end
+
+-- The mountains' crest line, 0 to 1.
+local function ridge(x: number, z: number, seed: number): number
+	local broad = 1 - math.abs(Heightmap.noise(x / 88, z / 88, seed + 17))
+	local fine = 1 - math.abs(Heightmap.noise(x / 42, z / 42, seed + 31))
+	return broad * broad * 0.72 + fine * fine * 0.28
+end
+
+-- How far the peaks along the map's edge stand over the ground below them.
+local function peakRise(x: number, z: number, seed: number): number
+	local edge = math.min(Heightmap.X_HALF - math.abs(x), Heightmap.Z_MAX - math.abs(z))
+	local share = (1 - smoothstep((edge - Heightmap.GRID / 2) / PEAK_RUN)) * offPass(x, z)
+	return if share > 0 then (PEAK_LOW + PEAK_RIDGE * ridge(x, z, seed)) * share else 0
+end
+
 local function natural(x: number, z: number, seed: number): number
 	if inPoly(WATER, x, z) then
 		return lakeBed(x, z)
@@ -294,18 +317,9 @@ local function natural(x: number, z: number, seed: number): number
 		local weight = smoothstep(outDist / NOISE_RAMP)
 		h += Heightmap.noise(x / NOISE_SCALE, z / NOISE_SCALE, seed) * NOISE_AMP * weight
 
-		-- Towering snow-capped alpine mountain ring along the outer valley border, keeping hideout foothills walkable
-		-- and the south County Road mountain pass open.
-		local passMask = if z > 205 then smoothstep((math.abs(x) - 120) / 48) else 1
-		local rim = smoothstep((outDist - 24) / 68) * passMask
-		local edgeDist = math.min(Heightmap.X_HALF - math.abs(x), Heightmap.Z_MAX - math.abs(z))
-		local skyline = (1 - smoothstep((edgeDist - 4) / 30)) * passMask
-		if rim > 0 or skyline > 0 then
-			local r1 = 1 - math.abs(Heightmap.noise(x / 88, z / 88, seed + 17))
-			local r2 = 1 - math.abs(Heightmap.noise(x / 42, z / 42, seed + 31))
-			local ridge = r1 * r1 * 0.72 + r2 * r2 * 0.28
-			h += 18 * rim * (0.5 + 0.5 * ridge)
-			h += (58 + ridge * 78) * skyline
+		local foothill = smoothstep((outDist - FOOTHILL_FROM) / FOOTHILL_EASE) * offPass(x, z)
+		if foothill > 0 then
+			h += FOOTHILL_RISE * foothill * (0.5 + 0.5 * ridge(x, z, seed))
 		end
 	end
 	local shore = toOutline(BEACH, x, z)
@@ -545,7 +559,8 @@ local function envelope(x: number, z: number): (number, number)
 	return lo, hi
 end
 
--- Smooth C1 clamp: rounds sharp folded-cardboard kinks where pads/paths meet natural slopes.
+-- math.clamp with both corners eased over k, so banks meet the ground beside them without a crease.
+local CREASE = 3.5
 local function softClamp(v: number, lo: number, hi: number, k: number): number
 	if lo > hi then
 		return (lo + hi) / 2
@@ -569,11 +584,12 @@ end
 local function shaped(x: number, z: number, seed: number): number
 	local n = natural(x, z, seed)
 	local lo, hi = envelope(x, z)
-	local h = softClamp(n, lo, hi, 3.5)
+	local h = softClamp(n, lo, hi, CREASE)
 	if inPoly(WATER, x, z) then
-		h = math.min(h, lakeBed(x, z))
+		return math.min(h, lakeBed(x, z))
 	end
-	return h
+	-- After the anchors: nothing is built among the peaks, and a pad's banks would hold them down.
+	return h + peakRise(x, z, seed)
 end
 
 -- Door stubs hold the ground like the paths: flat across the apron, then straight to the network's height where
@@ -911,9 +927,11 @@ function Heightmap.drawn(x: number, z: number): number
 	return (1 - fx) * ((1 - fz) * at(0, 0) + fz * at(0, 1)) + fx * ((1 - fz) * at(1, 0) + fz * at(1, 1))
 end
 
+local SNOW_LINE = 135
+
 -- Enum.Material name for the ground at a given height.
 function Heightmap.material(height: number): string
-	if height > 135 then
+	if height > SNOW_LINE then
 		return "Snow"
 	elseif height > 85 then
 		return "Rock"
@@ -923,6 +941,85 @@ function Heightmap.material(height: number): string
 		return "Sand"
 	end
 	return "Grass"
+end
+
+-- Terrain colours (R, G, B) of every material the valley is painted with. Ground is packed dirt, light enough to
+-- tell a footpath from the grass beside it.
+Heightmap.PALETTE = table.freeze({
+	Grass = { 92, 148, 66 },
+	LeafyGrass = { 68, 114, 52 },
+	Ground = { 196, 160, 110 },
+	Sand = { 216, 194, 150 },
+	Rock = { 118, 116, 112 },
+	Slate = { 88, 92, 98 },
+	Cobblestone = { 138, 130, 116 },
+	Asphalt = { 68, 72, 78 },
+	Snow = { 234, 240, 248 },
+}) :: { [string]: { number } }
+
+local CLIFF = 0.72 -- ground steeper than this (rise per run) is bare rock
+local SLATE_LINE = 80 -- and slate above this
+
+-- Every column of the terrain, [i][k] west to east and north to south: its ground, its water surface or false, and
+-- the Enum.Material name of its topsoil.
+export type Columns = { heights: { { number } }, waters: { { number | false } }, topsoils: { { string } } }
+function Heightmap.columns(): Columns
+	local columnsX, columnsZ = NX - 1, NZ - 1
+	local painted =
+		Paths.raster({ size = GRID, xHalf = Heightmap.X_HALF, zMin = Heightmap.Z_MIN, zMax = Heightmap.Z_MAX })
+	local heights: { { number } } = table.create(columnsX)
+	local waters: { { number | false } } = table.create(columnsX)
+	local topsoils: { { string } } = table.create(columnsX)
+	local kept: { { boolean } } = table.create(columnsX) -- columns that stay as painted however steep
+	for i = 1, columnsX do
+		local x = -Heightmap.X_HALF + (i - 0.5) * GRID
+		local heightRow, waterRow, topsoilRow = table.create(columnsZ), table.create(columnsZ), table.create(columnsZ)
+		local keptRow = table.create(columnsZ)
+		for k = 1, columnsZ do
+			local z = Heightmap.Z_MIN + (k - 0.5) * GRID
+			local column = Heightmap.column(x, z)
+			local kind = if column.water then nil else painted[Paths.columnKey(i, k)]
+			heightRow[k] = column.ground
+			waterRow[k] = column.water or false
+			topsoilRow[k] = if kind then Paths.MATERIAL[kind] else column.bank or Heightmap.material(column.ground)
+			local toCreek, along = nearestCreek(x, z)
+			local half, _, bank = creekShape(along)
+			keptRow[k] = kind ~= nil
+				or column.water ~= nil
+				or column.bank ~= nil
+				or toCreek < half + bank
+				or padAt(x, z) ~= nil
+		end
+		heights[i], waters[i], topsoils[i], kept[i] = heightRow, waterRow, topsoilRow, keptRow
+	end
+	for i = 2, columnsX - 1 do
+		for k = 2, columnsZ - 1 do
+			if not kept[i][k] and heights[i][k] <= SNOW_LINE then
+				local rise = math.max(
+					math.abs(heights[i + 1][k] - heights[i - 1][k]),
+					math.abs(heights[i][k + 1] - heights[i][k - 1])
+				)
+				if rise / (2 * GRID) > CLIFF then
+					topsoils[i][k] = if heights[i][k] > SLATE_LINE then "Slate" else "Rock"
+				end
+			end
+		end
+	end
+	return { heights = heights, waters = waters, topsoils = topsoils }
+end
+
+-- The walls that keep players on the map: four boxes (centre and size) just inside the terrain's edge.
+export type Wall = { x: number, y: number, z: number, sx: number, sy: number, sz: number }
+function Heightmap.edgeWalls(): { Wall }
+	local y, sy = (EDGE_FLOOR + EDGE_TOP) / 2, EDGE_TOP - EDGE_FLOOR
+	local midZ, sz = (Heightmap.Z_MIN + Heightmap.Z_MAX) / 2, Heightmap.Z_MAX - Heightmap.Z_MIN
+	local half = EDGE_THICK / 2
+	return {
+		{ x = half - Heightmap.X_HALF, y = y, z = midZ, sx = EDGE_THICK, sy = sy, sz = sz },
+		{ x = Heightmap.X_HALF - half, y = y, z = midZ, sx = EDGE_THICK, sy = sy, sz = sz },
+		{ x = 0, y = y, z = Heightmap.Z_MIN + half, sx = 2 * Heightmap.X_HALF, sy = sy, sz = EDGE_THICK },
+		{ x = 0, y = y, z = Heightmap.Z_MAX - half, sx = 2 * Heightmap.X_HALF, sy = sy, sz = EDGE_THICK },
+	}
 end
 
 return table.freeze(Heightmap)
