@@ -477,3 +477,29 @@ describe("Sites: the flagpole", function()
 		expect(Sites.FLAGPOLE.z).toBe(150)
 	end)
 end)
+
+describe("Sites.labelRange", function()
+	it("reaches the entrance arch from every named place in the front of camp", function()
+		for _, id in
+			{
+				"flagpole_green",
+				"camp_office",
+				"welcome_bridge",
+				"snack_shack",
+				"basketball_pavilion",
+				"mess_hall",
+				"arts_crafts",
+			}
+		do
+			local s = site(id) :: any
+			local gate = math.sqrt((s.x - Sites.GATE.x) ^ 2 + (s.z - Sites.GATE.z) ^ 2)
+			expect(Sites.labelRange(s.x, s.z) >= gate + 30).toBe(true)
+		end
+	end)
+
+	it("stays short for the back of camp, and stretches to a reach asked for", function()
+		local far = site("stargazing") :: any
+		expect(Sites.labelRange(far.x, far.z)).toBe(85)
+		expect(Sites.labelRange(far.x, far.z, 100)).toBe(130)
+	end)
+end)
