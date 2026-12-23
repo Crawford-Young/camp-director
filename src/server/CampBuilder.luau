@@ -972,43 +972,31 @@ local function flight(parent: Instance, s: Segment, index: number)
 	model.Parent = parent
 end
 
--- A flat plank landing wherever two or more stairs flights share an endpoint, bridging V-troughs like staircase C's
--- bend at (96, -222).
+-- The plank landings where one flight ends and the next one climbs on at an angle (Greybox.junctions), closing the
+-- gap at the outside of the bend.
 local function junctionLandings(parent: Instance)
-	local counts: { [string]: { x: number, z: number, width: number, n: number } } = {}
+	local flights = {}
 	for _, s in Paths.BUILT do
 		if s.kind == "stairs" then
-			for _, p in { s.a, s.b } do
-				local key = `{math.round(p.x * 10)},{math.round(p.z * 10)}`
-				local entry = counts[key]
-				if entry then
-					entry.n += 1
-					entry.width = math.max(entry.width, s.width)
-				else
-					counts[key] = { x = p.x, z = p.z, width = s.width, n = 1 }
-				end
-			end
+			table.insert(flights, s)
 		end
 	end
-	for _, entry in counts do
-		if entry.n >= 2 then
-			local pad = entry.width + 2
-			local top = Heightmap.height(entry.x, entry.z)
-			local low = groundUnder(entry.x, entry.z, pad / 2, pad / 2)
-			local bottom = low - 1
-			block(
-				parent,
-				"JunctionLanding",
-				Vector3.new(pad, top - bottom, pad),
-				CFrame.new(entry.x, (top + bottom) / 2, entry.z),
-				PLANK,
-				Enum.Material.WoodPlanks
-			)
-			TerrainBuilder.clear(
-				CFrame.new(entry.x, top + CARVE_HEIGHT / 2, entry.z),
-				Vector3.new(pad, CARVE_HEIGHT, pad)
-			)
-		end
+	for _, l in Greybox.junctions(flights, Heightmap.height) do
+		local reach = math.max(l.width, l.depth) / 2
+		local bottom = groundUnder(l.x, l.z, reach, reach) - 1
+		local turn = CFrame.lookAt(Vector3.zero, Vector3.new(l.dx, 0, l.dz))
+		block(
+			parent,
+			"JunctionLanding",
+			Vector3.new(l.width, l.top - bottom, l.depth),
+			turn + Vector3.new(l.x, (l.top + bottom) / 2, l.z),
+			PLANK,
+			Enum.Material.WoodPlanks
+		)
+		TerrainBuilder.clear(
+			turn + Vector3.new(l.x, l.top + CARVE_HEIGHT / 2, l.z),
+			Vector3.new(l.width, CARVE_HEIGHT, l.depth)
+		)
 	end
 end
 
@@ -1126,11 +1114,6 @@ local function buildSpawn(parent: Instance)
 	local _, high = groundUnder(Sites.SPAWN.x, Sites.SPAWN.z, 4, 4)
 	spawn.CFrame = CFrame.new(Sites.SPAWN.x, high + 0.5, Sites.SPAWN.z)
 	spawn.Neutral = true
-	for _, child in spawn:GetChildren() do
-		if child:IsA("Decal") then
-			child:Destroy()
-		end
-	end
 	spawn.Parent = parent
 end
 
