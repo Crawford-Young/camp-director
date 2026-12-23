@@ -153,9 +153,9 @@ local TRAILS: { { pts: { { number } }, stairs: { number }?, width: number? } } =
 	{ pts = { { 93, -215 }, { 97, -225 } } },
 	-- the summit: from cabin 8's door leg along its terrace to the flight up to the stargazing deck
 	{ pts = { { 82, -233 }, { 72, -232 }, { 33, -268 } }, stairs = { 2 } },
-	-- the lake shore: past the dock to the creek mouth, facing the waterslide; and the campfire ring's trail
-	{ pts = { { -24, 4 }, { -34, 2 }, { -39, -4 }, { -42.5, -55 }, { -43, -88 }, { -48, -100 } } },
-	{ pts = { { -42.5, -55 }, { -44.5, -55 } } },
+	-- the lake shore: past the dock and its canoe rack to the creek mouth, facing the waterslide; and the campfire ring's trail
+	{ pts = { { -24, 4 }, { -34, 2 }, { -39, -4 }, { -42, -55 }, { -42.6, -57.5 }, { -43, -88 }, { -48, -100 } } },
+	{ pts = { { -42, -55 }, { -44, -55 } } },
 	{ pts = { { -2, 17 }, { 0, -3 } }, width = 8 },
 }
 for _, trail in TRAILS do
