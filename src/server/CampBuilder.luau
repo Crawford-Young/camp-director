@@ -615,8 +615,8 @@ local WATERFRONT_PAINT: { [string]: Color3 } = {
 local SLIDE = Color3.fromRGB(60, 140, 200)
 
 -- One waterfront site from Shared.Waterfront (its own pieces only, Waterfront.partsOf: each site is a lot, built once
--- bought): every box a part (ladders climbable trusses), and for the waterslide its chute, an 8-wide floor with side
--- walls along each leg and a flat pad at each turn.
+-- bought): every box a part (ladders climbable trusses), and for the waterslide its chute, an 8-wide floor walled
+-- on both sides, with a level square at each turn (Waterfront.CHUTE).
 local function waterfront(site: Site, parent: Instance)
 	local labelled: BasePart? = nil
 	for _, q in Waterfront.partsOf(site.id) do
