@@ -1,7 +1,8 @@
 --!strict
--- The HUD: cash, income, rating, the camper list (missing campers first), a shop (the director's
--- only; a visitor sees whose camp they are visiting), notices, and the Head Counselor tracker beam.
--- It only displays server state and asks the server to act.
+-- The HUD: cash, income, rating, the camp's team, the camper list (missing campers first), a shop, notices, and the
+-- Head Counselor tracker beam. Staff also see their own pay, and buy for the camp only while the director lets them.
+-- It only displays server state (the camp's in CampState, the player's own in their attributes) and asks the server to
+-- act.
 
 local MarketplaceService = game:GetService("MarketplaceService")
 local Players = game:GetService("Players")
@@ -22,6 +23,9 @@ local Speed = require(Shared:WaitForChild("Speed") :: ModuleScript)
 local Remotes = ReplicatedStorage:WaitForChild("Remotes")
 local Buy = Remotes:WaitForChild("Buy") :: RemoteEvent
 local Notify = Remotes:WaitForChild("Notify") :: RemoteEvent
+
+-- The running camp's figures and team, as attributes (CampService).
+local CampState = ReplicatedStorage:WaitForChild("CampState")
 
 local player = Players.LocalPlayer
 local config = Economy.DEFAULT
@@ -102,9 +106,20 @@ local function button(parent: Instance, label: string, color: Color3, order: num
 	return b
 end
 
-local function attribute(name: string, default: number): number
-	local value = player:GetAttribute(name)
-	return if type(value) == "number" then value else default
+-- A number of the camp's or the player's own, 0 until the server has set it.
+local function number(of: Instance, name: string): number
+	local value = of:GetAttribute(name)
+	return if type(value) == "number" then value else 0
+end
+
+local function isDirector(): boolean
+	return player:GetAttribute("Role") == "director"
+end
+
+-- What a Cash Pack is worth: minutes of the camp's income for its director, of their own camp's for staff.
+local function packAmount(): number
+	local income = if isDirector() then number(CampState, "IncomePerMinute") else number(player, "OwnIncome")
+	return Economy.cashPackAmount(config, income)
 end
 
 local function starText(stars: number): string
@@ -123,9 +138,20 @@ gui.ResetOnSpawn = false
 gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 gui.Parent = player:WaitForChild("PlayerGui")
 
-local stats = panel("Stats", gui)
-stats.Position = UDim2.fromOffset(12, 12)
-stats.Size = UDim2.fromOffset(250, 186)
+-- The left column: the camp's figures over its team, each as tall as its lines.
+local column = Instance.new("Frame")
+column.Name = "Left"
+column.Position = UDim2.fromOffset(12, 12)
+column.Size = UDim2.fromOffset(250, 0)
+column.AutomaticSize = Enum.AutomaticSize.Y
+column.BackgroundTransparency = 1
+column.Parent = gui
+list(column, 8)
+
+local stats = panel("Stats", column)
+stats.LayoutOrder = 1
+stats.Size = UDim2.fromScale(1, 0)
+stats.AutomaticSize = Enum.AutomaticSize.Y
 list(stats, 2)
 local cashLabel = text(stats, 36, 32, 1)
 local incomeLabel = text(stats, 22, 18, 2)
@@ -134,8 +160,30 @@ starsLabel.TextColor3 = Color3.fromRGB(196, 140, 0)
 local campersLabel = text(stats, 22, 18, 4)
 local seasonLabel = text(stats, 22, 16, 5)
 local timeLabel = text(stats, 20, 16, 6)
-local savingLabel = text(stats, 20, 14, 7)
+-- Staff only: the player's own cash and pay, saved for their own camp.
+local ownLabel = text(stats, 22, 16, 7)
+ownLabel.TextColor3 = GREEN
+local savingLabel = text(stats, 20, 14, 8)
 savingLabel.TextColor3 = RED
+savingLabel.Text = "Progress is not saving"
+
+local team = panel("Team", column)
+team.LayoutOrder = 2
+team.Size = UDim2.fromScale(1, 0)
+team.AutomaticSize = Enum.AutomaticSize.Y
+list(team, 4)
+local roleLabel = text(team, 0, 18, 1)
+local staffLabel = text(team, 0, 15, 2)
+for _, label in { roleLabel, staffLabel } do
+	label.AutomaticSize = Enum.AutomaticSize.Y
+	label.TextWrapped = true
+end
+-- The director's switch; the server checks who pressed it.
+local staffSpend = button(team, "", MUTED, 3, function()
+	Buy:FireServer("staffSpend", CampState:GetAttribute("StaffCanSpend") ~= true)
+end)
+staffSpend.Size = UDim2.new(1, 0, 0, 32)
+staffSpend.TextSize = 16
 
 local roster = panel("Campers", gui)
 roster.AnchorPoint = Vector2.new(1, 0)
@@ -181,20 +229,6 @@ shopToggle.Text = "Shop"
 round(shopToggle, 10)
 shopToggle.Parent = gui
 
--- Visitors can't buy: this banner takes the shop button's place.
-local visitingLabel = Instance.new("TextLabel")
-visitingLabel.AnchorPoint = Vector2.new(0.5, 1)
-visitingLabel.Position = UDim2.new(0.5, 0, 1, -12)
-visitingLabel.Size = UDim2.fromOffset(320, 44)
-visitingLabel.BackgroundColor3 = CREAM
-visitingLabel.BackgroundTransparency = 0.08
-visitingLabel.Font = Enum.Font.FredokaOne
-visitingLabel.TextSize = 20
-visitingLabel.TextColor3 = INK
-visitingLabel.Visible = false
-round(visitingLabel, 10)
-visitingLabel.Parent = gui
-
 local toast = Instance.new("TextLabel")
 toast.AnchorPoint = Vector2.new(0.5, 0)
 toast.Position = UDim2.new(0.5, 0, 0, 12)
@@ -234,7 +268,7 @@ end)
 
 local function ownedActivities(): { [string]: boolean }
 	local owned = {}
-	local raw = player:GetAttribute("Activities")
+	local raw = CampState:GetAttribute("Activities")
 	if type(raw) == "string" then
 		for id in string.gmatch(raw, "[^,]+") do
 			owned[id] = true
@@ -246,7 +280,7 @@ end
 -- The level of each owned cabin slot, in slot order.
 local function cabinLevels(): { number }
 	local levels = {}
-	local raw = player:GetAttribute("CabinLevels")
+	local raw = CampState:GetAttribute("CabinLevels")
 	if type(raw) == "string" then
 		for level in string.gmatch(raw, "%d+") do
 			table.insert(levels, tonumber(level) :: number)
@@ -259,10 +293,10 @@ local packButton: TextButton? = nil
 -- New Season wipes the camp, so the shop button needs a second tap within 4 seconds.
 local rebirthArmedAt = -math.huge
 
--- Outfits: owned ids from the server's Outfits attribute (free and season-earned ones included).
+-- Outfits: owned ids from CampState's Outfits (free and season-earned ones included).
 local function ownedOutfits(): { [string]: boolean }
 	local owned = {}
-	local raw = player:GetAttribute("Outfits")
+	local raw = CampState:GetAttribute("Outfits")
 	if type(raw) == "string" then
 		for id in string.gmatch(raw, "[^,]+") do
 			owned[id] = true
@@ -342,37 +376,22 @@ local function showRobuxPrice(passId: number, b: TextButton)
 	end)
 end
 
-local function rebuildShop()
-	for _, child in shopRows:GetChildren() do
-		if child:IsA("GuiObject") then
-			child:Destroy()
-		end
-	end
+type Add = (label: string, color: Color3, onClick: () -> ()) -> TextButton
+
+-- What the camp can buy now. Each button names the one thing it shows (a slot, a level, a number), so a second tap on
+-- it buys nothing more. Anything locked to a later season is hidden.
+local function addCampRows(add: Add)
 	local levels = cabinLevels()
 	local cabins = #levels
-	local counselors = attribute("Counselors", 0)
-	local rebirths = attribute("Rebirths", 0)
-	local order = 0
-	local function add(label: string, color: Color3, onClick: () -> ()): TextButton
-		order += 1
-		return button(shopRows, label, color, order, onClick)
+	if cabins == 0 then
+		return -- no camp is open yet
 	end
-
-	-- The season: its name, what of its tier is still unbought, what the next opens (the server's SeasonPlan).
-	local plan = player:GetAttribute("SeasonPlan")
-	if type(plan) == "string" and plan ~= "" then
-		order += 1
-		local label = text(shopRows, 0, 15, order)
-		label.AutomaticSize = Enum.AutomaticSize.Y
-		label.TextWrapped = true
-		label.Text = plan
-	end
-
-	-- Only what this season can buy is listed: anything locked to a later season is hidden.
+	local counselors = number(CampState, "Counselors")
+	local rebirths = number(CampState, "Rebirths")
 	if Economy.canAddCabin(config, cabins, rebirths) then
 		local name, more = Seasons.siteName(Seasons.CABIN_SLOTS[cabins + 1]), Economy.beds(config, cabins + 1, 1)
 		add(`{name} (+{more} campers)  {Format.cash(Economy.cabinCost(config, cabins))}`, GREEN, function()
-			Buy:FireServer("cabin")
+			Buy:FireServer("cabin", cabins + 1)
 		end)
 	end
 	for slot, level in levels do
@@ -384,26 +403,19 @@ local function rebuildShop()
 				)}`,
 				GREEN,
 				function()
-					Buy:FireServer("upgrade", slot)
+					Buy:FireServer("upgrade", slot, level + 1)
 				end
 			)
 		end
 	end
-	if
-		Economy.canHire(
-			config,
-			counselors,
-			Economy.capacity(config, levels),
-			player:GetAttribute("HeadCounselor") == true
-		)
-	then
+	if CampState:GetAttribute("CanHire") == true then
 		add(
 			`Counselor (watches {config.counselorSupervises})  {Format.cash(
 				Economy.counselorCost(config, counselors, rebirths)
 			)}`,
 			GREEN,
 			function()
-				Buy:FireServer("counselor")
+				Buy:FireServer("counselor", counselors + 1)
 			end
 		)
 	end
@@ -415,22 +427,11 @@ local function rebuildShop()
 			end)
 		end
 	end
-	local shoes = Speed.DEFAULT
-	local _, refusal = Speed.canBuyShoes(
-		shoes,
-		attribute("Cash", 0),
-		player:GetAttribute("TrailRunner") == true,
-		player:GetAttribute("TrailShoes") == true
-	)
-	if refusal == nil or refusal == "cash" then
-		add(
-			`Trail Shoes: walk {math.round(shoes.shoesBonus * 100)}% faster  {Format.cash(shoes.shoesCost)}`,
-			GREEN,
-			function()
-				Buy:FireServer("shoes")
-			end
-		)
-	end
+end
+
+-- The New Season, the director's alone.
+local function addSeasonRow(add: Add)
+	local rebirths = number(CampState, "Rebirths")
 	local season: TextButton
 	season = add(`New Season  {Format.cash(Economy.rebirthCost(config, rebirths))}`, GOLD, function()
 		if os.clock() - rebirthArmedAt < 4 then
@@ -441,7 +442,28 @@ local function rebuildShop()
 			season.Text = `Tap again: resets your camp for +{math.round(config.rebirthBonus * 100)}% income`
 		end
 	end)
+end
 
+-- What is the player's own, whatever their role: Trail Shoes, game passes and the Cash Pack.
+local function addOwnRows(add: Add)
+	local shoes = Speed.DEFAULT
+	local _, refusal = Speed.canBuyShoes(
+		shoes,
+		if isDirector() then number(CampState, "Cash") else number(player, "OwnCash"),
+		player:GetAttribute("TrailRunner") == true,
+		player:GetAttribute("TrailShoes") == true
+	)
+	-- None are for sale until Roblox has said whether the player owns the faster pass.
+	local checking = Products.isEnabled(Products.gamePasses.trailRunner) and player:GetAttribute("TrailRunner") == nil
+	if not checking and (refusal == nil or refusal == "cash") then
+		add(
+			`Trail Shoes: walk {math.round(shoes.shoesBonus * 100)}% faster  {Format.cash(shoes.shoesCost)}`,
+			GREEN,
+			function()
+				Buy:FireServer("shoes")
+			end
+		)
+	end
 	local passes = Products.gamePasses
 	if Products.isEnabled(passes.cash2x) and player:GetAttribute("Cash2x") ~= true then
 		add("2x Cash (game pass)", ROBUX_BLUE, function()
@@ -459,31 +481,30 @@ local function rebuildShop()
 		end)
 	end
 	local pack = Products.developerProducts.cashPack
-	packButton = nil
 	if Products.isEnabled(pack) then
-		local amount = Economy.cashPackAmount(config, attribute("IncomePerMinute", 0))
-		packButton = add(`Cash Pack: {Format.cash(amount)}`, ROBUX_BLUE, function()
+		packButton = add(`Cash Pack: {Format.cash(packAmount())}`, ROBUX_BLUE, function()
 			MarketplaceService:PromptProductPurchase(player, pack)
 		end)
 	end
+end
 
+-- The counselors' wardrobe, the director's alone.
+local function addOutfitRows(nextOrder: () -> number)
 	-- Outfits, in catalog order, over a preview rig of the hovered (or tapped) one. Every outfit is a direct
 	-- purchase with its price shown; a Robux one is hidden until its game pass exists, and not for sale until Roblox
 	-- has said the player doesn't own it.
-	order += 1
-	local heading = text(shopRows, 24, 20, order)
+	local heading = text(shopRows, 24, 20, nextOrder())
 	heading.Text = "Counselor outfits"
-	order += 1
 	local viewport = Instance.new("ViewportFrame")
 	viewport.Size = UDim2.new(1, 0, 0, 150)
 	viewport.BackgroundColor3 = Color3.fromRGB(236, 226, 204)
 	viewport.BorderSizePixel = 0
-	viewport.LayoutOrder = order
+	viewport.LayoutOrder = nextOrder()
 	round(viewport, 8)
 	viewport.Parent = shopRows
 	preview = viewport
 	local wardrobe = ownedOutfits()
-	local wornAttribute = player:GetAttribute("Outfit")
+	local wornAttribute = CampState:GetAttribute("Outfit")
 	local worn = if type(wornAttribute) == "string" then wornAttribute else Outfits.DEFAULT
 	local passIds = Products.gamePasses :: { [string]: number }
 	local passAttributes = Products.passAttributes :: { [string]: string }
@@ -495,13 +516,12 @@ local function rebuildShop()
 		if state == nil or (state == "robux" and not Products.isEnabled(passId)) then
 			continue
 		end
-		order += 1
 		local row = Instance.new("TextButton")
 		row.Size = UDim2.new(1, 0, 0, 38)
 		row.BackgroundTransparency = 1
 		row.AutoButtonColor = false
 		row.Text = ""
-		row.LayoutOrder = order
+		row.LayoutOrder = nextOrder()
 		row.Parent = shopRows
 		row.MouseEnter:Connect(function()
 			showPreview(outfit.id)
@@ -561,6 +581,50 @@ local function rebuildShop()
 	showPreview(previewId or worn)
 end
 
+local function rebuildShop()
+	for _, child in shopRows:GetChildren() do
+		if child:IsA("GuiObject") then
+			child:Destroy()
+		end
+	end
+	packButton = nil
+	local order = 0
+	local function nextOrder(): number
+		order += 1
+		return order
+	end
+	local function add(label: string, color: Color3, onClick: () -> ()): TextButton
+		return button(shopRows, label, color, nextOrder(), onClick)
+	end
+	local function note(line: string)
+		local label = text(shopRows, 0, 15, nextOrder())
+		label.AutomaticSize = Enum.AutomaticSize.Y
+		label.TextWrapped = true
+		label.Text = line
+	end
+
+	-- The season: its name, what of its tier is still unbought, what the next opens (the server's SeasonPlan).
+	local plan = CampState:GetAttribute("SeasonPlan")
+	if type(plan) == "string" and plan ~= "" then
+		note(plan)
+	end
+	if isDirector() then
+		addCampRows(add)
+		addSeasonRow(add)
+		addOwnRows(add)
+		addOutfitRows(nextOrder)
+		return
+	end
+	if CampState:GetAttribute("StaffCanSpend") == true then
+		note("The director lets staff spend the camp's cash:")
+		addCampRows(add)
+	else
+		note("Only the director can spend the camp's cash.")
+	end
+	note("Yours, saved for your own camp too:")
+	addOwnRows(add)
+end
+
 shopToggle.Activated:Connect(function()
 	shop.Visible = not shop.Visible
 	if shop.Visible then
@@ -568,46 +632,71 @@ shopToggle.Activated:Connect(function()
 	end
 end)
 
+local function refreshShop()
+	if shop.Visible then
+		rebuildShop()
+	end
+end
+
 for _, name in
 	{
 		"CabinLevels",
 		"Counselors",
+		"CanHire",
 		"Rebirths",
 		"Activities",
-		"Cash2x",
-		"HeadCounselor",
-		"OutfitCampChef",
-		"OutfitHeadGold",
-		"TrailRunner",
-		"TrailShoes",
 		"SeasonPlan",
 		"Outfit",
 		"Outfits",
+		"StaffCanSpend",
 	}
 do
-	player:GetAttributeChangedSignal(name):Connect(function()
-		if shop.Visible then
-			rebuildShop()
+	CampState:GetAttributeChangedSignal(name):Connect(refreshShop)
+end
+for _, name in { "Role", "TrailShoes" } do
+	player:GetAttributeChangedSignal(name):Connect(refreshShop)
+end
+for _, name in Products.passAttributes :: { [string]: string } do
+	player:GetAttributeChangedSignal(name):Connect(refreshShop)
+end
+
+-- Team ---------------------------------------------------------------------------------------
+
+-- The player's role, whose camp it is, who else runs it, and whether staff may spend.
+local function refreshTeam()
+	local director = CampState:GetAttribute("Director")
+	local whose = if type(director) == "string" and director ~= "" then `{director}'s camp` else "the camp"
+	local directing = isDirector()
+	roleLabel.Text = if directing
+		then "You're the director"
+		elseif player:GetAttribute("Role") == "staff" then `You're on staff at {whose}`
+		else "Loading your save"
+
+	local names = {}
+	local raw = CampState:GetAttribute("Staff")
+	for id in string.gmatch(if type(raw) == "string" then raw else "", "%d+") do
+		local member = Players:GetPlayerByUserId(tonumber(id) :: number)
+		if member then
+			table.insert(names, member.DisplayName)
 		end
-	end)
-end
-
--- Role: the director buys, a visitor sees whose camp this is. Promotion flips it live.
-local function applyRole()
-	local visiting = player:GetAttribute("Role") == "visitor"
-	if visiting then
-		shop.Visible = false
-		local director = player:GetAttribute("Director")
-		local whose = if type(director) == "string" and director ~= "" then `{director}'s camp` else "the camp"
-		visitingLabel.Text = `Visiting {whose}`
 	end
-	shopToggle.Visible = not visiting
-	visitingLabel.Visible = visiting
+	staffLabel.Text = if #names == 0
+		then "No staff yet: anyone who joins helps out"
+		else `Staff: {table.concat(names, ", ")}`
+
+	local open = CampState:GetAttribute("StaffCanSpend") == true
+	staffSpend.Visible = directing
+	staffSpend.Text = if open then "Staff can spend: on" else "Staff can spend: off"
+	staffSpend.BackgroundColor3 = if open then GREEN else MUTED
 end
 
-player:GetAttributeChangedSignal("Role"):Connect(applyRole)
-player:GetAttributeChangedSignal("Director"):Connect(applyRole)
-applyRole()
+for _, name in { "Director", "Staff", "StaffCanSpend" } do
+	CampState:GetAttributeChangedSignal(name):Connect(refreshTeam)
+end
+player:GetAttributeChangedSignal("Role"):Connect(refreshTeam)
+-- A name in the list can reach this client before its player does.
+Players.PlayerAdded:Connect(refreshTeam)
+refreshTeam()
 
 -- Camper list and tracker --------------------------------------------------------------------
 
@@ -705,27 +794,27 @@ end
 -- Main loop ----------------------------------------------------------------------------------
 
 while true do
-	local cash = attribute("Cash", 0)
+	local cash = number(CampState, "Cash")
 	cashLabel.Text = Format.cash(cash)
-	incomeLabel.Text = `+{Format.cash(attribute("IncomePerMinute", 0))} / min`
-	local stars = attribute("Stars", 0)
+	incomeLabel.Text = `+{Format.cash(number(CampState, "IncomePerMinute"))} / min`
+	local stars = number(CampState, "Stars")
 	starsLabel.Text = `{starText(stars)}  {stars}`
-	local missing = attribute("Missing", 0)
+	local missing = number(CampState, "Missing")
 	-- Campers waiting in their cars for a bed; the line has room for one count, and a missing camper comes first.
-	local waiting = attribute("Waiting", 0)
-	campersLabel.Text = `Campers {attribute("Campers", 0)}/{attribute("Capacity", 0)}`
+	local waiting = number(CampState, "Waiting")
+	campersLabel.Text = `Campers {number(CampState, "Campers")}/{number(CampState, "Capacity")}`
 		.. (if missing > 0 then `  ·  {missing} missing!` elseif waiting > 0 then `  ·  {waiting} waiting` else "")
 	campersLabel.TextColor3 = if missing > 0 then RED else INK
-	local rebirths = attribute("Rebirths", 0)
-	seasonLabel.Text = `Season {rebirths + 1}  ·  income x{Economy.incomeMultiplier(
-		config,
-		rebirths,
-		player:GetAttribute("Cash2x") == true
-	)}`
+	seasonLabel.Text = `Season {number(CampState, "Rebirths") + 1}  ·  income x{number(CampState, "Multiplier")}`
+	local own = player:GetAttribute("OwnCash")
+	ownLabel.Visible = type(own) == "number"
+	if type(own) == "number" then
+		ownLabel.Text = `Yours: {Format.cash(own)}  +{Format.cash(number(player, "PayPerMinute"))} / min`
+	end
 	-- The camp's time and block of the day, the same for everyone (server DayClock).
 	local campTime = Workspace:GetAttribute("CampTime")
 	timeLabel.Text = if type(campTime) == "string" then campTime else ""
-	savingLabel.Text = if player:GetAttribute("Saving") == false then "Progress is not saving" else ""
+	savingLabel.Visible = player:GetAttribute("Saving") == false
 
 	local folder = campersFolder()
 	local ok, err = pcall(function()
@@ -737,7 +826,7 @@ while true do
 		warn(`[CampHud] refresh failed: {err}`)
 	end
 	if packButton and packButton.Parent then
-		packButton.Text = `Cash Pack: {Format.cash(Economy.cashPackAmount(config, attribute("IncomePerMinute", 0)))}`
+		packButton.Text = `Cash Pack: {Format.cash(packAmount())}`
 	end
 	task.wait(0.5)
 end

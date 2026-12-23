@@ -16,12 +16,16 @@ export type Profile = {
 	outfits: { string }, -- counselor outfits bought with cash (Shared.Outfits)
 	outfit: string, -- the outfit the counselors wear
 	trailShoes: boolean, -- the Trail Shoes are bought (Shared.Speed)
+	-- The season under way in this player's own camp (Shared.Team): how long it has run, and each staff member's time in
+	-- it by user id, as text because a DataStore loses sparse number keys.
+	seasonSeconds: number,
+	staffSeconds: { [string]: number },
 	lock: Lock?,
 }
 
 local SaveData = {}
 
-SaveData.VERSION = 4
+SaveData.VERSION = 5
 SaveData.LOCK_TIMEOUT = 180 -- seconds before another server may take over a lock (3 autosaves)
 
 -- Cabin slots at their first level.
@@ -41,6 +45,8 @@ function SaveData.default(startingCash: number, startingCabins: number): Profile
 		outfits = {},
 		outfit = Outfits.DEFAULT,
 		trailShoes = false,
+		seasonSeconds = 0,
+		staffSeconds = {},
 		lock = nil,
 	}
 end
@@ -83,6 +89,20 @@ local function cleanStrings(value: any): { string }
 	return out
 end
 
+-- Copies whole seconds kept under whole user ids written as text; drops the rest.
+local function cleanTimes(value: any): { [string]: number }
+	local out: { [string]: number } = {}
+	if type(value) ~= "table" then
+		return out
+	end
+	for key, seconds in value do
+		if type(key) == "string" and string.match(key, "^%d+$") and isWhole(seconds) then
+			out[key] = seconds
+		end
+	end
+	return out
+end
+
 local function cleanLock(value: any): Lock?
 	if type(value) == "table" and type(value.jobId) == "string" and type(value.time) == "number" then
 		return { jobId = value.jobId, time = value.time }
@@ -120,8 +140,9 @@ local function cleanLevels(value: any, startingCabins: number): { number }
 	return levels
 end
 
--- Turns whatever the DataStore returned into a v4 profile, or nil plus "corrupt" / "newer". v1 had no outfits (none
--- bought, Classic Green worn); v1 and v2 had a cabin count for levels; v1 to v3 had no Trail Shoes.
+-- Turns whatever the DataStore returned into a v5 profile, or nil plus "corrupt" / "newer". v1 had no outfits (none
+-- bought, Classic Green worn); v1 and v2 had a cabin count for levels; v1 to v3 had no Trail
+-- Shoes; v1 to v4 had no season times (their season's clock starts now).
 function SaveData.migrate(raw: any, startingCash: number, startingCabins: number): (Profile?, string?)
 	if raw == nil then
 		return SaveData.default(startingCash, startingCabins), nil
@@ -155,6 +176,8 @@ function SaveData.migrate(raw: any, startingCash: number, startingCabins: number
 	profile.outfits = cleanStrings(raw.outfits)
 	profile.outfit = if type(raw.outfit) == "string" then raw.outfit else Outfits.DEFAULT
 	profile.trailShoes = raw.trailShoes == true
+	profile.seasonSeconds = cleanWhole(raw.seasonSeconds, 0)
+	profile.staffSeconds = cleanTimes(raw.staffSeconds)
 	profile.lock = cleanLock(raw.lock)
 	return profile, nil
 end
@@ -169,6 +192,33 @@ function SaveData.applyRebirth(profile: Profile, startingCabins: number, startin
 	profile.cabinLevels = firstLevels(startingCabins)
 	profile.counselors = 0
 	profile.activities = {}
+	profile.seasonSeconds = 0
+	profile.staffSeconds = {}
+end
+
+-- Mutates: a season this player earned on someone else's staff. It counts like one of their own (income, open tiers)
+-- and their camp keeps everything: nothing is rebuilt.
+function SaveData.earnSeason(profile: Profile)
+	profile.rebirths += 1
+end
+
+-- Mutates: records the season under way (Team's `seasonSeconds` and `staffSeconds`), to the whole second.
+function SaveData.setSeasonTimes(profile: Profile, seasonSeconds: number, staffSeconds: { [number]: number })
+	local times: { [string]: number } = {}
+	for userId, seconds in staffSeconds do
+		times[string.format("%d", userId)] = math.round(seconds)
+	end
+	profile.seasonSeconds = math.round(seasonSeconds)
+	profile.staffSeconds = times
+end
+
+-- The saved staff times by user id, as Team.startSeason takes them.
+function SaveData.staffTimes(profile: Profile): { [number]: number }
+	local times: { [number]: number } = {}
+	for key, seconds in profile.staffSeconds do
+		times[tonumber(key) :: number] = seconds
+	end
+	return times
 end
 
 function SaveData.canAcquireLock(profile: Profile, jobId: string, now: number, timeout: number?): boolean
