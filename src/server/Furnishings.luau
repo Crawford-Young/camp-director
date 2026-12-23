@@ -129,7 +129,7 @@ end
 
 -- Every bunk standing now, by the middle of its mattress's top, and the tops campers sleep on. Those outlive the bunk,
 -- so a cabin rebuilt around a sleeper comes up with that bunk still taken.
-type Bed = { top: Vector3, take: (taken: boolean) -> () }
+type Bed = { top: Vector3, take: (taken: boolean) -> (), free: (player: Player) -> () }
 local beds: { Bed } = {}
 local reserved: { Vector3 } = {}
 local SAME_BED = 1 -- studs
@@ -160,6 +160,13 @@ function Furnishings.reserve(top: Vector3, on: boolean)
 		if (b.top - top).Magnitude < SAME_BED then
 			b.take(on)
 		end
+	end
+end
+
+-- Frees a player to move if they are lying in a bunk, leaving them where they are.
+function Furnishings.getUp(player: Player)
+	for _, b in beds do
+		b.free(player)
 	end
 end
 
@@ -237,6 +244,11 @@ local function bed(parent: Instance, s: Furniture.Spot, origin: CFrame)
 			prompt.Enabled = not taken
 			if taken and sleeper then
 				release(true)
+			end
+		end,
+		free = function(player)
+			if sleeper == player then
+				release(false)
 			end
 		end,
 	}
