@@ -27,6 +27,9 @@ local Notify = Remotes:WaitForChild("Notify") :: RemoteEvent
 -- The running camp's figures and team, as attributes (CampService).
 local CampState = ReplicatedStorage:WaitForChild("CampState")
 
+local BlobClient = require(script:WaitForChild("BlobClient") :: ModuleScript)
+BlobClient.start()
+
 local player = Players.LocalPlayer
 local config = Economy.DEFAULT
 
