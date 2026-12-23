@@ -8,6 +8,7 @@ local Economy = require("../src/shared/Economy")
 local Harness = require("./harness")
 local Roblox = require("./roblox")
 local SaveData = require("../src/shared/SaveData")
+local Waterfront = require("../src/shared/Waterfront")
 local lune = require("@lune/roblox")
 
 local describe, it, expect = Harness.describe, Harness.it, Harness.expect
@@ -124,6 +125,25 @@ describe("players on the water blob", function()
 				dropOnto(ann, 10.5, 3)
 			end)).toEqual({ "Ann bounce" })
 		end
+	end)
+
+	it("launches nobody from the swim deck against its side, where feet are under its top", function()
+		local deck
+		for _, q in Waterfront.partsOf("water_blob") do
+			deck = if q.name == "SwimDeck" then q else deck
+		end
+		local x, y = deck.cx + deck.sx / 2 - 0.5, deck.cy + deck.sy / 2 + STAND
+		expect(x + 0.5 == BlobPhysics.BLOB.xMin and y > top).toBe(true)
+		put(ben, { x = x, z = deck.cz }, y)
+		expect(during(function()
+			dropOnto(ann, 10.5, 3)
+			local anchor = promptOf(model).Parent
+			local where = anchor.CFrame
+			anchor.CFrame = lune.CFrame.new(x, y, deck.cz) -- press() puts the player there
+			world.press(ben, promptOf(model))
+			anchor.CFrame = where
+			run(2)
+		end)).toEqual({ "Ann bounce" })
 	end)
 
 	it("launches the one who presses the prompt from the tip, never faster than the cooldown", function()
@@ -271,7 +291,10 @@ describe("players on the water blob", function()
 		end)).toEqual({ "Ben launch", "Ann bounce" })
 	end)
 
-	it("launches nobody once a new season takes it away, even in mid-squash", function()
+	it("launches nobody once a new season takes it away, even in mid-squash, and stops watching", function()
+		local frames, leaving =
+			world.game:GetService("RunService").Heartbeat, world.game:GetService("Players").PlayerRemoving
+		local frameHandlers, leavingHandlers = #frames.handlers, #leaving.handlers
 		put(ben, launch, top + STAND)
 		expect(during(function()
 			world.press(ben, promptOf(model))
@@ -281,6 +304,8 @@ describe("players on the water blob", function()
 			dropOnto(ann, 10.5, 2)
 		end)).toEqual({ "Ben launch" })
 		expect(model.Parent).toBe(nil)
+		expect(#frames.handlers).toBe(frameHandlers - 1)
+		expect(#leaving.handlers).toBe(leavingHandlers - 1)
 	end)
 
 	it("plays without a script error", function()

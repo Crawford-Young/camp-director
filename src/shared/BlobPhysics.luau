@@ -78,14 +78,15 @@ local blob: Bounds = table.freeze({
 
 BlobPhysics.BLOB = blob
 
--- North 16x16 impact pad under LaunchPlatform (z in [-50, -34]) and south 16x14 launch tip (z in [-78, -64]).
-BlobPhysics.JUMP_Z_MIN = blob.zMax - 16
+-- The end under the LaunchPlatform, as far out as the fastest walker's running jump lands (18; z in [-53, -34]), and
+-- the 14 of the far end (z in [-78, -64]).
+BlobPhysics.JUMP_Z_MIN = blob.zMax - 19
 BlobPhysics.LAUNCH_Z_MAX = blob.zMin + 14
 
 BlobPhysics.JUMP_ANCHOR = table.freeze({
 	x = blob.cx,
 	y = blob.top,
-	z = (BlobPhysics.JUMP_Z_MIN + blob.zMax) / 2,
+	z = blob.zMax - 8,
 })
 BlobPhysics.LAUNCH_ANCHOR = table.freeze({
 	x = blob.cx,
@@ -94,10 +95,10 @@ BlobPhysics.LAUNCH_ANCHOR = table.freeze({
 })
 
 -- Which zone of the blob a character whose root is at (x, y, z) is on or just over, or nil when off the blob. Under its
--- top is off it: that is a swimmer alongside.
+-- top is off it: that is a swimmer alongside. So is past its sides: that is someone on the swim deck against it.
 function BlobPhysics.zone(x: number, y: number, z: number): Zone?
 	if
-		math.abs(x - blob.cx) > blob.sx / 2 + 1.0
+		math.abs(x - blob.cx) > blob.sx / 2
 		or z < blob.zMin - 1.0
 		or z > blob.zMax + 1.0
 		or y < blob.top
@@ -116,7 +117,8 @@ end
 -- Follows one player's fall: `seen` is their root's recent heights, kept between calls, and (x, y, z) where it is at
 -- `now`. On the step they come down in the jump zone from MIN_DROP or more, returns the speed they hit it at. Heights
 -- and not speeds, because a standing player's speed is 0 and the server sees a falling one's only now and then: the top
--- of a fall is where they are slowest. Only FALL_SECONDS back, so walking down the tower's stairs isn't a fall.
+-- of a fall is where they are slowest. Only FALL_SECONDS back, so walking down the tower's stairs to the
+-- landing isn't a fall; leaping onto the blob from partway up them can be.
 function BlobPhysics.fall(seen: { Seen }, now: number, x: number, y: number, z: number): number?
 	local zone = BlobPhysics.zone(x, y, z)
 	if y >= blob.top and (zone == nil or y > blob.top + BlobPhysics.TOUCH) then

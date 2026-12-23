@@ -27,9 +27,6 @@ local Notify = Remotes:WaitForChild("Notify") :: RemoteEvent
 -- The running camp's figures and team, as attributes (CampService).
 local CampState = ReplicatedStorage:WaitForChild("CampState")
 
-local BlobClient = require(script:WaitForChild("BlobClient") :: ModuleScript)
-BlobClient.start()
-
 local player = Players.LocalPlayer
 local config = Economy.DEFAULT
 
@@ -816,6 +813,12 @@ local function refreshTracker(folder: Instance?)
 	beam.Parent = hrp
 	tracker = { beam = beam, from = hrp, to = nearest }
 end
+
+-- A frame later and on its own: it loads the shape of the ground, which the HUD needn't wait for.
+task.delay(0, function()
+	local BlobClient = require(script:WaitForChild("BlobClient") :: ModuleScript)
+	BlobClient.start()
+end)
 
 -- Main loop ----------------------------------------------------------------------------------
 

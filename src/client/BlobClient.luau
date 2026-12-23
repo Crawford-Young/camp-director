@@ -38,7 +38,7 @@ function BlobClient.start()
 		local character = player.Character
 		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
 		local hrp = character and character:FindFirstChild("HumanoidRootPart")
-		if not (humanoid and hrp and hrp:IsA("BasePart")) then
+		if not (humanoid and humanoid.Health > 0 and hrp and hrp:IsA("BasePart")) then
 			return
 		end
 		humanoid.Sit = false
