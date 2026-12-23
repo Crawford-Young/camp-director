@@ -193,18 +193,16 @@ function drawLabel(label, width, height) {
 	texture.generateMipmaps = false;
 	texture.minFilter = THREE.LinearFilter;
 	texture.colorSpace = THREE.SRGBColorSpace;
-	return { texture, size };
+	return texture;
 }
 
 const viewport = { value: new THREE.Vector2() }; // in the pixels labels are sized in
-const boxes = { value: 0 }; // 1 draws the labels' boxes, 2 fills them (the self-check)
+const boxes = { value: 0 }; // 1 draws the labels' boxes
 const FLAT = new THREE.PlaneGeometry(1, 1);
 
 // A BillboardGui: `offset` along the camera's axes, then as many pixels as it says however far off it is.
 function billboard(label) {
 	const [sx, ox, sy, oy] = label.size;
-	// Studs can't be told in pixels before the camera is placed; 40 a stud is a sharp close look.
-	const { texture, size } = drawLabel(label, ox + sx * 40, oy + sy * 40);
 	const mesh = new THREE.Mesh(
 		FLAT,
 		new THREE.ShaderMaterial({
@@ -212,7 +210,7 @@ function billboard(label) {
 			depthWrite: false,
 			depthTest: !label.onTop,
 			uniforms: {
-				map: { value: texture },
+				map: { value: drawLabel(label, ox + sx, oy + sy) },
 				at: { value: new THREE.Vector3(...label.at) },
 				offset: { value: new THREE.Vector3(...label.offset) },
 				studs: { value: new THREE.Vector2(sx, sy) },
@@ -239,29 +237,43 @@ function billboard(label) {
 					gl_FragColor = texture2D(map, where);
 					vec2 edge = min(where, 1.0 - where) / fwidth(where);
 					if (boxes > 0.5 && min(edge.x, edge.y) < 2.0) gl_FragColor = vec4(1.0, 0.1, 0.8, 0.8);
-					if (boxes > 1.5) gl_FragColor = vec4(1.0, 0.0, 1.0, 1.0);
 					#include <colorspace_fragment>
 				}`,
 		}),
 	);
 	mesh.frustumCulled = false;
 	mesh.renderOrder = label.onTop ? 3 : 2;
-	mesh.userData = { label, textSize: size };
+	mesh.userData = { label };
+	// One sized in studs gets its words again for as many pixels as those studs are now, as TextScaled does.
+	let drawnFor = 1;
+	if (sx || sy) mesh.userData.fit = () => {
+		const far = -near.set(...label.at).applyMatrix4(camera.matrixWorldInverse).z - label.offset[2];
+		const across = (camera.projectionMatrix.elements[5] * viewport.value.y) / 2 / Math.max(1, far);
+		const scale = Math.round(Math.min(100, across));
+		if (scale === drawnFor) return;
+		drawnFor = scale;
+		mesh.material.uniforms.map.value.dispose();
+		mesh.material.uniforms.map.value = drawLabel(label, ox + sx * scale, oy + sy * scale);
+	};
 	return mesh;
 }
 
 const FACES = { Front: [0, 2, -1], Back: [0, 2, 1], Left: [2, 0, -1], Right: [2, 0, 1] };
 
-// A SurfaceGui: flat on its face, `pixelsPerStud` to the stud.
+// A SurfaceGui: flat on its face, `pixelsPerStud` to the stud. The light falls on `lightInfluence` of it; the rest
+// shows as it is, however dark.
 function surface(gui) {
 	if (!FACES[gui.face]) throw new Error(`nothing draws a SurfaceGui on the ${gui.face} face (${gui.path})`);
 	const [across, out, side] = FACES[gui.face];
 	const [w, h] = [gui.size[across], gui.size[1]];
-	const { texture, size } = drawLabel(gui, w * gui.pixelsPerStud, h * gui.pixelsPerStud);
+	const texture = drawLabel(gui, w * gui.pixelsPerStud, h * gui.pixelsPerStud);
 	const mesh = new THREE.Mesh(
 		FLAT,
 		new THREE.MeshLambertMaterial({
 			map: texture,
+			color: new THREE.Color().setScalar(gui.lightInfluence),
+			emissiveMap: texture,
+			emissive: new THREE.Color().setScalar(1 - gui.lightInfluence),
 			transparent: true,
 			depthWrite: false,
 			polygonOffset: true,
@@ -277,7 +289,7 @@ function surface(gui) {
 		.multiply(new THREE.Matrix4().makeRotationY(turn))
 		.scale(new THREE.Vector3(w, h, 1));
 	mesh.renderOrder = 1;
-	mesh.userData = { label: { ...gui, at: gui.cframe.slice(0, 3) }, textSize: size };
+	mesh.userData = { label: { ...gui, at: gui.cframe.slice(0, 3) } };
 	return mesh;
 }
 
@@ -404,7 +416,6 @@ function build(id) {
 	const scene = new THREE.Scene();
 	const parts = data.parts.filter((p) => p[1] & (1 << id)).map((p) => p[0]);
 	const groups = new Map();
-	const drawn = new Map(); // part → its mesh and place in it
 	for (const part of [...parts, ...s.figures.flatMap(figureParts)]) {
 		let [shape, kind, see] = [part.shape, "solid", part.transparency];
 		if (see >= 1) kind = "unseen";
@@ -429,7 +440,6 @@ function build(id) {
 		list.forEach((part, i) => {
 			mesh.setMatrixAt(i, matrixOf(part.cframe, drawnSize(part)));
 			if (kind !== "lump" && kind !== "unseen") mesh.setColorAt(i, color(part.color));
-			drawn.set(part, [mesh, i]);
 		});
 		mesh.userData.parts = list;
 		mesh.castShadow = kind !== "unseen" && kind !== "neon" && see < 0.5;
@@ -470,7 +480,7 @@ function build(id) {
 	[reach.near, reach.far] = [1, 900];
 	const lamps = Array.from({ length: NEAREST_LAMPS }, () => new THREE.PointLight(0xffffff, 0, 1, 1));
 	scene.add(ambient, sun, sun.target, ...lamps);
-	return { s, scene, parts, drawn, meshes, ground, labels, signs, way, sun, ambient, lamps };
+	return { s, scene, meshes, ground, labels, signs, way, sun, ambient, lamps };
 }
 
 // Showing one ------------------------------------------------------------------------------------------
@@ -487,17 +497,23 @@ function resize() {
 }
 
 const near = new THREE.Vector3();
-function draw() {
+// What shows from where the camera is.
+function settle() {
 	camera.updateMatrixWorld();
 	const eye = camera.position;
 	for (const label of now.labels) {
 		const { at, range } = label.userData.label;
 		label.visible = near.set(...at).distanceTo(eye) <= range;
+		label.userData.fit?.();
 	}
 	for (const mesh of now.meshes.stand) mesh.visible = $("stands").checked;
 	for (const mesh of now.meshes.unseen) mesh.visible = $("unseen").checked;
 	now.signs.visible = $("labels").checked;
-	if (boxes.value < 2) boxes.value = $("outlines").checked ? 1 : 0;
+}
+function draw() {
+	settle();
+	const eye = camera.position;
+	boxes.value = $("outlines").checked ? 1 : 0;
 	now.ambient.intensity = $("bright").checked ? 5 : 1.7;
 	// Shadows fall in a square ahead of the camera.
 	const ahead = camera.getWorldDirection(near).multiplyScalar(SHADOW_REACH * 0.6).add(eye);
@@ -529,7 +545,7 @@ function stamp() {
 	const eye = camera.position;
 	const to = camera.getWorldDirection(new THREE.Vector3()).multiplyScalar(20).add(eye);
 	$("here").textContent =
-		`just look-at ${round(eye.toArray())} ${round(to.toArray())} ${s.season} ${s.hour}${s.full ? " full" : ""}`;
+		`just look-at "${round(eye.toArray())}" "${round(to.toArray())}" ${s.season} ${s.hour}${s.full ? " full" : ""}`;
 }
 
 function show(id) {
@@ -618,29 +634,47 @@ function frame(time) {
 
 // What the self-check (check.mjs) and the pictures ask of the page -----------------------------------------
 
-// The box, in label pixels from the top left, of everything magenta when only `object` is drawn.
-function pixelsOf(object) {
-	const alone = new THREE.Scene();
-	const home = object.parent;
-	alone.add(object);
-	const target = new THREE.WebGLRenderTarget(innerWidth * 2, innerHeight * 2);
-	renderer.setRenderTarget(target);
-	renderer.setClearColor(0x000000, 1);
-	renderer.render(alone, camera);
-	const [w, h] = [target.width, target.height];
-	const pixels = new Uint8Array(w * h * 4);
-	renderer.readRenderTargetPixels(target, 0, 0, w, h, pixels);
-	renderer.setRenderTarget(null);
-	target.dispose();
-	if (home) home.add(object);
-	let [x0, y0, x1, y1] = [w, h, -1, -1];
-	for (let i = 0; i < w * h; i++) {
-		if (pixels[i * 4] > 128 && pixels[i * 4 + 2] > 128) {
-			const [x, y] = [i % w, h - 1 - Math.floor(i / w)];
-			[x0, y0, x1, y1] = [Math.min(x0, x), Math.min(y0, y), Math.max(x1, x), Math.max(y1, y)];
-		}
+// Every mesh in the scene that is up.
+function things() {
+	const all = [];
+	now.scene.traverse((o) => o.isMesh && all.push(o));
+	return all;
+}
+function shows(object) {
+	return object.visible && (!object.parent || shows(object.parent));
+}
+
+// The canvas pixels in a box of it (left, top, width, height), RGBA in base64, when all there is to see is the thing at
+// `n`, or one instance of it, under an even `light`; with a `wall`, right behind one that hides what isn't on top.
+function alone(n, instance, [x, y, w, h], light = 1, wall = false) {
+	const thing = things()[n];
+	const one = instance === null ? thing.clone() : new THREE.InstancedMesh(thing.geometry, thing.material, 1);
+	if (instance !== null) {
+		one.instanceMatrix.array.set(thing.instanceMatrix.array.slice(instance * 16, instance * 16 + 16));
+		const tint = thing.instanceColor?.array.slice(instance * 3, instance * 3 + 3);
+		if (tint) one.setColorAt(0, new THREE.Color(...tint));
 	}
-	return x1 < 0 ? null : [x0 / 2, y0 / 2, (x1 + 1) / 2, (y1 + 1) / 2];
+	one.matrixAutoUpdate = false;
+	one.matrix.copy(thing.matrixWorld);
+	one.visible = true;
+	const scene = new THREE.Scene().add(one, new THREE.AmbientLight(0xffffff, light * Math.PI));
+	scene.background = new THREE.Color(0x000000);
+	if (wall) {
+		const black = new THREE.Mesh(FLAT, new THREE.MeshBasicMaterial({ color: 0x000000 }));
+		black.position.copy(camera.position).add(camera.getWorldDirection(near).multiplyScalar(0.3));
+		black.quaternion.copy(camera.quaternion);
+		scene.add(black);
+	}
+	const gl = renderer.getContext();
+	renderer.setScissorTest(true); // drawing the rest would only take time
+	renderer.setScissor(new THREE.Vector4(x, gl.drawingBufferHeight - y - h, w, h).divideScalar(devicePixelRatio));
+	renderer.render(scene, camera);
+	renderer.setScissorTest(false);
+	const pixels = new Uint8Array(w * h * 4);
+	gl.readPixels(x, gl.drawingBufferHeight - y - h, w, h, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+	// WebGL's rows come from the bottom up.
+	const rows = Array.from({ length: h }, (_, n) => pixels.subarray((h - 1 - n) * w * 4, (h - n) * w * 4));
+	return btoa(rows.map((row) => String.fromCharCode(...row)).join(""));
 }
 
 window.look = {
@@ -657,39 +691,30 @@ window.look = {
 		$(id).checked = on;
 	},
 	groundAt: (x, z) => groundAt(now.ground, x, z),
-	parts: () => now.parts,
-	labels: () => now.s.billboards,
-	shownLabels: () => now.labels.flatMap((l, i) => (l.visible ? [i] : [])),
-	// The corners a part is drawn from, in the world.
-	corners(i) {
-		const [mesh, at] = now.drawn.get(now.parts[i]);
-		const m = new THREE.Matrix4();
-		mesh.getMatrixAt(at, m);
-		const p = mesh.geometry.getAttribute("position");
-		const corner = (_, n) => new THREE.Vector3().fromBufferAttribute(p, n).applyMatrix4(m).toArray();
-		return Array.from({ length: p.count }, corner);
+	// Puts the camera there: which things show?
+	aim(from, to) {
+		look(from, to, "self-check");
+		settle();
+		return things().map(shows);
 	},
-	bounds() {
-		return now.parts.map((_, i) => {
-			const c = window.look.corners(i);
-			return [0, 1, 2].map((a) => [Math.min(...c.map((v) => v[a])), Math.max(...c.map((v) => v[a]))]);
-		});
-	},
-	probe([x, y, z], radius) {
-		const ball = new THREE.Mesh(new THREE.SphereGeometry(radius), new THREE.MeshBasicMaterial({ color: 0xff00ff }));
-		ball.position.set(x, y, z);
-		return pixelsOf(ball);
-	},
-	labelPixels(i) {
-		boxes.value = 2;
-		const label = now.labels[i];
-		const kept = label.visible;
-		label.visible = true;
-		const found = pixelsOf(label);
-		label.visible = kept;
-		boxes.value = 0;
-		return found;
-	},
+	// What three.js is given to draw each thing from, as JSON.
+	things: () =>
+		JSON.stringify(
+			things().map((o) => ({
+				what: o.userData.what,
+				label: !!o.userData.label,
+				paths: o.userData.parts?.map((p) => p.path),
+				positions: [...o.geometry.getAttribute("position").array],
+				index: o.geometry.index && [...o.geometry.index.array],
+				matrix: o.matrixWorld.elements,
+				colors: o.geometry.getAttribute("color") && [...o.geometry.getAttribute("color").array],
+				instances: o.isInstancedMesh && [...o.instanceMatrix.array.slice(0, o.count * 16)],
+				tints: o.instanceColor && [...o.instanceColor.array],
+				color: o.material.color?.toArray(),
+				opacity: o.material.transparent ? o.material.opacity : 1,
+			})),
+		),
+	alone,
 };
 
 await document.fonts.load(`20px ${FACE}`);

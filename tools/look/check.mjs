@@ -1,34 +1,40 @@
-// Holds what the page draws to numbers worked out here from the exported data alone, with none of three.js: where a
-// point lands on the picture, how big a label is on it, and the box each part fills.
+// Holds what the page draws to numbers worked out here from the exported data alone, with none of three.js: the things
+// in its scene (where their corners are, their colours, what shows) and what each looks like to a camera.
 
 const FOV = 70;
 const PLACE = 0.05; // studs a corner may be off: the export rounds to 0.00001
-const PIXEL = 1;
+const PIXEL = 1; // window pixels a label's edge may be off
+const SHARP = 2; // canvas pixels a window pixel: look.mjs asks for a picture twice as fine as its window
+const EDGE = 4; // window pixels looked at round a label
+const SAME = 0.7; // how much of a label's ink must lie where it should: turned round or half size, under 0.5 does
 
 const sub = (a, b) => a.map((v, i) => v - b[i]);
+const plus = (a, b, by = 1) => a.map((v, i) => v + b[i] * by);
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const unit = (a) => a.map((v) => v / Math.hypot(...a));
+const show = (numbers) => numbers.map((v) => Math.round(v * 100) / 100).join(",");
 // How far in front of the camera a point is.
 const depth = (point, view) => dot(sub(point, view.from), unit(sub(view.to, view.from)));
+// The pixels a stud covers, so far from the camera.
+const perStud = (far, height) => height / 2 / Math.tan((FOV / 2) * (Math.PI / 180)) / far;
 
 // The pixel a point lands on, `offset` studs along the camera's own axes from it, seen from `from` towards `to`.
-export function pixel(point, { from, to }, [width, height], offset = [0, 0, 0]) {
+function pixel(point, { from, to }, [width, height], offset = [0, 0, 0]) {
 	const back = unit(sub(from, to));
 	const right = unit(cross([0, 1, 0], back));
-	const up = cross(back, right);
 	const away = sub(point, from);
-	const [x, y, z] = [right, up, back].map((axis, i) => dot(away, axis) + offset[i]);
-	const scale = height / 2 / Math.tan((FOV / 2) * (Math.PI / 180)) / -z;
+	const [x, y, z] = [right, cross(back, right), back].map((axis, i) => dot(away, axis) + offset[i]);
+	const scale = perStud(-z, height);
 	return [width / 2 + x * scale, height / 2 - y * scale];
 }
 
 // The columns of a CFrame's turn: where its own X, Y and Z point.
 const axes = (c) => [3, 4, 5].map((i) => [c[i], c[i + 3], c[i + 6]]);
-const place = (c, local) => [0, 1, 2].map((i) => c[i] + axes(c).reduce((sum, axis, k) => sum + axis[i] * local[k], 0));
+const place = (c, local) => axes(c).reduce((at, axis, k) => plus(at, axis, local[k]), c.slice(0, 3));
 
-// How far a part reaches from its middle along each world axis: [low, high] for each.
-export function box({ shape, size, cframe }) {
+// How far a part reaches along each world axis: [low, high] for each.
+function box({ shape, size, cframe }) {
 	const own = axes(cframe);
 	return [0, 1, 2].map((i) => {
 		const on = own.map((axis) => axis[i]);
@@ -52,94 +58,351 @@ export function box({ shape, size, cframe }) {
 	});
 }
 
+const turned = (part) => axes(part.cframe).every((a) => a.every((v) => Math.abs(v) < 0.999));
+const isLump = (part) => part.mesh && part.mesh.stands !== "box";
+
 // Round shapes are drawn with flat sides, so their boxes may fall a little short, never over.
 const slack = (part) =>
-	part.mesh && part.mesh.stands !== "box"
+	isLump(part)
 		? Math.max(...part.size) * 0.3
 		: part.shape === "Ball" || part.shape === "Cylinder"
 			? Math.min(part.size[1], part.size[2]) * 0.01
 			: 0;
 
-const turned = (part) => axes(part.cframe).every((a) => a.every((v) => Math.abs(v) < 0.999));
+// A camper as the export tells it: the body where the rig's is, the head over it, legs down to the feet.
+function figure({ path, cframe, scale: s, feet, shirt, skin }) {
+	const [x, y, z, ...turn] = cframe;
+	const legs = y - s - feet;
+	const piece = { path, transparency: 0, figure: true };
+	return [
+		{ ...piece, shape: "Block", size: [1.8 * s, legs, 0.9 * s], cframe: [x, feet + legs / 2, z, ...turn] },
+		{ ...piece, shape: "Block", size: [2 * s, 2 * s, s], cframe, color: shirt },
+		{
+			...piece,
+			shape: "Ball",
+			size: [1.2 * s, 1.2 * s, 1.2 * s],
+			cframe: [...place(cframe, [0, 1.6 * s, 0]), ...turn],
+			color: skin,
+		},
+	];
+}
 
-// Checks the scene that is up. `browser` is Playwright's page, showing scene `id` from `view`.
-export async function check(browser, id, view, size) {
+// three.js keeps colours as light, a screen's are steps for the eye: the sRGB curve, there and back, 0 to 255.
+const toScreen = (v) => 255 * (v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055);
+const toLight = (v) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4);
+const alike = (a, b, by) => a.every((v, i) => Math.abs(v - b[i]) <= by);
+
+// A thing's corners, each put through a matrix written column after column.
+function corners(positions, ...matrices) {
+	const out = [];
+	for (let n = 0; n < positions.length; n += 3) {
+		let p = positions.slice(n, n + 3);
+		for (const m of matrices) p = [0, 1, 2].map((i) => m[i] * p[0] + m[4 + i] * p[1] + m[8 + i] * p[2] + m[12 + i]);
+		out.push(p);
+	}
+	return out;
+}
+function extent(points) {
+	const reach = [[Infinity, -Infinity], [Infinity, -Infinity], [Infinity, -Infinity]];
+	for (const p of points) {
+		reach.forEach((on, a) => {
+			if (p[a] < on[0]) on[0] = p[a];
+			if (p[a] > on[1]) on[1] = p[a];
+		});
+	}
+	return reach;
+}
+
+// The label's own words, drawn here: white on nothing, as large as fits up to 100 pixels, in the middle of a picture
+// `width` by `height`, where the label's box is `box` and each of its pixels is SHARP across. Runs in the page.
+function written({ label, box: [left, top, w, h], width, height, SHARP }) {
+	const c = Object.assign(document.createElement("canvas"), { width, height }).getContext("2d");
+	const font = (size) => (c.font = `${size}px "Fredoka One"`);
+	font(1000);
+	const { fontBoundingBoxAscent: up, fontBoundingBoxDescent: down } = c.measureText("");
+	const [inWidth, inHeight] = [w * (1 - 2 * label.padding[0]), h * (1 - 2 * label.padding[1])];
+	let size = 101;
+	let lines;
+	do {
+		size--;
+		font((size * 1000) / (up + down));
+		lines = label.text.split("\n").flatMap((given) => {
+			const out = [[]];
+			for (const word of given.split(" ")) {
+				const last = out[out.length - 1];
+				if (label.wrapped && last.length > 0 && c.measureText([...last, word].join(" ")).width > inWidth) out.push([word]);
+				else last.push(word);
+			}
+			return out.map((words) => words.join(" "));
+		});
+	} while (size > 1 && (lines.length * size > inHeight || lines.some((l) => c.measureText(l).width > inWidth)));
+	c.setTransform(SHARP, 0, 0, SHARP, left, top);
+	c.fillStyle = "white";
+	lines.forEach((line, i) => {
+		const baseline = h / 2 + (i - lines.length / 2) * size + (size * up) / (up + down);
+		c.fillText(line, (w - c.measureText(line).width) / 2, baseline);
+	});
+	const { data } = c.getImageData(0, 0, width, height);
+	return btoa(Array.from(data, (b) => String.fromCharCode(b)).join(""));
+}
+
+const each = (base64, run) => {
+	const b = Buffer.from(base64, "base64");
+	return Array.from({ length: b.length / 4 }, (_, n) => run(b[n * 4], b[n * 4 + 1], b[n * 4 + 2], b[n * 4 + 3]));
+};
+// The edges of the inked pixels, in window pixels; and how much of the ink of two pictures is in both.
+function inkBox(ink, width) {
+	const at = [];
+	ink.forEach((on, n) => on && at.push([n % width, Math.floor(n / width), 0]));
+	const [x, y] = extent(at);
+	return [x[0], y[0], x[1] + 1, y[1] + 1].map((v) => v / SHARP);
+}
+const shared = (a, b) => a.filter((on, n) => on && b[n]).length / Math.max(1, a.filter((on, n) => on || b[n]).length);
+
+// Checks the scene that is up. `browser` is Playwright's page, `scene` what was exported and `view` one of its views.
+export async function check(browser, scene, view, size) {
 	const wrong = [];
 	const say = [];
 	const ask = (run, arg) => browser.evaluate(run, arg);
-	const parts = await ask(() => look.parts());
+	const aim = ({ from, to }) => ask(([a, b]) => look.aim(a, b), [from, to]);
+	const visible = await aim(view);
+	const things = JSON.parse(await ask(() => look.things())).map((thing, n) => ({ ...thing, n, visible: visible[n] }));
 
-	// Points: the middles of the nearest parts in front of the camera, a small ball drawn at each.
-	const ahead = parts
-		.map((p) => ({ p, at: pixel(p.cframe, view, size), far: depth(p.cframe, view) }))
-		.filter(({ at, far }) => far > 10 && at[0] > 40 && at[1] > 40 && at[0] < size[0] - 40 && at[1] < size[1] - 40)
-		.sort((a, b) => a.far - b.far);
-	const points = [0, 0.25, 0.5, 0.75, 0.99].map((f) => ahead[Math.floor(f * ahead.length)]);
-	let worst = 0;
-	for (const { p, at, far } of points) {
-		const seen = await ask(([c, r]) => look.probe(c, r), [p.cframe.slice(0, 3), far * 0.004]);
-		const off = seen ? Math.hypot((seen[0] + seen[2]) / 2 - at[0], (seen[1] + seen[3]) / 2 - at[1]) : Infinity;
-		worst = Math.max(worst, off);
-		if (off > PIXEL) wrong.push(`${p.path}'s middle is drawn ${off.toFixed(2)} px from where a camera puts it`);
+	partsRight();
+	await looksRight();
+	groundRight();
+	await labelsRight();
+	return { wrong, say };
+
+	// Every part and camper once, no more and no fewer: its box, colour, see-through share and whether it shows.
+	function partsRight() {
+		const drawn = new Map();
+		for (const thing of things.filter((t) => t.instances)) {
+			thing.paths.slice(0, thing.instances.length / 16).forEach((path, instance) => {
+				const matrix = thing.instances.slice(instance * 16, instance * 16 + 16);
+				const points = corners(thing.positions, matrix, thing.matrix);
+				const tint = thing.tints?.slice(instance * 3, instance * 3 + 3) ?? [1, 1, 1];
+				const color = thing.color.map((v, i) => toScreen(v * tint[i]));
+				drawn.set(path, [...(drawn.get(path) ?? []), { thing, instance, points, box: extent(points), color }]);
+			});
+		}
+		const count = {};
+		for (const part of [...scene.parts, ...scene.figures.flatMap(figure)]) {
+			const want = box(part);
+			const short = slack(part) + PLACE;
+			const hidden = part.transparency >= 1;
+			const fits = (d) =>
+				want.every(
+					([low, high], a) =>
+						d.box[a][0] > low - PLACE &&
+						d.box[a][0] < low + short &&
+						d.box[a][1] < high + PLACE &&
+						d.box[a][1] > high - short,
+				) &&
+				d.thing.visible === !hidden &&
+				(hidden || Math.abs(d.thing.opacity - 1 + part.transparency) < 0.001) &&
+				(hidden || isLump(part) || !part.color || alike(d.color, part.color, 1));
+			const there = drawn.get(part.path) ?? [];
+			const found = there.findIndex(fits);
+			const kind = part.figure ? "of campers" : `${turned(part) ? "turned " : ""}${part.shape}`;
+			count[kind] = (count[kind] ?? 0) + 1;
+			if (found < 0) {
+				const is = there.map((d) => `${show(d.box.flat())} rgb ${show(d.color)} opacity ${d.thing.opacity}`);
+				const should = `${show(want.flat())} rgb ${show(part.color ?? [])} opacity ${1 - part.transparency}`;
+				wrong.push(`no ${part.path} (${kind}) is drawn at ${should}; nearest by name: ${is[0] ?? "none"}`);
+				continue;
+			}
+			const [mine] = there.splice(found, 1);
+			mine.thing.sample ??= { part, instance: mine.instance };
+			if (part.shape !== "Ball" && !isLump(part)) turnRight(part, mine.points);
+		}
+		const extra = [...drawn.values()].flat().length;
+		if (extra > 0) wrong.push(`${extra} parts are drawn that the server never made, or not as it made them`);
+		say.push(`parts right: ${Object.entries(count).map(([kind, n]) => `${n} ${kind}`).join(", ")}`);
 	}
-	say.push(`${points.length} points within ${worst.toFixed(2)} px of a hand-made camera`);
 
-	// Labels: as many pixels as they say, near and far, about the point they hang on.
-	const labels = await ask(() => look.labels());
-	const flat = labels
-		.map((l, i) => ({ l, i, at: pixel(l.at, view, size, l.offset), far: depth(l.at, view) }))
-		.filter(({ l, at, far }) => {
-			const [w, h] = [l.size[1] / 2, l.size[3] / 2];
-			return !l.size[0] && far > 1 && at[0] > w && at[1] > h && at[0] < size[0] - w && at[1] < size[1] - h;
-		})
-		.sort((a, b) => a.far - b.far);
-	if (flat.length < 2) wrong.push("fewer than two labels are in view, so their size isn't checked");
-	for (const { l, i, at, far } of [flat[0], flat[flat.length - 1]].filter(Boolean)) {
-		const seen = await ask((n) => look.labelPixels(n), i);
-		const want = [at[0] - l.size[1] / 2, at[1] - l.size[3] / 2, at[0] + l.size[1] / 2, at[1] + l.size[3] / 2];
-		const off = seen ? Math.max(...seen.map((v, k) => Math.abs(v - want[k]))) : Infinity;
-		const name = JSON.stringify(l.text);
-		if (off > PIXEL) wrong.push(`the label ${name} fills ${seen}, not ${want.map((v) => v.toFixed(1))}`);
-		else say.push(`label ${name} is ${l.size[1]}x${l.size[3]} px at ${far.toFixed(0)} studs`);
-	}
-	const shown = (await ask(() => look.shownLabels())).filter((i) => i < labels.length);
-	const inRange = labels.flatMap((l, i) => (Math.hypot(...sub(l.at, view.from)) <= l.range ? [i] : []));
-	if (String(shown) !== String(inRange)) wrong.push(`labels ${shown} show, but ${inRange} are in range`);
-	else say.push(`${shown.length} of ${labels.length} labels are in range, and they are the ones shown`);
-
-	// Parts: the box each fills.
-	const drawn = await ask(() => look.bounds());
-	const count = {};
-	parts.forEach((part, i) => {
-		const want = box(part);
-		const short = slack(part) + PLACE;
-		const fits = want.every(
-			([low, high], a) =>
-				drawn[i][a][0] > low - PLACE &&
-				drawn[i][a][0] < low + short &&
-				drawn[i][a][1] < high + PLACE &&
-				drawn[i][a][1] > high - short,
-		);
-		const kind = `${turned(part) ? "turned " : ""}${part.shape}`;
-		count[kind] = (count[kind] ?? 0) + 1;
-		if (!fits) wrong.push(`${part.path} (${kind}) fills ${JSON.stringify(drawn[i])}, not ${JSON.stringify(want)}`);
-	});
-	say.push(`boxes right: ${Object.entries(count).map(([kind, n]) => `${n} ${kind}`).join(", ")}`);
-
-	// A box alone can't tell a wedge back to front, or inside out.
-	for (const part of parts.filter((p) => p.shape === "Wedge")) {
-		const corners = await ask((i) => look.corners(i), parts.indexOf(part));
-		const has = (local) =>
-			corners.some((c) => Math.hypot(...sub(c, place(part.cframe, local.map((s, k) => (s * part.size[k]) / 2)))) < PLACE);
+	// A box round it can't tell a part turned the wrong way, or a wedge back to front or inside out: its corners can.
+	function turnRight(part, points) {
+		const has = (...local) => {
+			const at = place(part.cframe, local.map((v, k) => (v * part.size[k]) / 2));
+			return points.some((p) => Math.abs(p[0] - at[0]) + Math.abs(p[1] - at[1]) + Math.abs(p[2] - at[2]) < PLACE);
+		};
+		const corner = (y, z) => has(1, y, z) && has(-1, y, z);
+		const [ends, sides] = [has(1, 0, 0) && has(-1, 0, 0), corner(-1, -1) && corner(-1, 1) && corner(1, 1)];
+		if (part.shape === "Cylinder" ? !ends : !sides)
+			wrong.push(`${part.path} (${part.shape}) isn't turned as the server turned it`);
+		if (part.shape !== "Wedge") return;
 		let volume = 0;
-		for (let n = 0; n < corners.length; n += 3) {
-			const [a, b, c] = corners.slice(n, n + 3).map((v) => sub(v, part.cframe));
+		for (let n = 0; n < points.length; n += 3) {
+			const [a, b, c] = points.slice(n, n + 3).map((v) => sub(v, part.cframe));
 			volume += dot(a, cross(b, c)) / 6;
 		}
 		const half = (part.size[0] * part.size[1] * part.size[2]) / 2;
-		if (!has([1, 1, 1]) || !has([-1, 1, 1]) || has([1, 1, -1]) || has([-1, 1, -1]))
-			wrong.push(`${part.path} isn't highest at its back`);
+		if (corner(1, -1)) wrong.push(`${part.path} isn't highest at its back`);
 		if (Math.abs(volume - half) > half * 0.01) wrong.push(`${part.path} is inside out: ${volume}, not ${half}`);
 	}
-	return { wrong, say };
+
+	// One of each kind of thing that shows, on the canvas: its colour, seen through as far as it should be, and lines
+	// over it if it stands for something else.
+	async function looksRight() {
+		const kinds = things.filter((t) => t.sample && t.visible);
+		for (const { n, sample } of kinds) {
+			const { part, instance } = sample;
+			// From along its thinnest side, near enough for its middle to fill a square of the window.
+			const across = [0, 1, 2].sort((a, b) => part.size[a] - part.size[b]);
+			const off = part.size[across[0]] / 2 + part.size[across[1]] * perStud(1, size[1]) / 40;
+			await aim({ from: plus(part.cframe.slice(0, 3), axes(part.cframe)[across[0]], off), to: part.cframe.slice(0, 3) });
+			const square = [size[0] - 40, size[1] - 40, 80, 80];
+			const seen = each(await ask((a) => look.alone(...a), [n, instance, square]), (...rgb) => rgb.slice(0, 3));
+			const tally = new Map();
+			for (const [r, g, b] of seen) if (r + g + b > 0) tally.set(`${r},${g},${b}`, (tally.get(`${r},${g},${b}`) ?? 0) + 1);
+			const [most] = [...tally].sort((a, b) => b[1] - a[1])[0] ?? ["0,0,0"];
+			const is = most.split(",").map(Number);
+			const lines = seen.filter((p) => alike(p, is.map((v) => v * 0.55), 2)).length / seen.length;
+			if (part.color && !isLump(part) && !alike(is, part.color.map((v) => v * (1 - part.transparency)), 2))
+				wrong.push(`${part.path} looks ${is}, not ${part.color} seen through ${part.transparency}`);
+			if (lines > 0.1 !== !!(part.mesh || part.figure))
+				wrong.push(`${part.path} has lines over ${(lines * 100).toFixed(0)}% of it: only stand-ins have, over a fifth`);
+		}
+		say.push(`one of each of ${kinds.length} kinds of thing has its colour, and only stand-ins are hatched`);
+	}
+
+	// The ground's corners over the columns the server wrote, in their colours, with no gap; the water over the wet ones.
+	function groundRight() {
+		const { x0, z0, nx, nz, voxel, ...t } = scene.terrain;
+		const before = wrong.length;
+		const named = (what) => {
+			const found = things.filter((thing) => thing.what === what && thing.visible);
+			if (found.length !== 1) wrong.push(`${found.length} things are drawn as ${what}, not 1`);
+			return found[0];
+		};
+		const [land, water] = [named("the ground"), named("water")];
+		if (!land || !water) return;
+		const triangles = (thing) => {
+			const points = corners(thing.positions, thing.matrix);
+			const order = thing.index ?? points.map((_, n) => n);
+			return Array.from({ length: order.length / 3 }, (_, n) => order.slice(n * 3, n * 3 + 3).map((at) => points[at]));
+		};
+		const faces = (three) => cross(sub(three[1], three[0]), sub(three[2], three[0]))[1] / 2; // its area, if it faces up
+
+		const points = corners(land.positions, land.matrix);
+		const seen = new Set();
+		points.forEach((p, n) => {
+			const [i, k] = [(p[0] - x0) / voxel - 0.5, (p[2] - z0) / voxel - 0.5];
+			const c = Math.round(i) * nz + Math.round(k);
+			const color = land.color.map((v, a) => toScreen(v * land.colors[n * 3 + a]));
+			const between = Math.hypot(i - Math.round(i), k - Math.round(k)) * voxel > PLACE;
+			const there = !between && k > -0.5 && k < nz - 0.5 && Math.abs(p[1] - t.ground[c]) < PLACE;
+			if (!there || !alike(color, t.colours[t.materials[c]], 1))
+				wrong.push(`the ground at ${show(p)} rgb ${show(color)} should be at ${t.ground[c]}, ${t.materials[c]}`);
+			seen.add(c);
+		});
+		if (seen.size !== nx * nz) wrong.push(`the ground is drawn over ${seen.size} columns of ${nx * nz}`);
+		const up = triangles(land).map(faces);
+		const [area, all] = [up.reduce((a, b) => a + b, 0), (nx - 1) * (nz - 1) * voxel ** 2];
+		if (Math.min(...up.slice(0, 1e5)) <= 0 || Math.abs(area - all) > 1)
+			wrong.push(`the ground has gaps or faces down: ${area} square studs of ${all} face up`);
+
+		const wet = new Map();
+		for (const three of triangles(water)) {
+			const middle = three.reduce((sum, p) => plus(sum, p, 1 / 3), [0, 0, 0]);
+			const c = Math.floor((middle[0] - x0) / voxel) * nz + Math.floor((middle[2] - z0) / voxel);
+			if (!three.every((p) => Math.abs(p[1] - t.water[c]) < PLACE) || t.water[c] === false)
+				wrong.push(`there is water at ${show(middle)}, where it should be ${t.water[c]}`);
+			wet.set(c, (wet.get(c) ?? 0) + faces(three));
+		}
+		const should = t.water.flatMap((y, c) => (y === false ? [] : [c]));
+		const bare = should.filter((c) => Math.abs((wet.get(c) ?? 0) - voxel ** 2) > 0.01).length;
+		if (bare > 0) wrong.push(`${bare} of ${should.length} wet columns aren't covered by water`);
+		if (!alike(water.color.map(toScreen), t.waterColor, 1) || Math.abs(water.opacity - 1 + t.waterTransparency) > 0.001)
+			wrong.push(`the water is rgb ${show(water.color.map(toScreen))}, opacity ${water.opacity}`);
+		if (wrong.length === before) say.push(`ground right over ${nx * nz} columns, water over ${should.length}`);
+	}
+
+	// How a label's words look against the same words drawn here. `middle` is the pixel its box is about.
+	async function wordsRight(name, n, label, middle, w, h) {
+		const start = [middle[0] - w / 2, middle[1] - h / 2].map((v) => Math.floor(v - EDGE));
+		const [width, height] = [w, h].map((v) => Math.ceil(v + 2 * EDGE + 1) * SHARP);
+		const area = [...start.map((v) => v * SHARP), width, height];
+		const at = [(middle[0] - w / 2 - start[0]) * SHARP, (middle[1] - h / 2 - start[1]) * SHARP, w, h];
+		const should = each(await ask(written, { label, box: at, width, height, SHARP }), (r, g, b, a) => a > 160);
+		const inked = async (light, wall, [cr, cg, cb] = label.color) =>
+			each(
+				await ask((a) => look.alone(...a), [n, null, area, light, wall]),
+				(r, g, b) => Math.abs(r - cr) <= 90 && Math.abs(g - cg) <= 90 && Math.abs(b - cb) <= 90,
+			);
+		const is = await inked(1, false);
+		const [a, b] = [inkBox(is, width), inkBox(should, width)];
+		if (!is.includes(true)) wrong.push(`${name} isn't there`);
+		else if (!alike(a, b, PIXEL)) wrong.push(`the words of ${name} fill ${show(a)} of its box, not ${show(b)}`);
+		else if (shared(is, should) < SAME)
+			wrong.push(`${name} doesn't read right: ${(shared(is, should) * 100).toFixed(0)}% of its ink is in place`);
+		return inked;
+	}
+
+	async function labelsRight() {
+		const { billboards, surfaces } = scene;
+		const labels = things.filter((t) => t.label);
+		const all = [...billboards, ...surfaces];
+		if (labels.length !== all.length) {
+			wrong.push(`${labels.length} labels are drawn, not ${all.length}`);
+			return;
+		}
+		// Those in range of a camera show, and no others.
+		const shownFrom = (from, shown) => {
+			const inRange = all.map((l) => Math.hypot(...sub(l.at ?? l.cframe.slice(0, 3), from)) <= l.range);
+			all.forEach((l, i) => {
+				if (shown[labels[i].n] !== inRange[i])
+					wrong.push(`the label ${JSON.stringify(l.text)} ${inRange[i] ? "doesn't show" : "shows"} from ${show(from)}`);
+			});
+			return inRange.filter(Boolean).length;
+		};
+		const shown = shownFrom(view.from, visible);
+
+		// Billboards, wherever they are: from the view if it has them whole, or from 30 studs off.
+		let near = 0;
+		for (const [i, l] of billboards.entries()) {
+			const seenFrom = (camera) => {
+				const far = depth(l.at, camera) - l.offset[2];
+				const [w, h] = [0, 2].map((s) => l.size[s] * perStud(far, size[1]) + l.size[s + 1]);
+				return { camera, far, w, h, at: pixel(l.at, camera, size, l.offset) };
+			};
+			let from = seenFrom(view);
+			const whole = ({ far, w, h, at: [x, y] }) =>
+				far > 1 && Math.min(x - w / 2, size[0] - x - w / 2, y - h / 2, size[1] - y - h / 2) > EDGE + 1;
+			if (whole(from)) near++;
+			else from = seenFrom({ from: plus(l.at, [0, l.offset[1], 30]), to: plus(l.at, [0, l.offset[1], 0]) });
+			await aim(from.camera);
+			const name = `the label ${JSON.stringify(l.text)}`;
+			const inked = await wordsRight(name, labels[i].n, l, from.at, from.w, from.h);
+			if ((await inked(1, true)).includes(true) !== l.onTop)
+				wrong.push(`${name} ${l.onTop ? "is hidden by" : "shows through"} what is in front of it`);
+		}
+
+		// Signs on a part's face: its corners on the right face, and the words from where a stud is as wide as they say.
+		for (const [i, s] of surfaces.entries()) {
+			const name = `the sign ${JSON.stringify(s.text)} on ${s.path}`;
+			const drawn = labels[billboards.length + i];
+			// Outwards from the face, and along it from left to right for whoever looks at it, in the part's own axes.
+			const out = { Front: [0, 0, -1], Back: [0, 0, 1], Left: [-1, 0, 0], Right: [1, 0, 0] }[s.face];
+			const right = cross([0, 1, 0], out);
+			const [w, h] = [Math.abs(dot(right, s.size)), s.size[1]];
+			const on = (x, y) =>
+				place(s.cframe, out.map((v, k) => (v * s.size[k]) / 2 + right[k] * x * w / 2 + (k === 1 ? (y * h) / 2 : 0)));
+			const [middle, away] = [on(0, 0), sub(place(s.cframe, out), s.cframe.slice(0, 3))];
+			const points = corners(drawn.positions, drawn.matrix);
+			for (const [x, y] of [[-1, 1], [1, 1], [1, -1], [-1, -1]]) {
+				if (!points.some((p) => Math.hypot(...sub(p, on(x, y))) < PLACE && dot(sub(p, middle), away) > 0))
+					wrong.push(`${name} has no corner at ${show(on(x, y))}`);
+			}
+			const camera = { from: plus(middle, away, perStud(1, size[1]) / s.pixelsPerStud), to: middle };
+			shownFrom(camera.from, await aim(camera));
+			const [wide, high] = [w * s.pixelsPerStud, h * s.pixelsPerStud];
+			const inked = await wordsRight(name, drawn.n, s, [size[0] / 2, size[1] / 2], wide, high);
+			const dark = s.color.map((v) => toScreen(toLight(v) * (1 - s.lightInfluence)));
+			if (!(await inked(0, false, dark)).includes(true)) wrong.push(`${name} isn't rgb ${show(dark)} in the dark`);
+		}
+		say.push(`${shown} of ${all.length} labels are in range of the view, and they are the ones shown`);
+		say.push(`${billboards.length} floating labels (${near} from the view) and ${surfaces.length} signs read right`);
+	}
 }

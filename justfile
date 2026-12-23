@@ -28,10 +28,11 @@ look *scene:
 look-page:
     node tools/look/look.mjs page
 
-# One picture: just look-at 40,30,-200 33,67,-268 3 21.5 full. "x,z" is a player's eye over the ground there; also
-# --no-labels, --boxes (labels' edges), --unseen (invisible parts), --bright.
+# One picture: just look-at "40,30,-200" "33,67,-268" 3 21.5 full. "x,z" is a player's eye over the ground there. Keep
+# the quotes: PowerShell takes bare commas for a list. Also --no-labels, --boxes (labels' edges), --unseen (invisible
+# parts), --bright.
 look-at from to *rest:
-    node tools/look/look.mjs at {{from}} {{to}} {{rest}}
+    node tools/look/look.mjs at "{{from}}" "{{to}}" {{rest}}
 
 # Live-sync into Studio (Windows, with the Rojo plugin installed).
 serve:

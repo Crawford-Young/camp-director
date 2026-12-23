@@ -4,6 +4,7 @@
 -- --!strict, like whole-camp.spec: the stand-ins take any property.
 
 local Decor = require("../src/shared/Decor")
+local Entrance = require("../src/shared/Entrance")
 local Harness = require("./harness")
 local Heightmap = require("../src/shared/Heightmap")
 local Roblox = require("./roblox")
@@ -82,6 +83,25 @@ describe("the ground tools/look draws", function()
 		end
 		-- The office, the washhouse, the gatehouse, a lodge and the stairs, not the whole valley.
 		expect(cut > 50 and cut < 1000).toBe(true)
+	end)
+
+	it("is of Heightmap's stuff: sand, rock, snow and every other topsoil in its own columns", function()
+		local topsoils = Heightmap.columns().topsoils
+		local seen = {}
+		for i = 0, ground.nx - 1 do
+			for k = 0, ground.nz - 1 do
+				local at = i * ground.nz + k + 1
+				-- A cut can take the topsoil off.
+				if not ground.cut[at] then
+					local want = topsoils[i + 1][k + 1]
+					expect(ground.materials[at]).toBe(want)
+					seen[want] = (seen[want] or 0) + 1
+				end
+			end
+		end
+		for _, name in { "Sand", "Rock", "Snow", "Grass", "Asphalt" } do
+			expect(`{name} {(seen[name] or 0) > 100}`).toBe(`{name} true`)
+		end
 	end)
 
 	it("lies under the floor of every building that stands", function()
@@ -183,6 +203,44 @@ describe("the parts tools/look draws", function()
 		expect(pole.cframe[3]).toBeCloseTo(Sites.FLAGPOLE.z, EPS)
 	end)
 
+	it("keep the shapes the entrance is made of: logs, gables, shrubs and boxes", function()
+		local shapes = { box = "Block", cylinder = "Cylinder", wedge = "Wedge", ball = "Ball" }
+		local seen = {}
+		for path, pieces in
+			{
+				["Camp/Greybox/entrance_arch"] = Entrance.archParts(),
+				["Camp/Greybox/entrance_arch/DropOffIsland"] = Entrance.islandParts(),
+			}
+		do
+			for _, piece in pieces do
+				for _, p in parts(`{path}/{piece.name}`) do
+					expect(`{piece.name} {p.shape}`).toBe(`{piece.name} {shapes[piece.kind]}`)
+					seen[p.shape] = true
+				end
+			end
+		end
+		expect(seen.Block and seen.Cylinder and seen.Wedge and seen.Ball).toBe(true)
+	end)
+
+	it("keep their colours, and which can be seen through", function()
+		local island = "Camp/Greybox/entrance_arch/DropOffIsland"
+		expect(only(`{island}/IslandMulch`).color).toEqual({ 112, 84, 58 })
+		expect(only(`{island}/IslandShrub1`).color).toEqual({ 64, 112, 56 })
+		expect(only(`{island}/IslandShrub1`).transparency).toBe(0)
+		local trunks = parts("Scenery/Tree/Trunk") -- what a climber bumps into, inside the tree that is seen
+		expect(#trunks > 300).toBe(true)
+		for _, trunk in trunks do
+			expect(trunk.transparency).toBe(1)
+		end
+	end)
+
+	it("have a shape, or stop the export", function()
+		local corner = lune.Instance.new("CornerWedgePart")
+		expect(function()
+			Scene.shape(corner)
+		end).toThrow("CornerWedgePart")
+	end)
+
 	it("climb the summit in Treads' steps, each where and as high as it should be", function()
 		local summit = Treads.FLIGHTS[1]
 		for _, f in Treads.FLIGHTS do
@@ -223,10 +281,36 @@ describe("the parts tools/look draws", function()
 				expect(s.text).toBe("Camp Ann")
 				expect(s.pixelsPerStud).toBe(35)
 				expect(s.size[1]).toBeCloseTo(board.size[1], EPS)
+				expect(s.lightInfluence).toBeCloseTo(0.25, EPS)
+				expect(s.padding[1]).toBeCloseTo(0.04, EPS)
+				expect(s.padding[2]).toBeCloseTo(0.08, EPS)
+				expect(s.cframe).toEqual(board.cframe)
 				faces[s.face] = true
 			end
 		end
 		expect(faces.Front and faces.Back).toBe(true)
+	end)
+
+	it("turn each plaque's words outwards, off the gatehouse and off the parking post", function()
+		local post = Entrance.baySignParts()
+		local behind = {
+			["Camp/Greybox/entrance_arch/GatehouseSignFront"] = { x = Entrance.GATEHOUSE_X, z = Sites.GATE.z },
+			["Camp/Greybox/entrance_arch/GatehouseSignDoor"] = { x = Entrance.GATEHOUSE_X, z = Sites.GATE.z },
+			["Camp/Greybox/parking_bay/ParkingSignBoard"] = { x = post.cx, z = post.cz },
+		}
+		local plaques = 0
+		for _, s in shown.surfaces do
+			local from = behind[s.path]
+			if from then
+				plaques += 1
+				-- Which way the face looks: its Z, or against it for the front.
+				local way = if s.face == "Back" then 1 else -1
+				local x, z = s.cframe[1] - from.x, s.cframe[3] - from.z
+				local out = way * (x * s.cframe[6] + z * s.cframe[12])
+				expect(out > 0.9 * math.sqrt(x * x + z * z)).toBe(true)
+			end
+		end
+		expect(plaques).toBe(4)
 	end)
 
 	it("draw a mesh in its real box, and say it is one", function()
@@ -290,10 +374,13 @@ describe("the parts tools/look draws", function()
 			end
 		end
 		local told = 0
+		local prompts = false
 		for _, left in shown.leftOut do
-			told += if left.parts then left.parts else 0
+			told += left.parts
+			prompts = prompts or string.find(left.what, "prompts", 1, true) ~= nil
 		end
 		expect(#shown.parts + told).toBe(seen)
+		expect(prompts).toBe(true)
 	end)
 end)
 
@@ -313,6 +400,12 @@ describe("the labels tools/look draws", function()
 		expect(lot.size[4]).toBe(44)
 		expect(lot.offset[2]).toBe(3)
 		expect(lot.range).toBeCloseTo(Decor.labelRange("waterfront_dock"), EPS)
+	end)
+
+	it("show from anywhere if their range is 0 or endless, as in Roblox", function()
+		expect(Scene.range(0)).toBe(1e9)
+		expect(Scene.range(math.huge)).toBe(1e9)
+		expect(Scene.range(46)).toBe(46)
 	end)
 
 	it("float over campers' heads, not at their feet", function()

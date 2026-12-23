@@ -1,4 +1,5 @@
-// Puts the exported scenes, three.js, the labels' font and page.js into one page that opens without a network.
+// Puts the exported scenes, three.js, the labels' font (both with their licences) and page.js into one page that opens
+// without a network.
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
@@ -38,6 +39,8 @@ export function page(scenes) {
 	const url = (code) => `data:text/javascript;base64,${Buffer.from(code).toString("base64")}`;
 	const main = three("three.module.js");
 	if (!main.includes("'./three.core.js'")) throw new Error("three.module.js no longer imports ./three.core.js");
+	const licence = (name) =>
+		readFileSync(here(`node_modules/${name}/LICENSE`), "utf8").replaceAll("&", "&amp;").replaceAll("<", "&lt;");
 	const fill = {
 		FONT: readFileSync(
 			here("node_modules/@fontsource/fredoka-one/files/fredoka-one-latin-400-normal.woff2"),
@@ -50,6 +53,8 @@ export function page(scenes) {
 		}),
 		DATA: JSON.stringify(packed(scenes)).replaceAll("<", "\\u003c"),
 		PAGE: readFileSync(here("page.js"), "utf8"),
+		LICENCES: `three.js\n\n${licence("three")}\nFredoka One\n\n${licence("@fontsource/fredoka-one")}`,
 	};
-	return readFileSync(here("page.html"), "utf8").replace(/%(FONT|IMPORTS|DATA|PAGE)%/g, (_, name) => fill[name]);
+	const empty = readFileSync(here("page.html"), "utf8");
+	return empty.replace(/%(FONT|IMPORTS|DATA|PAGE|LICENCES)%/g, (_, name) => fill[name]);
 }

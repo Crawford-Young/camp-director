@@ -88,6 +88,26 @@ local function pathOf(thing: any, root: any): string
 	return table.concat(names, "/")
 end
 
+-- The shape a part is drawn as.
+function Scene.shape(part: any): string
+	if part.ClassName == "Part" then
+		return part.Shape.Name
+	elseif part.ClassName == "WedgePart" then
+		return "Wedge"
+	elseif part.ClassName == "TrussPart" then
+		return "Truss"
+	end
+	-- A mesh is drawn as its box; a seat and a spawn are blocks.
+	local block = part.ClassName == "MeshPart" or part.ClassName == "Seat" or part.ClassName == "SpawnLocation"
+	assert(block, `nothing draws a {part.ClassName} ({part:GetFullName()})`)
+	return "Block"
+end
+
+-- How many studs off a gui shows: to Roblox 0 is no limit, and the export can't hold an infinity.
+function Scene.range(maxDistance: number): number
+	return if maxDistance == 0 or maxDistance == math.huge then 1e9 else maxDistance
+end
+
 -- A label's words and how they are written; nil for a gui with none.
 local function writing(gui: any): any
 	local label = gui:FindFirstChildWhichIsA("TextLabel")
@@ -179,11 +199,7 @@ function Scene.capture(options: Options): any
 			table.insert(out.parts, {
 				path = pathOf(thing, root),
 				class = thing.ClassName,
-				shape = if thing.ClassName == "Part"
-					then thing.Shape.Name
-					elseif thing.ClassName == "WedgePart" then "Wedge"
-					elseif thing.ClassName == "TrussPart" then "Truss"
-					else "Block",
+				shape = Scene.shape(thing),
 				size = xyz(thing.Size),
 				cframe = { placeOf(thing):GetComponents() },
 				color = rgb(thing.Color),
@@ -191,26 +207,34 @@ function Scene.capture(options: Options): any
 				transparency = thing.Transparency,
 				mesh = if id then { id = id, stands = STANDS[id] or "box" } else nil,
 			})
-		elseif thing.ClassName == "BillboardGui" and thing.Enabled then
-			local words, size = writing(thing), thing.Size
-			if words then
-				words.path = pathOf(thing.Parent, root)
-				words.at = xyz(placeOf(thing.Adornee or thing.Parent).Position)
+		elseif thing.ClassName == "BillboardGui" or thing.ClassName == "SurfaceGui" then
+			local words, part = writing(thing), thing.Parent
+			if not thing.Enabled then
+				leave("labels that are switched off", 0)
+			elseif not words then
+				leave("labels with no words", 0)
+			elseif thing.ClassName == "BillboardGui" then
+				assert(thing.LightInfluence == 0, `{thing:GetFullName()} takes the light: billboards are drawn unlit`)
+				local size = thing.Size
+				words.path = pathOf(part, root)
+				words.at = xyz(placeOf(thing.Adornee or part).Position)
 				words.offset = xyz(thing.StudsOffset)
 				words.size = { size.X.Scale, size.X.Offset, size.Y.Scale, size.Y.Offset }
-				words.range = if thing.MaxDistance == math.huge then 1e9 else thing.MaxDistance
+				words.range = Scene.range(thing.MaxDistance)
 				words.onTop = thing.AlwaysOnTop
 				table.insert(out.billboards, words)
+			else
+				words.path = pathOf(part, root)
+				words.face = thing.Face.Name
+				words.pixelsPerStud = thing.PixelsPerStud
+				words.range = Scene.range(thing.MaxDistance)
+				words.lightInfluence = thing.LightInfluence
+				words.size = xyz(part.Size)
+				words.cframe = { placeOf(part):GetComponents() }
+				table.insert(out.surfaces, words)
 			end
-		elseif thing.ClassName == "SurfaceGui" then
-			local words, part = writing(thing), thing.Parent
-			words.path = pathOf(part, root)
-			words.face = thing.Face.Name
-			words.pixelsPerStud = thing.PixelsPerStud
-			words.range = thing.MaxDistance
-			words.size = xyz(part.Size)
-			words.cframe = { placeOf(part):GetComponents() }
-			table.insert(out.surfaces, words)
+		elseif thing.ClassName == "ProximityPrompt" then
+			leave("prompts to press a key (buy, sit, bring back)", 0)
 		elseif thing:IsA("Light") then
 			local at = thing.Parent
 			local cframe = if at.ClassName == "Attachment" then at.Parent.CFrame * at.CFrame else placeOf(at)
