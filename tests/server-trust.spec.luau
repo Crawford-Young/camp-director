@@ -449,7 +449,10 @@ for _, kind: any in PADS do
 			assert(pad, `no {kind.name}`)
 			world.press(player, pad)
 			at.run(1)
-			assert(#world.workspace.Camp.Campers:GetChildren() == 0, "a camper came: the cash is no longer only the pads'")
+			assert(
+				#world.workspace.Camp.Campers:GetChildren() == 0,
+				"a camper came: the cash is no longer only the pads'"
+			)
 			return before, at.state:GetAttribute(kind.attribute), cash - at.state:GetAttribute("Cash")
 		end
 		local function buys(player: any)
