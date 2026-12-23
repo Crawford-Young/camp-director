@@ -1,10 +1,14 @@
 --!strict
 -- Terrain follows Gemini's reviewed layout dataset (valley_sites.json), embedded as literals (no JSON read: CI has no
 -- docs folder). Cross-site properties the dataset itself violates are not asserted: see the skip rules inline.
+local roblox = require("@lune/roblox")
+
 local Greybox = require("../src/shared/Greybox")
 local Harness = require("./harness")
 local Heightmap = require("../src/shared/Heightmap")
+local MissingRules = require("../src/shared/MissingRules")
 local Paths = require("../src/shared/Paths")
+local Routes = require("../src/shared/Routes")
 local Sites = require("../src/shared/Sites")
 
 local describe, it, expect = Harness.describe, Harness.it, Harness.expect
@@ -813,6 +817,267 @@ describe("Heightmap river as built", function()
 					end
 				end
 			end
+		end
+	end)
+end)
+
+-- The valley as TerrainBuilder writes it: Heightmap.columns' grid.
+describe("Heightmap terrain as built", function()
+	local G = Heightmap.GRID
+	local NX, NZ = 2 * Heightmap.X_HALF // G, (Heightmap.Z_MAX - Heightmap.Z_MIN) // G
+	local STEEP = 0.72 -- rise per run
+	local PASS = 168 -- the county road's way out, each side of x = 0
+	local built = Heightmap.columns()
+
+	local function centre(i: number, k: number): (number, number)
+		return -Heightmap.X_HALF + (i - 0.5) * G, Heightmap.Z_MIN + (k - 0.5) * G
+	end
+	-- The drawn ground: straight between column centres.
+	local function ground(x: number, z: number): number
+		local u, v = (x + Heightmap.X_HALF) / G + 0.5, (z - Heightmap.Z_MIN) / G + 0.5
+		local i, k = math.clamp(math.floor(u), 1, NX - 1), math.clamp(math.floor(v), 1, NZ - 1)
+		local fx, fz = u - i, v - k
+		return (1 - fx) * ((1 - fz) * built.heights[i][k] + fz * built.heights[i][k + 1])
+			+ fx * ((1 - fz) * built.heights[i + 1][k] + fz * built.heights[i + 1][k + 1])
+	end
+	local function steepness(i: number, k: number): number
+		local h = built.heights
+		return math.max(math.abs(h[i + 1][k] - h[i - 1][k]), math.abs(h[i][k + 1] - h[i][k - 1])) / (2 * G)
+	end
+
+	local flatById: { [string]: any } = {}
+	for _, site in Sites.flats() do
+		flatById[site.id] = site
+	end
+	local function onPad(x: number, z: number): boolean
+		for _, site in Sites.flats() do
+			local hx, hz = Sites.halves(site)
+			if math.abs(x - site.x) <= hx and math.abs(z - site.z) <= hz then
+				return true
+			end
+		end
+		for _, door in Paths.DOORS do
+			local site = flatById[door.id]
+			local hx, hz = Sites.halves(site)
+			local ax, az = door.approach.x - site.x, door.approach.z - site.z
+			local dx, dz = x - site.x, z - site.z
+			-- out: how far on the door's side; off: how far across its front
+			local out, off, reach, half
+			if math.abs(az) >= math.abs(ax) then
+				out, off, reach, half = dz * math.sign(az), dx, math.abs(az), hx
+			else
+				out, off, reach, half = dx * math.sign(ax), dz, math.abs(ax), hz
+			end
+			if out > 0 and out <= reach + 1 and math.abs(off) <= half then
+				return true
+			end
+		end
+		return false
+	end
+
+	it("writes every column's own ground and water", function()
+		expect(#built.heights).toBe(NX)
+		for i = 1, NX do
+			expect(#built.heights[i]).toBe(NZ)
+			for k = 1, NZ do
+				local column = Heightmap.column(centre(i, k))
+				expect(built.heights[i][k]).toBe(column.ground)
+				expect(built.waters[i][k]).toBe(column.water or false)
+			end
+		end
+	end)
+
+	it("bares steep ground's rock, but never a path's, a pad's, the river's, the creek's or a bed's", function()
+		local raster =
+			Paths.raster({ size = G, xHalf = Heightmap.X_HALF, zMin = Heightmap.Z_MIN, zMax = Heightmap.Z_MAX })
+		local bared = 0
+		for i = 1, NX do
+			for k = 1, NZ do
+				local x, z = centre(i, k)
+				local column = Heightmap.column(x, z)
+				local kind = if column.water then nil else raster[Paths.columnKey(i, k)]
+				local own = if kind then Paths.MATERIAL[kind] else column.bank or Heightmap.material(column.ground)
+				local kept = kind ~= nil
+					or column.water ~= nil
+					or column.bank ~= nil
+					or onPad(x, z)
+					or distLine(CREEK, x, z, false) < 9
+				local steep = i > 1 and i < NX and k > 1 and k < NZ and steepness(i, k) > STEEP
+				local got = built.topsoils[i][k]
+				if kept or not steep then
+					if got ~= own then
+						error(`{got} instead of {own} at ({x}, {z})`)
+					end
+				elseif got ~= "Rock" and got ~= "Slate" and got ~= "Snow" then
+					error(`{got} on the cliff at ({x}, {z})`)
+				elseif got ~= own then
+					bared += 1
+				end
+			end
+		end
+		expect(bared > 100).toBe(true)
+	end)
+
+	it("uses only materials that exist, each with a colour, and colours only what Terrain can", function()
+		-- What Terrain:SetMaterialColor takes: every terrain material but Air and Water.
+		local colourable = "Asphalt Basalt Brick Cobblestone Concrete CrackedLava Glacier Grass Ground Ice LeafyGrass "
+			.. "Limestone Mud Pavement Rock Salt Sand Sandstone Slate Snow WoodPlanks"
+		local allowed = {}
+		for _, name in string.split(colourable, " ") do
+			allowed[name] = true
+		end
+		for name, colour in Heightmap.PALETTE do
+			expect(allowed[name]).toBe(true)
+			expect((roblox.Enum :: any).Material[name].Name).toBe(name)
+			expect(#colour).toBe(3)
+			for _, part in colour do
+				expect(part >= 0 and part <= 255 and part % 1 == 0).toBe(true)
+			end
+		end
+		for _, row in built.topsoils do
+			for _, name in row do
+				if Heightmap.PALETTE[name] == nil then
+					error(`{name} has no colour`)
+				end
+			end
+		end
+	end)
+
+	it("tells a footpath from the grass and the bare rock beside it by lightness alone", function()
+		local function luminance(name: string): number
+			local out = 0
+			for i, weight in { 0.2126, 0.7152, 0.0722 } do
+				out += weight * (Heightmap.PALETTE[name][i] / 255) ^ 2.2
+			end
+			return out + 0.05
+		end
+		for _, beside in { "Grass", "LeafyGrass", "Rock" } do
+			local a, b = luminance(Paths.MATERIAL.path), luminance(beside)
+			expect(math.max(a, b) / math.min(a, b) >= 1.4).toBe(true)
+		end
+	end)
+
+	it("rings the valley with snow-capped mountains, open where the county road leaves", function()
+		local camp = 0 -- the highest ground inside the fence
+		for i = 1, NX do
+			for k = 1, NZ do
+				if inPoly(FENCE, centre(i, k)) then
+					camp = math.max(camp, built.heights[i][k])
+				end
+			end
+		end
+		local peaks = { 0, 0, 0 }
+		for i = 1, NX do
+			for k = 1, NZ do
+				local x, z = centre(i, k)
+				local h = built.heights[i][k]
+				if (i == 1 or i == NX or k == 1 or k == NZ) and (z < 200 or math.abs(x) > PASS) and h <= camp then
+					error(`the ring is only {h} high at ({x}, {z}), under the camp's {camp}`)
+				end
+				local side = if x < -200 then 1 elseif x > 200 then 2 elseif z < -320 then 3 else nil
+				if side and built.topsoils[i][k] == "Snow" then
+					peaks[side] += 1
+				end
+			end
+		end
+		for _, count in peaks do
+			expect(count > 50).toBe(true)
+		end
+		for z = 236, Heightmap.Z_MAX - 2, 4 do
+			for x = -12, 12, 4 do
+				if ground(x, z) > ground(0, z) + 6 then
+					error(`the road is {ground(x, z) - ground(0, z)} higher at ({x}, {z}) than in its middle`)
+				end
+			end
+		end
+	end)
+
+	it("keeps the ground at every landmark walkable", function()
+		for _, l in Sites.LANDMARKS do
+			for a = 0, 7 do
+				local x, z = l.x + 3 * math.cos(a * math.pi / 4), l.z + 3 * math.sin(a * math.pi / 4)
+				if math.abs(ground(x, z) - ground(l.x, l.z)) / 3 > 1.1 then
+					error(`{l.id} stands on a cliff`)
+				end
+			end
+		end
+	end)
+
+	it("keeps the walk out to every hideout off the mountains' slopes", function()
+		for _, id in Routes.STOP_IDS do
+			local start = Routes.stop(id)
+			for _, h in MissingRules.hideouts() do
+				local route = MissingRules.walkOut(start.x, start.z, h)
+				for n = 2, #route do
+					local a, b = route[n - 1], route[n]
+					local run = math.sqrt((b.x - a.x) ^ 2 + (b.z - a.z) ^ 2)
+					local steps = math.max(1, math.ceil(run / 0.5))
+					for s = 1, steps do
+						local x, z = a.x + (b.x - a.x) * s / steps, a.z + (b.z - a.z) * s / steps
+						if run > 0 and not inPoly(FENCE, x, z) then
+							local px, pz = a.x + (b.x - a.x) * (s - 1) / steps, a.z + (b.z - a.z) * (s - 1) / steps
+							local grade = math.abs(ground(x, z) - ground(px, pz)) / (run / steps)
+							if grade > 1.1 then
+								error(`{id} -> {h.x}, {h.z} climbs {grade} at ({x}, {z})`)
+							end
+						end
+					end
+				end
+			end
+		end
+	end)
+end)
+
+describe("Heightmap.edgeWalls", function()
+	local JUMP = 30 -- well over a jump, from the highest ground beside the wall
+	local walls = Heightmap.edgeWalls()
+
+	local function solid(x: number, y: number, z: number): boolean
+		for _, w in walls do
+			if math.abs(x - w.x) <= w.sx / 2 and math.abs(y - w.y) <= w.sy / 2 and math.abs(z - w.z) <= w.sz / 2 then
+				return true
+			end
+		end
+		return false
+	end
+
+	it("closes the terrain's whole edge, from under the ground to out of reach", function()
+		local function check(x: number, z: number, inX: number, inZ: number)
+			local top = Heightmap.height(x - inX * 6, z - inZ * 6) + JUMP
+			for y = -8, top, 2 do
+				if not solid(x, y, z) then
+					error(`a gap in the edge at ({x}, {y}, {z})`)
+				end
+			end
+		end
+		for x = -Heightmap.X_HALF, Heightmap.X_HALF, 2 do
+			check(x, Heightmap.Z_MIN + 2, 0, -1)
+			check(x, Heightmap.Z_MAX - 2, 0, 1)
+		end
+		for z = Heightmap.Z_MIN, Heightmap.Z_MAX, 2 do
+			check(-Heightmap.X_HALF + 2, z, -1, 0)
+			check(Heightmap.X_HALF - 2, z, 1, 0)
+		end
+	end)
+
+	it("stands clear of the camp, the waiting cars and the hideouts", function()
+		local function clear(what: string, x: number, z: number, reach: number)
+			for dx = -reach, reach, reach do
+				for dz = -reach, reach, reach do
+					if solid(x + dx, Heightmap.height(x, z) + 3, z + dz) then
+						error(`{what} is in the wall`)
+					end
+				end
+			end
+		end
+		for _, p in Sites.CAR_QUEUE do
+			clear("a car", p.x, p.z, 12)
+		end
+		for _, p in MissingRules.hideouts() do
+			clear("a hideout", p.x, p.z, 12)
+		end
+		for _, p in FENCE do
+			clear("the fence", p[1], p[2], 12)
 		end
 	end)
 end)

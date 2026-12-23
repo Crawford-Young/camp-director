@@ -1,16 +1,16 @@
 --!strict
 -- Builds the valley on Workspace.Terrain from Shared.Heightmap at server start: one smooth column per 4-stud
 -- voxel over x in [-X_HALF, X_HALF], z in [Z_MIN, Z_MAX] (the height band's material on top, rock below), with
--- the water Heightmap.column gives (the lake, the river's pools and the creek) filling each column's air up to its surface. The walkable
--- network is painted in: a dry column Paths.raster marks takes its kind's Paths.MATERIAL as topsoil. Written in
--- chunks with Terrain:WriteVoxelChannels (resolution 4, grid-aligned regions under 4,194,304 voxels).
+-- the water Heightmap.column gives (the lake, the river's pools and the creek) filling each column's air up to its
+-- surface. The walkable network and bare cliffs are painted into the topsoil (Heightmap.columns), in
+-- Heightmap.PALETTE's colours. Written in chunks with Terrain:WriteVoxelChannels (resolution 4, grid-aligned regions
+-- under 4,194,304 voxels). Invisible walls along the map's edge (Heightmap.edgeWalls) stop anyone walking off it.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Heightmap = require(Shared:WaitForChild("Heightmap") :: ModuleScript)
-local Paths = require(Shared:WaitForChild("Paths") :: ModuleScript)
 
 local TerrainBuilder = {}
 
@@ -39,12 +39,12 @@ end
 
 -- Writes the columns [i0 + 1, i0 + nx] x [k0 + 1, k0 + nz], from FLOOR up to the chunk's highest ground or water.
 -- heights[i][k] is the ground at a column's centre; waters[i][k] its water surface, or false when it is dry;
--- topsoils[i][k] its top TOPSOIL studs' material.
+-- topsoils[i][k] its top TOPSOIL studs' material name.
 local function writeChunk(
 	terrain: Terrain,
 	heights: { { number } },
 	waters: { { number | false } },
-	topsoils: { { Enum.Material } },
+	topsoils: { { string } },
 	i0: number,
 	k0: number,
 	nx: number,
@@ -76,7 +76,7 @@ local function writeChunk(
 				liquidY[k] = math.min(water, 1 - solid)
 				materialY[k] = if solid == 0
 					then Enum.Material.Air
-					elseif bottom + VOXEL > height - TOPSOIL then topsoilColumn[k0 + k]
+					elseif bottom + VOXEL > height - TOPSOIL then material(topsoilColumn[k0 + k])
 					else Enum.Material.Rock
 			end
 			materialX[j], solidX[j], liquidX[j] = materialY, solidY, liquidY
@@ -92,71 +92,46 @@ local function writeChunk(
 	})
 end
 
+local function buildEdge()
+	local old = Workspace:FindFirstChild("WorldEdge")
+	if old then
+		old:Destroy()
+	end
+	local folder = Instance.new("Folder")
+	folder.Name = "WorldEdge"
+	for _, w in Heightmap.edgeWalls() do
+		local part = Instance.new("Part")
+		part.Name = "EdgeWall"
+		part.Anchored = true
+		part.Transparency = 1
+		part.CanQuery = false
+		part.CanTouch = false
+		part.CastShadow = false
+		part.Size = Vector3.new(w.sx, w.sy, w.sz)
+		part.Position = Vector3.new(w.x, w.y, w.z)
+		part.Parent = folder
+	end
+	folder.Parent = Workspace
+end
+
 -- Clears the terrain and builds the whole valley. Yields briefly between chunk rows.
 function TerrainBuilder.build()
 	local started = os.clock()
 	local terrain = Workspace.Terrain
 	terrain:Clear()
-	-- Alpine mountain palette replacing Roblox's muddy defaults (rich pines/grass, earthy dirt, crisp granite, clear turquoise water).
-	terrain:SetMaterialColor(Enum.Material.Grass, Color3.fromRGB(92, 148, 66))
-	terrain:SetMaterialColor(Enum.Material.LeafyGrass, Color3.fromRGB(68, 114, 52))
-	terrain:SetMaterialColor(Enum.Material.Ground, Color3.fromRGB(142, 108, 72))
-	terrain:SetMaterialColor(Enum.Material.Sand, Color3.fromRGB(216, 194, 150))
-	terrain:SetMaterialColor(Enum.Material.Rock, Color3.fromRGB(118, 116, 112))
-	terrain:SetMaterialColor(Enum.Material.Slate, Color3.fromRGB(88, 92, 98))
-	terrain:SetMaterialColor(Enum.Material.Cobblestone, Color3.fromRGB(138, 130, 116))
-	terrain:SetMaterialColor(Enum.Material.Asphalt, Color3.fromRGB(68, 72, 78))
-	terrain:SetMaterialColor(Enum.Material.Snow, Color3.fromRGB(234, 240, 248))
+	for name, colour in Heightmap.PALETTE do
+		terrain:SetMaterialColor(material(name), Color3.fromRGB(colour[1], colour[2], colour[3]))
+	end
 	terrain.WaterColor = Color3.fromRGB(36, 132, 168)
 	terrain.WaterTransparency = 0.32
 	terrain.WaterWaveSize = 0.06
 	terrain.WaterWaveSpeed = 7
 	terrain.WaterReflectance = 0.55
+	buildEdge()
 
-	local columnsX = (2 * Heightmap.X_HALF) // VOXEL
-	local columnsZ = (Heightmap.Z_MAX - Heightmap.Z_MIN) // VOXEL
-	-- The painted network, by Paths.columnKey over these same columns.
-	local painted =
-		Paths.raster({ size = VOXEL, xHalf = Heightmap.X_HALF, zMin = Heightmap.Z_MIN, zMax = Heightmap.Z_MAX })
-	-- Ground height, water surface and topsoil at each column's centre, [x][z]: a wet column keeps its band.
-	local heights: { { number } } = table.create(columnsX)
-	local waters: { { number | false } } = table.create(columnsX)
-	local topsoils: { { Enum.Material } } = table.create(columnsX)
-	local isPainted: { { boolean } } = table.create(columnsX)
-	for i = 1, columnsX do
-		local x = -Heightmap.X_HALF + (i - 0.5) * VOXEL
-		local heightRow, waterRow, topsoilRow = table.create(columnsZ), table.create(columnsZ), table.create(columnsZ)
-		local paintedRow = table.create(columnsZ)
-		for k = 1, columnsZ do
-			local z = Heightmap.Z_MIN + (k - 0.5) * VOXEL
-			local column = Heightmap.column(x, z)
-			local height, water = column.ground, column.water
-			local kind = if water then nil else painted[Paths.columnKey(i, k)]
-			heightRow[k] = height
-			waterRow[k] = water or false
-			topsoilRow[k] = material(
-				if kind then Paths.MATERIAL[kind] elseif column.bank then column.bank else Heightmap.material(height)
-			)
-			paintedRow[k] = kind ~= nil
-		end
-		heights[i], waters[i], topsoils[i], isPainted[i] = heightRow, waterRow, topsoilRow, paintedRow
-	end
-
-	-- Paint steep mountain cliffs as exposed alpine granite instead of stretched green grass.
-	for i = 2, columnsX - 1 do
-		for k = 2, columnsZ - 1 do
-			if not isPainted[i][k] then
-				local h = heights[i][k]
-				if h <= 135 then
-					local sx = math.abs(heights[i + 1][k] - heights[i - 1][k]) / (2 * VOXEL)
-					local sz = math.abs(heights[i][k + 1] - heights[i][k - 1]) / (2 * VOXEL)
-					if math.max(sx, sz) > 0.72 then
-						topsoils[i][k] = if h > 80 then Enum.Material.Slate else Enum.Material.Rock
-					end
-				end
-			end
-		end
-	end
+	local columns = Heightmap.columns()
+	local heights, waters, topsoils = columns.heights, columns.waters, columns.topsoils
+	local columnsX, columnsZ = #heights, #heights[1]
 
 	for i0 = 0, columnsX - 1, CHUNK do
 		for k0 = 0, columnsZ - 1, CHUNK do
