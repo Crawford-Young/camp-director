@@ -72,6 +72,13 @@ local function setLit(on: boolean)
 	end
 end
 
+-- Studio only, the test panel's: moves the day on to the next bell, or to the start of the block called `block`.
+function DayClock.skip(block: string?)
+	if RunService:IsStudio() then
+		started -= CampDay.untilBlock(CampDay.DEFAULT, os.clock() - started, block)
+	end
+end
+
 -- Starts the clock. Studio only: workspace attribute DebugDaySeconds = n before Play starts it n seconds into the day
 -- (540 is sunset, 600 lights out; a day is 720).
 function DayClock.start()

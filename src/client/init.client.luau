@@ -8,6 +8,7 @@
 local MarketplaceService = game:GetService("MarketplaceService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
 local SoundService = game:GetService("SoundService")
 local Workspace = game:GetService("Workspace")
 
@@ -858,6 +859,11 @@ end
 task.delay(0, function()
 	local BlobClient = require(script:WaitForChild("BlobClient") :: ModuleScript)
 	BlobClient.start()
+	-- Studio only: what to judge by hand, and buttons that set it up.
+	if RunService:IsStudio() then
+		local TestPanel = require(script:WaitForChild("TestPanel") :: ModuleScript)
+		TestPanel.start(gui, { panel = panel, list = list, text = text, button = button })
+	end
 end)
 
 -- Main loop ----------------------------------------------------------------------------------

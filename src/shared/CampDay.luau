@@ -70,4 +70,22 @@ function CampDay.at(config: Config, seconds: number): Now
 	return { block = block, left = ends - into, clock = (from + hours * into / length) % 24, night = night }
 end
 
+-- Seconds from `seconds` after the first sunrise to the next bell, or to the next start of the block called `id`, which
+-- is a day away while that block has only begun.
+function CampDay.untilBlock(config: Config, seconds: number, id: string?): number
+	local left = CampDay.at(config, seconds).left
+	if not id then
+		return left
+	end
+	for _ = 1, #config.day + #config.night do
+		-- A little past the bell, so rounding can't leave it a moment before.
+		local block = CampDay.at(config, seconds + left + 0.001).block
+		if block.id == id then
+			return left
+		end
+		left += block.seconds
+	end
+	error(`no block of the day is called {id}`)
+end
+
 return table.freeze(CampDay)

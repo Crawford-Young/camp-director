@@ -86,6 +86,7 @@ local CLASS = {
 	LoadAsset = "InsertService",
 	PivotTo = "Model",
 	Play = "Sound",
+	RequestStreamAroundAsync = "Player",
 	ScaleTo = "Model",
 	SetAttribute = "Instance",
 	SetMaterialColor = "Terrain",
@@ -123,6 +124,7 @@ end
 function Roblox.new(seed: number, store: { [string]: any }?, swaps: { [string]: any }?): World
 	local world = {
 		now = 0,
+		studio = false, -- a live server, unless a spec says it is Studio
 		-- Script errors and warn() calls; what each player was told; who was kicked and why.
 		errors = {} :: { string },
 		warnings = {} :: { string },
@@ -410,7 +412,7 @@ function Roblox.new(seed: number, store: { [string]: any }?, swaps: { [string]: 
 	end
 
 	function METHODS:IsStudio(): boolean
-		return false
+		return world.studio
 	end
 	local ids = 0
 	function METHODS:GenerateGUID(): string
@@ -536,6 +538,7 @@ function Roblox.new(seed: number, store: { [string]: any }?, swaps: { [string]: 
 		end
 		return nil
 	end
+	function METHODS:RequestStreamAroundAsync() end
 	function METHODS:Kick(why: string)
 		world.kicked[self] = why
 	end
@@ -580,9 +583,12 @@ function Roblox.new(seed: number, store: { [string]: any }?, swaps: { [string]: 
 	function world.passPrompt(player: any, passId: any, purchased: any)
 		fire(game:GetService("MarketplaceService"), "PromptGamePassPurchaseFinished", player, passId, purchased)
 	end
-	-- What the client's HUD sends.
+	-- What a player's client sends on a remote, and what its HUD sends.
+	function world.send(remote: any, player: any, ...)
+		fire(remote, "OnServerEvent", player, ...)
+	end
 	function world.ask(player: any, ...)
-		fire(ReplicatedStorage.Remotes.Buy, "OnServerEvent", player, ...)
+		world.send(ReplicatedStorage.Remotes.Buy, player, ...)
 	end
 
 	for name in METHODS do
@@ -665,6 +671,11 @@ function Roblox.new(seed: number, store: { [string]: any }?, swaps: { [string]: 
 		if name ~= "init.server" then
 			create("ModuleScript", name, server)
 		end
+	end
+
+	-- One of the server's modules, as its other scripts have it.
+	function world.module(name: string): any
+		return environment.require(server[name])
 	end
 
 	function world.start()
