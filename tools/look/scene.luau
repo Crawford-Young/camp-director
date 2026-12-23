@@ -166,9 +166,16 @@ function Scene.capture(options: Options): any
 		end
 		return part.CFrame
 	end
+	local function bodyParts(rig: any): number
+		local count = 0
+		for _, d in rig:GetDescendants() do
+			count += if d:IsA("BasePart") then 1 else 0
+		end
+		return count
+	end
 	local function visit(thing: any, inRig: boolean)
 		if thing == ann.Character then
-			leave("the director's own character", 3)
+			leave("the director's own character", bodyParts(thing))
 			return
 		end
 		local humanoid = thing.ClassName == "Model" and thing:FindFirstChildWhichIsA("Humanoid")
@@ -187,11 +194,7 @@ function Scene.capture(options: Options): any
 				shirt = rgb(torso.Color),
 				skin = rgb(head.Color),
 			})
-			for _, d in thing:GetDescendants() do
-				if d:IsA("BasePart") then
-					leave("campers' and counselors' real bodies: a plain figure stands for each", 1)
-				end
-			end
+			leave("campers' and counselors' real bodies: a plain figure stands for each", bodyParts(thing))
 			inRig = true
 		end
 		if thing:IsA("BasePart") and thing.ClassName ~= "Terrain" and not inRig then
