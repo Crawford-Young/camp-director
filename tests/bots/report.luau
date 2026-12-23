@@ -330,19 +330,40 @@ function Report.player(name: string, columns: { Column }): string
 	return table.concat(out, "\n")
 end
 
--- A variant's hours against its player's on the same seeds.
+-- A variant's hours against its player's, on the seeds both have. A side that didn't finish only bounds the difference.
 function Report.against(name: string, runs: { Run }, base: string, baseRuns: { Run }): string
-	local same: { Run } = {}
-	for _, run in runs do
-		for _, other in baseRuns do
-			if other.seed == run.seed then
-				table.insert(same, other)
+	local function shared(from: { Run }, with: { Run }): { Run }
+		local out: { Run } = {}
+		for _, run in from do
+			for _, other in with do
+				if other.seed == run.seed then
+					table.insert(out, run)
+					break
+				end
 			end
 		end
+		return out
 	end
-	local text, mid = total(runs)
-	local _, was = total(same)
-	return string.format("%-26s %s; %s %.1f h, so %+.1f h", name, text, base, was, mid - was)
+	local ours, theirs = shared(runs, baseRuns), shared(baseRuns, runs)
+	if #ours == 0 then
+		return string.format("%-26s no seed in common with %s", name, base)
+	end
+	local text, mid = total(ours)
+	local _, was = total(theirs)
+	local oursDone, theirsDone = allFinished(ours), allFinished(theirs)
+	local difference = if oursDone
+		then string.format("so %s%+.1f h", if theirsDone then "" else "at most ", mid - was)
+		elseif theirsDone then string.format("so at least %+.1f h", mid - was)
+		else "difference unknown, neither finished"
+	return string.format(
+		"%-26s %s; %s %s%.1f h, %s",
+		name,
+		text,
+		base,
+		if theirsDone then "" else "at least ",
+		was,
+		difference
+	)
 end
 
 return table.freeze(Report)
