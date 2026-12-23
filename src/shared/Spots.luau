@@ -549,11 +549,10 @@ function Spots.doorway(id: string): Point?
 	return table.freeze({ x = x, z = z })
 end
 
--- The points a camper on the raised floor of site `id` at (x, z) walks back out through. On a waterfront deck they
--- or a toy's lane they follow from where it is alone, whatever it was walking to, and end at the landing or on shore;
--- in a walk-in shell they are
--- the via points of the spot it holds there, last first from the leg it stands by, or just the doorway when it holds
--- none. Empty where it walks straight off.
+-- The points a camper on the raised floor of site `id` at (x, z) walks back out through. On a waterfront deck or
+-- a toy's lane they follow from where it is alone, whatever it was walking to, and end at the landing or on shore; in a
+-- walk-in shell they are the via points of the spot it holds there, last first from the leg it stands by, or just the
+-- doorway when it holds none. Empty where it walks straight off.
 function Spots.wayOut(id: string, x: number, z: number, held: Spot?): { Point }
 	local site = byId[id]
 	if #ToyTrip.lane(id) > 0 then

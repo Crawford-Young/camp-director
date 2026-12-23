@@ -993,7 +993,8 @@ end
 
 -- Sends the camper where the block of the day has it go (Timetable.goal): from its bunk once it is up, from an
 -- activity when its time there is over, from anywhere at the bell. One already at or on its way to the place for the
--- whole block (breakfast, from wake-up on) carries on, and one queueing at a water toy that is to go there again stays.
+-- whole block (breakfast, from wake-up on) carries on, and one at a water toy's site that is to go there again stays,
+-- in the queue if it was.
 local function nextStop(camp: Camp, camper: Camper)
 	getUp(camper)
 	camper.bell = nil
@@ -1177,7 +1178,8 @@ local function standTo(walker: Walker, x: number, z: number, face: Point)
 	walkAlong(walker, { { x = here.X, z = here.Z }, { x = x, z = z } }, { [1] = level }, face)
 end
 
--- The fighters face each other across the centre, one shoved back each tick, the other the next.
+-- The fighters face each other across the centre, one shoved back each tick, the other the next. A shove that would put
+-- one off the deck they fight on leaves it where it is.
 local function shove(fight: Fight)
 	local pa, pb = fight.a.root.Position, fight.b.root.Position
 	local dx, dz = pb.X - pa.X, pb.Z - pa.Z
@@ -1189,12 +1191,20 @@ local function shove(fight: Fight)
 	fight.shoved = not fight.shoved
 	local reachA = if fight.shoved then SHOVE_REACH else FIGHT_GAP
 	local reachB = if fight.shoved then FIGHT_GAP else SHOVE_REACH
-	standTo(fight.a, fight.x - dx * reachA, fight.z - dz * reachA, { x = dx, z = dz })
-	standTo(fight.b, fight.x + dx * reachB, fight.z + dz * reachB, { x = -dx, z = -dz })
+	local deck = Spots.siteAt(fight.x, fight.z)
+	local function put(fighter: Camper, x: number, z: number, face: Point)
+		if deck and Spots.siteAt(x, z) ~= deck then
+			local at = fighter.root.Position
+			x, z = at.X, at.Z
+		end
+		standTo(fighter, x, z, face)
+	end
+	put(fight.a, fight.x - dx * reachA, fight.z - dz * reachA, { x = dx, z = dz })
+	put(fight.b, fight.x + dx * reachB, fight.z + dz * reachB, { x = -dx, z = -dz })
 end
 
 -- The fight's anchor at its centre: a "Fight!" sign readable from about 150 studs, a dust cloud, and the "Break up"
--- prompt any player with a role in the camp may use from within reach (checked here too, as in directorPrompt).
+-- prompt any player with a role in the camp may use from within reach (checked here too, as in crewPrompt).
 local function fightAnchor(camp: Camp, fight: Fight)
 	local anchor = fight.anchor
 	local sign = Instance.new("BillboardGui")

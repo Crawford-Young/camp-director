@@ -76,6 +76,22 @@ describe("ToyTrip.lane", function()
 		end
 	end)
 
+	it("goes to the shore clear of the dock's gangway", function()
+		for _, site in ACROSS do
+			local shore = ToyTrip.lane(site)[1]
+			local route = Routes.path(0, 0, shore.x, shore.z, site)
+			for _, p in along({ route[#route - 1], route[#route] }) do
+				local y = Heightmap.height(p.x, p.z)
+				for _, q in Waterfront.PARTS do
+					local inside = math.abs(p.x - q.cx) < q.sx / 2 and math.abs(p.z - q.cz) < q.sz / 2
+					if q.solid and inside and q.cy - q.sy / 2 < y + 5 and q.cy + q.sy / 2 > y + EPS then
+						error(`{site}: through {q.site} {q.name} at {p.x}, {p.z}`)
+					end
+				end
+			end
+		end
+	end)
+
 	it("swims in clear water: no solid part of any site within 1.5 of the line but the ladder it ends at", function()
 		local bad = {}
 		for _, site in ACROSS do
@@ -151,7 +167,11 @@ describe("ToyTrip.wayBack", function()
 			for i = 2, #lane do
 				local a, b = lane[i - 1], lane[i]
 				local back = ToyTrip.wayBack(site, (a.x + b.x) / 2, (a.z + b.z) / 2)
-				expect(#back >= i - 1).toBe(true) -- one more from the deck at its end: back to the ladder first
+				if i < #lane then
+					expect(#back).toBe(i - 1)
+				else -- one more from the deck at its end: back to the ladder first
+					expect(#back >= i - 1).toBe(true)
+				end
 				for k = 1, i - 1 do
 					expect(back[#back + 1 - k]).toEqual(lane[k])
 				end

@@ -50,7 +50,7 @@ end
 
 -- Shore, across the water, then the foot of the site's ladder and its deck (the slide: the creek mouth's far bank and
 -- round to the stair's foot landing). The lake lane keeps south of the dock's arms and north of its raft.
-local SHORE = { x = -50, z = -94 }
+local SHORE = { x = -42, z = -94 } -- in line with the trail by the dock's gangway, clear of the gangway
 local LANES: { [string]: { Point } } = {
 	high_dive = { SHORE, { x = -170, z = -94 }, { x = -170, z = -74.5 }, { x = -170, z = -70 } },
 	water_blob = { SHORE, { x = -140, z = -94 }, { x = -140, z = -75.5 }, { x = -140, z = -71.5 } },
