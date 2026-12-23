@@ -145,7 +145,8 @@ local TRAILS: { { pts: { { number } }, stairs: { number }?, width: number? } } =
 	},
 	{ pts = { { 68.5, -172 }, { 64, -176 } }, width = 9 },
 	{ pts = { { 72.5, -178 }, { 94, -178 } } },
-	-- staircase C: a flight up to its level pad, and from there one on to cabin 7 and (DOOR_FLIGHTS) one to cabin 8
+	-- staircase C: a flight up to just below its level pad, and from there one on to cabin 7 and
+	-- (DOOR_FLIGHTS) one to cabin 8
 	{
 		pts = { { 76, -178 }, { 76, -190 }, { 76, -209 }, { 80, -214 }, { 93, -215 }, { 97, -215 }, { 116, -214 } },
 		stairs = { 2, 6 },

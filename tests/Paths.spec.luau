@@ -123,6 +123,28 @@ describe("Paths: the road and the drop-off loop", function()
 		end
 	end)
 
+	it("keeps every trail and flight the full width but the few squeezed between walls and posts", function()
+		local narrow: { string } = {}
+		for _, s in Paths.SEGMENTS do
+			if (s.kind == "path" or s.kind == "stairs") and s.width < Scale.FOOTPATH_WIDTH then
+				table.insert(narrow, `{name(s)} {s.width}`)
+			end
+		end
+		table.sort(narrow)
+		expect(narrow).toEqual({
+			"path (-2, 17) to (0, -3) 8",
+			"path (44, 68) to (48, 68) 9",
+			"path (44, 93) to (62, 93) 8",
+			"path (56, -148) to (57, -153.5) 9",
+			"path (57, -153.5) to (64, -157) 9",
+			"path (64, -157) to (68.5, -162) 9",
+			"path (68.5, -162) to (68.5, -173.5) 9",
+			"path (68.5, -172) to (64, -176) 9",
+			"path (68.5, -173.5) to (72.5, -178) 9",
+			"stairs (112, 55) to (144, 57) 8",
+		})
+	end)
+
 	it("builds exactly the authored network: BUILT is SEGMENTS", function()
 		expect(Paths.BUILT).toBe(Paths.SEGMENTS)
 	end)
