@@ -193,6 +193,8 @@ roster.Position = UDim2.new(1, -12, 0, 12)
 roster.Size = UDim2.fromOffset(240, 300)
 -- The list folds down to its title, so it needn't cover what stands behind it, and is only as tall as its rows.
 local ROSTER_TITLE, ROSTER_ROW, ROSTER_MAX, ROSTER_PAD = 36, 20, 300, 10
+-- Kept free under the list on a short screen: the Sound button's row, its gap to the screen's edge and one above it.
+local ROSTER_CLEAR = 52
 local rosterOpen = true
 local rows = Instance.new("ScrollingFrame")
 local rosterTitle = Instance.new("TextButton")
@@ -209,11 +211,15 @@ local function fitRoster(count: number)
 	rosterTitle.Text = if rosterOpen then "Campers  –" else "Campers  +"
 	rows.Visible = open
 	local listed = if open then count * (ROSTER_ROW + 2) else 0
-	roster.Size = UDim2.fromOffset(240, math.min(ROSTER_MAX, 2 * ROSTER_PAD + ROSTER_TITLE + listed))
+	local room = math.min(ROSTER_MAX, gui.AbsoluteSize.Y - roster.Position.Y.Offset - ROSTER_CLEAR)
+	roster.Size = UDim2.fromOffset(240, math.min(room, 2 * ROSTER_PAD + ROSTER_TITLE + listed))
 end
 local rosterCount = 0
 rosterTitle.Activated:Connect(function()
 	rosterOpen = not rosterOpen
+	fitRoster(rosterCount)
+end)
+gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
 	fitRoster(rosterCount)
 end)
 rows.Position = UDim2.fromOffset(0, ROSTER_TITLE)

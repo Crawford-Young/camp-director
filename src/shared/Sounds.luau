@@ -3,7 +3,7 @@
 -- activities campers are at. Each comes from its place in the world and fades with distance. A site has one sound
 -- however many campers are there, louder and more often for a crowd up to a limit, so a full camp never stacks into
 -- noise.
--- Pure: src/server/Audio.luau plays it.
+-- Pure: src/server/Audio.luau plays it, and src/client/BlobClient.luau the splash of a player off the blob.
 
 local Decor = require("./Decor")
 local Sites = require("./Sites")
