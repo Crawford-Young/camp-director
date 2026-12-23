@@ -22,3 +22,6 @@ ServerPackages/
 # OS
 .DS_Store
 Thumbs.db
+
+# tools/look
+node_modules/
