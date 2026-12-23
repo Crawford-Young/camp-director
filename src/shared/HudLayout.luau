@@ -20,9 +20,9 @@ local JUMP_CLEAR = 8
 local SHOP_WIDTH, SHOP_HEIGHT = 300, 380
 -- The open shop's bottom edge, above the Shop button.
 local SHOP_RISE = 64
-local SOUND_WIDTH = 110
+local SOUND_WIDTH, SOUND_LEAST = 110, 80 -- the least its words fit in
 local PANEL_WIDTH, PANEL_FOLDED = 300, 48 -- folded: high enough for the title alone
--- The least height the test panel is any use at.
+-- With less than this under the camper list, the test panel has more room at the top.
 local PANEL_LEAST = 200
 
 local function rect(x: number, y: number, width: number, height: number): Rect
@@ -64,11 +64,12 @@ function HudLayout.shopToggle(width: number, height: number): Rect
 end
 
 -- Beside the Shop button: the left column can be as tall as a phone, and the bottom corners are for the thumbs.
--- Narrower where the jump button is close, on the smallest phones.
+-- Narrower where the jump button is close, on the smallest phones. Upright, a phone has no room beside it at all, and
+-- the button keeps its width there.
 function HudLayout.sound(width: number, height: number, touch: boolean): Rect
 	local x = width // 2 + 88
 	local wide = if touch then HudLayout.jumpButton(width, height).x - JUMP_CLEAR - x else SOUND_WIDTH
-	return rect(x, height - EDGE - 32, math.min(SOUND_WIDTH, wide), 32)
+	return rect(x, height - EDGE - 32, if wide < SOUND_LEAST then SOUND_WIDTH else math.min(SOUND_WIDTH, wide), 32)
 end
 
 -- Whether the test panel (Studio only) fits in the corner under the camper list at its longest.
