@@ -11,12 +11,27 @@ local RunService = game:GetService("RunService")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local BlobPhysics = require(Shared:WaitForChild("BlobPhysics") :: ModuleScript)
 local Heightmap = require(Shared:WaitForChild("Heightmap") :: ModuleScript)
+local Sounds = require(Shared:WaitForChild("Sounds") :: ModuleScript)
+
+local LANDED_Y = Heightmap.LAKE_WATER_Y + BlobPhysics.WADE
 
 local BlobClient = {}
 
 local started = false
 local flightToken = 0
 local flightConn: RBXScriptConnection? = nil
+
+-- The rider's own splash. Only they hear it: the server doesn't see where a flight ends.
+local function splash(root: BasePart)
+	local sound = Instance.new("Sound")
+	sound.SoundId = Sounds.SPLASH.id
+	sound.Volume = Sounds.SPLASH.volume
+	sound.Parent = root
+	sound.Ended:Once(function()
+		sound:Destroy()
+	end)
+	sound:Play()
+end
 
 function BlobClient.start()
 	if started then
@@ -63,7 +78,7 @@ function BlobClient.start()
 				local deadOrGone = character.Parent == nil or humanoid.Health <= 0
 				local landed = elapsed >= 0.25
 					and (
-						hrp.Position.Y <= Heightmap.LAKE_WATER_Y + 2.5
+						hrp.Position.Y <= LANDED_Y
 						or humanoid:GetState() == Enum.HumanoidStateType.Swimming
 						or elapsed >= 2.2
 					)
@@ -74,10 +89,15 @@ function BlobClient.start()
 					end
 					if hrp.Parent then
 						hrp.AssemblyAngularVelocity = Vector3.zero
+						-- A flight also ends when it takes too long or comes down on land.
+						local at = hrp.Position
+						if not deadOrGone and BlobPhysics.inWater(at.X, at.Y, at.Z) then
+							splash(hrp)
+						end
 					end
 					if humanoid.Parent then
 						humanoid.PlatformStand = false
-						if not deadOrGone and hrp.Position.Y > Heightmap.LAKE_WATER_Y + 2.5 then
+						if not deadOrGone and hrp.Position.Y > LANDED_Y then
 							humanoid:ChangeState(Enum.HumanoidStateType.GettingUp)
 						end
 					end

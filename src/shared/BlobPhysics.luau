@@ -32,6 +32,7 @@ BlobPhysics.GRAVITY = 196.2
 BlobPhysics.MIN_DROP = 9
 BlobPhysics.FALL_SECONDS = 0.5 -- a fall off the platform takes 0.33, off the top of a jump there 0.42
 BlobPhysics.STAND = 3 -- a standing character's root over its feet
+BlobPhysics.WADE = 2.5 -- a root this far over the water, or less, has its feet in it
 BlobPhysics.TOUCH = 5 -- a root this far or less over the top has landed (or is about to)
 -- Impact speeds the launch power runs between, 0 to 1. Stepping off the LaunchPlatform is about 64.
 BlobPhysics.MIN_IMPACT_SPEED = 22
@@ -175,6 +176,13 @@ function BlobPhysics.launchVelocity(
 		vy = vy,
 		vz = (targetZ - riderZ) / airtime,
 	}, airtime
+end
+
+-- Whether a launched rider whose root is at (x, y, z) has come down in water, up to their knees or deeper. Someone on
+-- a deck, on the blob or on low dry ground has not.
+function BlobPhysics.inWater(x: number, y: number, z: number): boolean
+	local water = Heightmap.water(x, z)
+	return water ~= nil and y <= water + BlobPhysics.WADE
 end
 
 -- Upward rebound velocity for the player who jumped onto the north impact zone.
