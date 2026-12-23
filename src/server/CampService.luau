@@ -413,7 +413,8 @@ local GREEN: Site = (function()
 end)()
 -- Arrivals stop on main street at the green's north edge.
 local ARRIVE_AT: Point = { x = GREEN.x + 3, z = GREEN.z + 12 }
--- Where straying campers head, worked out here (about 0.3 s) so that the first one to stray doesn't stall the server.
+-- Where straying campers head, worked out here (1 to 2 s, after about 1 s to place the trees) so that the first one to
+-- stray doesn't stall the server.
 local HIDEOUTS = HidingSpots.spots()
 assert(#HIDEOUTS > 0, "nowhere outside the fence for a camper to hide")
 
