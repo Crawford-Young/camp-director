@@ -478,7 +478,9 @@ function Roblox.new(seed: number, store: { [string]: any }?): World
 		root.Size = lune.Vector3.new(2, 2, 1) * scale
 		create("Part", "Head", model)
 		create("Part", "UpperTorso", model)
-		create("Humanoid", "Humanoid", model).HipHeight = 2 * scale
+		local humanoid = create("Humanoid", "Humanoid", model)
+		humanoid.HipHeight = 2 * scale
+		humanoid.Health = 100
 		model.PrimaryPart = root
 		return model
 	end
