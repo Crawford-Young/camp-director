@@ -1,7 +1,8 @@
 --!strict
 -- Where a missing camper hides (camp-director#7): spots in the hills outside the fence that a player can walk to from
 -- the camp centre, and that the ground or a tree hides from a player standing there. Pure; worked out from Heightmap
--- and Scatter once, on first use. Rocks and buildings are not counted as cover.
+-- and Scatter once, on first use. Every tree and rock Scenery stands is in the way; of those only the trees count as
+-- cover, and no building does.
 
 local Heightmap = require("./Heightmap")
 local MissingRules = require("./MissingRules")
@@ -16,28 +17,28 @@ export type Config = {
 	eyeHeight: number, -- the player's eyes above the ground at the camp centre
 	camperHeight: number, -- a little over the tallest camper (0.82 of a 5.5 player, Looks)
 	camperWidth: number, -- shoulder to shoulder
-	treeHeight: number, -- a tree at scale 1, taken as a cone standing on the ground
-	treeWidth: number, -- that cone across its base
+	treeHeight: number, -- how much of a tree's height counts as cover: a cone standing at its foot
+	treeWidth: number, -- how much of its width that cone has across its base
 	grade: number, -- the steepest rise per run on the walk there, and round the spot
 	edge: number, -- studs in from the terrain's edges
-	clear: number, -- studs from a spot to the middle of any tree or rock
+	clear: number, -- studs of room: from a spot to any branch or rock, from the walk there to any trunk or rock
 	spacing: number, -- studs between two spots
 	count: number, -- the most spots to pick
 }
 
 local HidingSpots = {}
 
--- WorldArt does not say how big the tree meshes are, so the tree here is a guess on the small side: too small only
--- means fewer spots, too big would call a camper in plain view hidden.
+-- A tree's cover is less than its mesh, whose edge has gaps and which leans: too small only means fewer spots, too big
+-- would call a camper in plain view hidden.
 HidingSpots.DEFAULT = table.freeze({
 	eyeHeight = 5,
 	camperHeight = 5,
 	camperWidth = 3,
-	treeHeight = 8,
-	treeWidth = 5,
+	treeHeight = 0.9,
+	treeWidth = 0.8,
 	grade = Scale.WALK_GRADE_MAX,
 	edge = 40,
-	clear = 6,
+	clear = 1.5, -- half a camper; a player's body is narrower, 2 wide
 	spacing = 60,
 	count = 10,
 }) :: Config
@@ -75,15 +76,6 @@ local function groundAt(x: number, z: number): number
 	return near * (1 - fz) + far * fz
 end
 
-local cachedScatter: { Scatter.Point }? = nil
--- The only placed trees this module knows are those of Scatter.points. Trees that Scenery places from any other list
--- have to be added here, with a `clear` as wide as their solid boxes, or a spot can end up inside one.
-local function scattered(): { Scatter.Point }
-	local points = cachedScatter or Scatter.points(Heightmap.SEED, Scatter.COUNT)
-	cachedScatter = points
-	return points
-end
-
 local SIGHT_STEP = GRID / 2 -- studs between ground samples along a sight line
 
 -- Whether the ground or a tree stands on the line from the player's eyes to the point `y` high over (x, z).
@@ -102,10 +94,10 @@ local function blocked(config: Config, x: number, y: number, z: number, trees: {
 			local tx, tz = tree.x - CENTRE.x, tree.z - CENTRE.z
 			local t = (tx * dx + tz * dz) / (length * length)
 			local aside = math.abs(tx * dz - tz * dx) / length
-			local radius = config.treeWidth / 2 * tree.scale
+			local radius = config.treeWidth * tree.reach
 			if t > 0 and t < 1 and aside < radius then
-				local up = eye + dy * t - groundAt(tree.x, tree.z)
-				if up > 0 and aside < radius * (1 - up / (config.treeHeight * tree.scale)) then
+				local up = eye + dy * t - tree.y
+				if up > 0 and aside < radius * (1 - up / (config.treeHeight * tree.height)) then
 					return true
 				end
 			end
@@ -117,7 +109,7 @@ end
 -- Whether a camper at `spot` is wholly out of sight of a player standing at the camp centre. `trees` are the ones that
 -- can cover them (rocks in the list are ignored), by default those Scenery places.
 function HidingSpots.hidden(config: Config, spot: Point, trees: { Scatter.Point }?): boolean
-	local cover = trees or scattered()
+	local cover = trees or Scatter.placed()
 	local dx, dz = spot.x - CENTRE.x, spot.z - CENTRE.z
 	local length = math.sqrt(dx * dx + dz * dz)
 	if length == 0 then
@@ -140,12 +132,29 @@ local function dry(x: number, z: number): boolean
 	return Heightmap.water(x, z) == nil
 end
 
+-- The trunks and rocks near enough each column to be in the way of a step from it.
+local function solids(config: Config): { [number]: { Scatter.Point } }
+	local out: { [number]: { Scatter.Point } } = {}
+	for _, p in Scatter.placed() do
+		local near = p.solid + config.clear + GRID
+		for ix = math.max(math.ceil((p.x - near - X0) / GRID), 0), math.min((p.x + near - X0) // GRID, NX - 1) do
+			for iz = math.max(math.ceil((p.z - near - Z0) / GRID), 0), math.min((p.z + near - Z0) // GRID, NZ - 1) do
+				local list = out[iz * NX + ix] or {}
+				table.insert(list, p)
+				out[iz * NX + ix] = list
+			end
+		end
+	end
+	return out
+end
+
 -- Every column a player can walk to from the camp centre, each with the column before it on the way, and the columns
 -- in the order reached. Steps go along the grid, where the ground between two columns is one straight slope.
 local function walk(config: Config): ({ [number]: number }, { number })
 	local start = (CENTRE.z - Heightmap.Z_MIN) // GRID * NX + (CENTRE.x + Heightmap.X_HALF) // GRID
 	local from: { [number]: number } = { [start] = start }
 	local reached = { start }
+	local solid = solids(config)
 	local function try(column: number, dx: number, dz: number)
 		local ix, iz = column % NX + dx, column // NX + dz
 		local to = iz * NX + ix
@@ -156,6 +165,12 @@ local function walk(config: Config): ({ [number]: number }, { number })
 			return
 		end
 		local x, z = columnPoint(column)
+		local a, b = { x = x, z = z }, { x = x + dx * GRID, z = z + dz * GRID }
+		for _, p in solid[column] or {} do
+			if Paths.pointToSegment(p.x, p.z, a, b) < p.solid + config.clear then
+				return
+			end
+		end
 		for k = 1, GRID do
 			if not dry(x + dx * k, z + dz * k) then
 				return
@@ -177,13 +192,13 @@ local function walk(config: Config): ({ [number]: number }, { number })
 	return from, reached
 end
 
--- Dry and level enough a stride (4 studs) every way, off the road and the trails, and clear of trees and rocks.
+-- Dry and level enough a stride (4 studs) every way, off the road and the trails, and out of the trees and rocks.
 local function standable(config: Config, x: number, z: number): boolean
 	if Paths.surface(x, z) ~= nil then
 		return false
 	end
-	for _, p in scattered() do
-		if (p.x - x) ^ 2 + (p.z - z) ^ 2 < config.clear ^ 2 then
+	for _, p in Scatter.placed() do
+		if (p.x - x) ^ 2 + (p.z - z) ^ 2 < (p.reach + config.clear) ^ 2 then
 			return false
 		end
 	end

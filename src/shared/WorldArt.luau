@@ -6,7 +6,8 @@ local WorldArt = {}
 
 WorldArt.STYLE_PROMPT = "stylized low-poly, chunky shapes, warm hand-painted colors"
 
--- Published asset ids generate_mesh returned in Studio, in SUBJECTS order.
+-- Published asset ids generate_mesh returned in Studio, in SUBJECTS order: what stands in for NATURE's meshes when
+-- one fails to load.
 WorldArt.TREES = { 101410743514521, 97850050523292 } :: { number }
 WorldArt.ROCKS = { 120716859829374 } :: { number }
 -- Furniture meshes, each a Model holding one MeshPart (Shared.Furniture lays them out, CampBuilder's Furnishings
@@ -57,30 +58,22 @@ WorldArt.WATERFRONT = table.freeze({
 -- The weathered granite boulder on the river's banks: Shared.Scatter sizes and places each one.
 WorldArt.RIVER_BOULDER = mesh(100502202418284, 138740782731265, 4.39, 4.0, 4.31, 1.0)
 
--- Realistic Pacific Northwest nature meshes (loaded once per meshId via CreateMeshPartAsync in Scenery).
-export type NatureArt = {
-	meshId: number,
-	textureId: number,
-	size: { x: number, y: number, z: number },
-	scale: number,
-}
-local function nature(meshId: number, textureId: number, x: number, y: number, z: number, scale: number): NatureArt
-	return table.freeze({
-		meshId = meshId,
-		textureId = textureId,
-		size = table.freeze({ x = x, y = y, z = z }),
-		scale = scale,
-	})
-end
+-- The scattered evergreens and boulders (Shared.Scatter sizes and places them, Scenery stands them); the boulder is
+-- the river's.
+local boulder = WorldArt.RIVER_BOULDER
 WorldArt.NATURE = table.freeze({
 	trees = table.freeze({
-		nature(128566849381780, 77884404002020, 14.0, 23.96, 13.88, 1.15), -- Douglas fir (~27.5 tall)
-		nature(71887350054898, 88087318742740, 11.58, 13.91, 12.0, 1.5), -- Mountain spruce (~21 tall)
+		mesh(128566849381780, 77884404002020, 14.0, 23.96, 13.88, 1.15), -- Douglas fir, 27.6 tall
+		mesh(71887350054898, 88087318742740, 11.58, 13.91, 12.0, 1.5), -- mountain spruce, 20.9 tall
 	}),
 	rocks = table.freeze({
-		nature(100502202418284, 138740782731265, 4.39, 4.0, 4.31, 1.4), -- Weathered granite boulder
+		mesh(boulder.meshId, boulder.textureId, boulder.size.x, boulder.size.y, boulder.size.z, 1.4),
 	}),
-})
+}) :: { trees: { MeshArt }, rocks: { MeshArt } }
+
+-- The only solid part of a tree: a post up its middle, its radius a share of the tree's width and its height of the
+-- tree's height, too tall to jump onto.
+WorldArt.TRUNK = table.freeze({ radius = 0.06, height = 0.6 })
 
 WorldArt.SUBJECTS = {
 	trees = {
