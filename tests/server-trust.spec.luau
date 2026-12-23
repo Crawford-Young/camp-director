@@ -502,8 +502,7 @@ describe("a save another server has had since", function()
 		at.world.store[key] = save
 		return at, save
 	end
-	local function keeps(lock: any)
-		local at, save = elsewhere(lock)
+	local function buy(at: any): string
 		local decision
 		coroutine.wrap(function()
 			decision = at.world.game:GetService("MarketplaceService").ProcessReceipt({
@@ -512,21 +511,68 @@ describe("a save another server has had since", function()
 				PlayerId = ANN,
 			})
 		end)()
-		at.run(65) -- past an autosave
-		expect(tostring(decision)).toBe("Enum.ProductPurchaseDecision.NotProcessedYet") -- Roblox asks again
+		at.run(1)
+		return tostring(decision)
+	end
+	-- `meanwhile` is what makes this server write its own copy.
+	local function keeps(lock: any, meanwhile: (any) -> ())
+		local at, save = elsewhere(lock)
+		meanwhile(at)
 		expect(at.world.store[key]).toEqual(save)
 		expect(at.ann:GetAttribute("Saving")).toBe(false)
+		expect(#at.world.warnings).toBe(1)
 		at.world.leave(at.ann)
 		at.run(2)
 		expect(at.world.store[key]).toEqual(save)
 		expect(at.world.errors).toEqual({})
 	end
 
-	it("is left alone while that server holds it", function()
-		keeps({ jobId = "another server", time = os.time() })
-	end)
+	for held, lock in { ["holds it"] = { jobId = "another server", time = os.time() }, ["has let go of it"] = false } do
+		describe(`while that server {held}`, function()
+			it("is left alone when the player buys here, and Roblox is told to ask again", function()
+				keeps(lock or nil, function(at)
+					expect(buy(at)).toBe("Enum.ProductPurchaseDecision.NotProcessedYet")
+				end)
+			end)
 
-	it("is left alone once that server has let go of it", function()
-		keeps(nil)
+			it("is left alone by an autosave", function()
+				keeps(lock or nil, function(at)
+					at.run(65)
+				end)
+			end)
+
+			it("is left alone when the player leaves here", function()
+				keeps(lock or nil, function(at)
+					at.world.leave(at.ann)
+					at.run(2)
+				end)
+			end)
+		end)
+	end
+
+	it("isn't promised to the staff member who runs the camp next", function()
+		local at = open()
+		at.world.store[`player_{BEN}`].lock = nil
+		at.run(65)
+		expect(at.ben:GetAttribute("Saving")).toBe(false)
+		at.world.leave(at.ann)
+		at.run(2)
+		local told = table.concat(at.world.told[at.ben], "\n")
+		expect(string.find(told, "a new one that won't be saved", 1, true) ~= nil).toBe(true)
+	end)
+end)
+
+describe("a last save that lands while Roblox answers with an error", function()
+	it("is kept, unlocked, with no warning that it was lost", function()
+		local at = open()
+		at.world.savesUnheard = 1
+		at.world.leave(at.ann)
+		at.run(5)
+		local save = at.world.store[`player_{ANN}`]
+		expect(at.world.savesUnheard).toBe(0)
+		expect(save.lock).toBe(nil)
+		expect(save.cash > RICH / 2).toBe(true)
+		expect(at.world.warnings).toEqual({})
+		expect(at.world.errors).toEqual({})
 	end)
 end)

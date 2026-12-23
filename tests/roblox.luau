@@ -128,6 +128,7 @@ function Roblox.new(seed: number, store: { [string]: any }?, swaps: { [string]: 
 		-- Script errors and warn() calls; what each player was told; who was kicked and why.
 		errors = {} :: { string },
 		warnings = {} :: { string },
+		savesUnheard = 0, -- how many of the next saves land and still answer with an error, as Roblox's sometimes do
 		told = {} :: { [any]: { string } },
 		launched = {} :: { { player: any, action: string, velocity: any } }, -- by the water blob (Remotes.BlobLaunch)
 		kicked = {} :: { [any]: string },
@@ -467,6 +468,10 @@ function Roblox.new(seed: number, store: { [string]: any }?, swaps: { [string]: 
 			assert(coroutine.status(thread) == "dead", "an UpdateAsync callback yielded")
 			if new ~= nil then
 				world.store[key] = saved(new)
+				if world.savesUnheard > 0 then
+					world.savesUnheard -= 1
+					error("the save landed, but its answer was lost")
+				end
 			end
 			return new
 		end
