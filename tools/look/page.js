@@ -510,6 +510,7 @@ function settle() {
 	for (const mesh of now.meshes.unseen) mesh.visible = $("unseen").checked;
 	now.signs.visible = $("labels").checked;
 }
+// Gives where the camera was and which way it looked, as drawn.
 function draw() {
 	settle();
 	const eye = camera.position;
@@ -532,6 +533,7 @@ function draw() {
 		lamp.color.copy(color(l.color));
 	});
 	renderer.render(now.scene, camera);
+	return { from: camera.position.toArray(), along: camera.getWorldDirection(near).toArray() };
 }
 
 const round = (v) => v.map((n) => Math.round(n * 10) / 10).join(",");
@@ -684,9 +686,9 @@ window.look = {
 		show(id);
 		if (to) look(from, to, title);
 		else go(from);
-		draw();
+		const drawn = draw();
 		stamp();
-		return { from: camera.position.toArray(), along: camera.getWorldDirection(near).toArray() };
+		return drawn;
 	},
 	set(id, on) {
 		$(id).checked = on;

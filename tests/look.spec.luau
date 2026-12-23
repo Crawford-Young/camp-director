@@ -63,6 +63,100 @@ local function column(x: number, z: number): (number, number)
 	return i * ground.nz + k + 1, k
 end
 
+-- The server's own things, beside what was read out of them. Both run through the world in the same order.
+describe("everything tools/look reads out of the server", function()
+	local bodies, blocks, boards, signs = {}, {}, {}, {}
+	local function visit(thing: any, inBody: boolean)
+		if thing.Name == "Ann" then
+			return -- the director, whom nobody draws
+		elseif thing:FindFirstChildWhichIsA("Humanoid") then
+			table.insert(bodies, thing)
+			inBody = true
+		elseif thing:IsA("BasePart") and thing.ClassName ~= "Terrain" and not inBody then
+			table.insert(blocks, thing)
+		elseif thing:IsA("LayerCollector") and thing.Enabled and thing:FindFirstChildWhichIsA("TextLabel") then
+			table.insert(if thing.ClassName == "SurfaceGui" then signs else boards, thing)
+		end
+		for _, child in thing:GetChildren() do
+			visit(child, inBody)
+		end
+	end
+	visit(shown.world.workspace, false)
+	local function same(name: string, read: any, own: { any })
+		expect(`{name}: {table.concat(read, " ")}`).toBe(`{name}: {table.concat(own, " ")}`)
+	end
+	local function rgb(c: any): { number }
+		return { math.round(c.R * 255), math.round(c.G * 255), math.round(c.B * 255) }
+	end
+
+	it("has every part's place, turn, size, colour and see-through", function()
+		expect(#shown.parts).toBe(#blocks)
+		local carried = 0
+		for i, p in shown.parts do
+			local own = blocks[i]
+			same(own.Name, { p.class, p.transparency }, { own.ClassName, own.Transparency })
+			same(own.Name, p.size, { own.Size.X, own.Size.Y, own.Size.Z })
+			same(own.Name, p.color, rgb(own.Color))
+			-- A car's parts ride on welds: the wheels' own test holds those.
+			if shown.world.drawing.welds[own] and not own.Anchored then
+				expect(own.Parent.Name).toBe("Car")
+				carried += 1
+			else
+				same(own.Name, p.cframe, { own.CFrame:GetComponents() })
+			end
+		end
+		expect(carried < #blocks / 10).toBe(true)
+	end)
+
+	it("has every camper's and counselor's place and colours", function()
+		expect(#shown.figures > 0).toBe(true)
+		expect(#shown.figures).toBe(#bodies)
+		for i, f in shown.figures do
+			local own = bodies[i]
+			same(own.Name, { f.name }, { own.Name })
+			same(own.Name, f.cframe, { own.PrimaryPart.CFrame:GetComponents() })
+			same(own.Name, f.shirt, rgb(own.UpperTorso.Color))
+			same(own.Name, f.skin, rgb(own.Head.Color))
+		end
+	end)
+
+	it("has every label's words, colour, size and range", function()
+		expect(#shown.billboards).toBe(#boards)
+		expect(#shown.surfaces).toBe(#signs)
+		local function words(read: any, own: any)
+			local label = own:FindFirstChildWhichIsA("TextLabel")
+			same(label.Text, { read.text, tostring(read.wrapped) }, { label.Text, tostring(label.TextWrapped) })
+			same(label.Text, read.color, rgb(label.TextColor3))
+			same(label.Text, { read.range }, { if own.MaxDistance == math.huge then 1e9 else own.MaxDistance })
+		end
+		for i, b in shown.billboards do
+			local own = boards[i]
+			words(b, own)
+			local size, offset = own.Size, own.StudsOffset
+			same(b.text, b.size, { size.X.Scale, size.X.Offset, size.Y.Scale, size.Y.Offset })
+			same(b.text, b.offset, { offset.X, offset.Y, offset.Z })
+			expect(b.onTop).toBe(own.AlwaysOnTop)
+		end
+		for i, s in shown.surfaces do
+			local own = signs[i]
+			words(s, own)
+			same(s.text, { s.face, s.pixelsPerStud, s.lightInfluence }, {
+				own.Face.Name,
+				own.PixelsPerStud,
+				own.LightInfluence,
+			})
+			same(s.text, s.cframe, { own.Parent.CFrame:GetComponents() })
+			same(s.text, s.size, { own.Parent.Size.X, own.Parent.Size.Y, own.Parent.Size.Z })
+		end
+	end)
+
+	it("has the water's colour", function()
+		local sea = shown.world.workspace.Terrain
+		same("water", shown.terrain.waterColor, rgb(sea.WaterColor))
+		expect(shown.terrain.waterTransparency).toBe(sea.WaterTransparency)
+	end)
+end)
+
 describe("the ground tools/look draws", function()
 	it("is what the server wrote: Heightmap's at every column but the ones it cut into", function()
 		expect(ground.nx * ground.nz).toBe(#ground.ground)
