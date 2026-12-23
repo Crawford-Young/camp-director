@@ -37,6 +37,7 @@ local Looks = require(Shared:WaitForChild("Looks") :: ModuleScript)
 local Team = require(Shared:WaitForChild("Team") :: ModuleScript)
 local Timetable = require(Shared:WaitForChild("Timetable") :: ModuleScript)
 local ToyMotion = require(Shared:WaitForChild("ToyMotion") :: ModuleScript)
+local TestChecks = require(Shared:WaitForChild("TestChecks") :: ModuleScript)
 local ToyTrip = require(Shared:WaitForChild("ToyTrip") :: ModuleScript)
 local Treads = require(Shared:WaitForChild("Treads") :: ModuleScript)
 
@@ -51,6 +52,8 @@ local config = Economy.DEFAULT
 local passAttributes = Products.passAttributes :: { [string]: string }
 
 local TICK = 0.5
+-- The test panel's: seconds between the campers that fill a camp, and how far in front of the player a fight starts.
+local TEST_SPAWN_GAP, TEST_FIGHT_AHEAD = 0.1, 8
 local WALK_SPEED = 8
 -- Studs between the ground heights a walk follows, so a camper climbs slopes and stairs instead of gliding level.
 local WALK_STEP = 2
@@ -286,12 +289,17 @@ local roles = Team.new()
 local campState: Folder
 local campModel: Model
 local running: Camp? = nil
--- Studio only: workspace attribute DebugFullCamp = true before Play fills the director's camp (read once in start).
+-- Studio only: workspace attribute DebugFullCamp = true before Play fills the director's camp, on a copy of their save
+-- (read once in start).
 local debugFullCamp = false
 -- Studio only: workspace attribute DebugSeason = N (1 or more) before Play starts the director's camp at season N
 -- with only the starting buildings (read once in start); nil when unset.
 local debugSeason: number? = nil
 local members: { [Player]: Member } = {}
+-- Studio only, the test panel's (TestPanel): whether it has been used, after which nobody's save is played on, and the
+-- camp it last started, which a new director starts too.
+local testing = false
+local testCamp: TestChecks.Camp? = nil
 local notifyEvent: RemoteEvent
 
 -- Helpers ------------------------------------------------------------------------------------
@@ -2504,21 +2512,6 @@ local function letStaffSpend(by: Player, on: boolean)
 	notify(if on then "Staff can now spend the camp's cash" else "Only the director can spend the camp's cash now")
 end
 
--- DebugFullCamp's camp: a copy of the profile owning every cabin, every lodge at its top level, and every counselor and
--- activity the game sells, with cash to spare, so every purchasable site is built and campers fill to capacity. The
--- saved profile is never touched.
-local function fullCamp(profile: Profile): Profile
-	local full = table.clone(profile)
-	full.cash = math.max(profile.cash, 1e9)
-	full.cabinLevels = Economy.fullLevels(config)
-	full.counselors = Economy.maxCounselors(config, Economy.capacity(config, full.cabinLevels))
-	full.activities = {}
-	for _, activity in Economy.ACTIVITIES do
-		table.insert(full.activities, activity.id)
-	end
-	return full
-end
-
 -- DebugSeason's camp: a copy of the profile at season `season` owning only the starting buildings, as if it had just
 -- begun that season. The saved profile is never touched.
 local function seasonCamp(profile: Profile, season: number): Profile
@@ -2545,7 +2538,10 @@ local function startCamp(player: Player, member: Member)
 		profile = seasonCamp(profile, debugSeason)
 	end
 	if debugFullCamp then
-		profile = fullCamp(profile)
+		profile = TestChecks.fullCamp(profile)
+	end
+	if testCamp then
+		profile = TestChecks.profile(member.profile, testCamp)
 	end
 	local camp: Camp = {
 		player = player,
@@ -2626,8 +2622,10 @@ end
 
 -- Public API ---------------------------------------------------------------------------------
 
+-- Whether a purchase can be granted to the player: they are in, and playing on their save (not so once the test panel is
+-- in use).
 function CampService.isReady(player: Player): boolean
-	return members[player] ~= nil
+	return members[player] ~= nil and not testing
 end
 
 -- What a Cash Pack pays the player: by their own save, whether they direct the camp or work at it.
@@ -2675,9 +2673,153 @@ local function buildOutfitPreviews()
 	folder.Parent = ReplicatedStorage
 end
 
+-- The test panel (TestPanel), Studio only -----------------------------------------------------------------------------
+-- `testing` is never true on a live server, so there each of these does nothing, whoever calls it.
+
+-- From now on everyone here plays on a copy of their save, so nothing done after it is kept.
+function CampService.leaveSaves()
+	if not RunService:IsStudio() or testing then
+		return
+	end
+	testing = true
+	local camp = running
+	for player, member in members do
+		local save = member.profile
+		member.profile = TestChecks.copy(save)
+		member.own = if member.own == save then member.profile else TestChecks.copy(member.own)
+		member.persistent = false
+		player:SetAttribute("Saving", false)
+		if camp and camp.player == player then
+			camp.profile = if camp.profile == save then member.profile else TestChecks.copy(camp.profile)
+		end
+	end
+end
+
+-- Starts the director's camp over as `which`, its beds filled within seconds.
+function CampService.testCamp(which: TestChecks.Camp)
+	local old = running
+	local member = if old then members[old.player] else nil
+	if not testing or not old or not member then
+		return
+	end
+	testCamp = which
+	stopCamp(old)
+	startCamp(old.player, member)
+	local camp = running :: Camp
+	task.spawn(function()
+		-- A few a second: building every camper in one frame would stall the server.
+		local bed = freeBed(camp)
+		while running == camp and bed do
+			spawnCamper(camp, bed)
+			task.wait(TEST_SPAWN_GAP)
+			bed = freeBed(camp)
+		end
+		if which == "cars" then
+			camp.queue.waiting = #Sites.CAR_QUEUE
+		end
+	end)
+end
+
+-- Whether the camp has this activity built.
+function CampService.testOwns(activity: string): boolean
+	return running ~= nil and ownedActivities(running.profile)[activity] == true
+end
+
+-- How many campers are walking now.
+function CampService.testWalking(): number
+	local count = 0
+	for _, camper in if running then running.campers else {} do
+		if camper.moving then
+			count += 1
+		end
+	end
+	return count
+end
+
+-- The campers up and about in camp, nearest `from` first.
+local function freeCampers(camp: Camp, from: Vector3): { Camper }
+	local out: { Camper } = {}
+	for _, camper in camp.campers do
+		local at = camper.root.Position
+		if Fights.canFight(camper.state) and not ToyTrip.onLane(at.X, at.Z) then
+			table.insert(out, camper)
+		end
+	end
+	table.sort(out, function(a: Camper, b: Camper): boolean
+		return (a.root.Position - from).Magnitude < (b.root.Position - from).Magnitude
+	end)
+	return out
+end
+
+-- Where to stand two campers for a fight in front of `at`, or the nearest way round it that is open: dry, inside the
+-- fence, and in the same place (a building, a court or neither) as `at`.
+local function openBeside(at: CFrame): (Vector3?, Vector3?)
+	local here = Spots.siteAt(at.Position.X, at.Position.Z)
+	local function floorAt(p: Vector3): Vector3?
+		if Spots.siteAt(p.X, p.Z) ~= here or MissingRules.isOutside(p.X, p.Z) then
+			return nil
+		end
+		local floor = (if here then Spots.floor(here, p.X, p.Z) else nil) or Treads.height(p.X, p.Z)
+		if not floor and Heightmap.water(p.X, p.Z) then
+			return nil
+		end
+		return Vector3.new(p.X, floor or CampBuilder.ground({ x = p.X, z = p.Z }).Y, p.Z)
+	end
+	for turn = 0, 7 do
+		local facing = at * CFrame.Angles(0, turn * math.pi / 4, 0)
+		local a = floorAt((facing * CFrame.new(-2, 0, -TEST_FIGHT_AHEAD)).Position)
+		local b = floorAt((facing * CFrame.new(2, 0, -TEST_FIGHT_AHEAD)).Position)
+		if a and b then
+			return a, b
+		end
+	end
+	return nil, nil
+end
+
+-- Two campers fight in front of the player, brought there if they are elsewhere.
+function CampService.testFight(player: Player)
+	local camp = running
+	local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+	if not testing or not camp or not root or not root:IsA("BasePart") then
+		return
+	end
+	local free = freeCampers(camp, root.Position)
+	local pa, pb = openBeside(root.CFrame)
+	if #free < 2 then
+		tell(player, "Two campers must be up and about: fill the camp first, or wait a moment")
+	elseif not pa or not pb then
+		tell(player, "There's no room for a fight here: stand on open ground inside the fence")
+	else
+		for i, at in { pa, pb } do
+			stopWalking(free[i])
+			free[i].root.CFrame = CFrame.new(at + Vector3.new(0, free[i].lift, 0))
+		end
+		startFight(camp, free[1], free[2])
+	end
+end
+
+-- The camper nearest the player slips away on the next tick (tickCamp's DebugWander).
+function CampService.testStray(player: Player)
+	local camp = running
+	local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+	if not testing or not camp or not root or not root:IsA("BasePart") then
+		return
+	end
+	local camper = freeCampers(camp, root.Position)[1]
+	if camper then
+		camper.model:SetAttribute("DebugWander", true)
+		tell(player, `{camper.name} is slipping away: follow them`)
+	else
+		tell(player, "No camper is up and about: wait a moment")
+	end
+end
+
 -- Joins the player to the server's one camp: the first whose save loads directs it, the rest are its staff, paid into their
 -- own save, and keep their profile for a later promotion.
 function CampService.open(player: Player, profile: Profile, persistent: boolean)
+	if testing then
+		profile, persistent = TestChecks.copy(profile), false
+	end
 	local debugging = debugFullCamp or debugSeason ~= nil
 	local member: Member = {
 		profile = profile,

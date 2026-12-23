@@ -10,6 +10,7 @@ local CampService = require(script:WaitForChild("CampService") :: ModuleScript)
 local DayClock = require(script:WaitForChild("DayClock") :: ModuleScript)
 local DataService = require(script:WaitForChild("DataService") :: ModuleScript)
 local MarketService = require(script:WaitForChild("MarketService") :: ModuleScript)
+local TestPanel = require(script:WaitForChild("TestPanel") :: ModuleScript)
 
 CampService.onRebirth = DataService.saveNow
 -- Yields while the world is built; players who join meanwhile are picked up by the loop below.
@@ -18,6 +19,7 @@ BlobService.start()
 DayClock.start()
 DataService.start()
 MarketService.start()
+TestPanel.start()
 
 local function onPlayerAdded(player: Player)
 	task.spawn(MarketService.checkPasses, player)
