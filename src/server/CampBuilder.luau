@@ -1270,34 +1270,6 @@ local function flight(parent: Instance, s: Segment, index: number)
 	model.Parent = parent
 end
 
--- The plank landings where one flight ends and the next one climbs on at an angle (Greybox.junctions), closing the
--- gap at the outside of the bend.
-local function junctionLandings(parent: Instance)
-	local flights = {}
-	for _, s in Paths.BUILT do
-		if s.kind == "stairs" then
-			table.insert(flights, s)
-		end
-	end
-	for _, l in Greybox.junctions(flights, Heightmap.height) do
-		local reach = math.max(l.width, l.depth) / 2
-		local bottom = groundUnder(l.x, l.z, reach, reach) - 1
-		local turn = CFrame.lookAt(Vector3.zero, Vector3.new(l.dx, 0, l.dz))
-		block(
-			parent,
-			"JunctionLanding",
-			Vector3.new(l.width, l.top - bottom, l.depth),
-			turn + Vector3.new(l.x, (l.top + bottom) / 2, l.z),
-			PLANK,
-			Enum.Material.WoodPlanks
-		)
-		TerrainBuilder.clear(
-			turn + Vector3.new(l.x, l.top + CARVE_HEIGHT / 2, l.z),
-			Vector3.new(l.width, CARVE_HEIGHT, l.depth)
-		)
-	end
-end
-
 -- The built network's flights (Paths.BUILT's stairs legs): every other leg is painted into the terrain by
 -- TerrainBuilder, and a wet run is carried by a bridge site's deck.
 local function buildPaths(parent: Instance)
@@ -1308,7 +1280,6 @@ local function buildPaths(parent: Instance)
 			flight(folder, s, index)
 		end
 	end
-	junctionLandings(folder)
 	folder.Parent = parent
 end
 

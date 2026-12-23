@@ -362,7 +362,7 @@ describe("Routes.between", function()
 			-- lodge 2's door reaches cabin 1 only by the grove: the bank below the grove's south edge drops 5 in 5,
 			-- and cabin 1's corner stands 8 off where a flight down it would start
 			["cabin_1|lodge_2"] = 8,
-			-- the washhouse's back and lodge 3's front leave 9 between them, under a trail's 8 and its 1 off each:
+			-- the washhouse's back and lodge 3's front leave 9 between them, under a trail's 10 and its 1 off each:
 			-- lodge 3 and the washhouse reach lodge 4 round the south loop
 			["lodge_4|washhouse"] = 6.7,
 			["lodge_3|lodge_4"] = 5.9,
