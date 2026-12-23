@@ -10,12 +10,14 @@ local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local SoundService = game:GetService("SoundService")
+local UserInputService = game:GetService("UserInputService")
 local Workspace = game:GetService("Workspace")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Economy = require(Shared:WaitForChild("Economy") :: ModuleScript)
 local Fights = require(Shared:WaitForChild("Fights") :: ModuleScript)
 local Format = require(Shared:WaitForChild("Format") :: ModuleScript)
+local HudLayout = require(Shared:WaitForChild("HudLayout") :: ModuleScript)
 local Outfits = require(Shared:WaitForChild("Outfits") :: ModuleScript)
 local PassCheck = require(Shared:WaitForChild("PassCheck") :: ModuleScript)
 local Products = require(Shared:WaitForChild("Products") :: ModuleScript)
@@ -144,8 +146,6 @@ gui.Parent = player:WaitForChild("PlayerGui")
 -- The left column: the camp's figures over its team, each as tall as its lines.
 local column = Instance.new("Frame")
 column.Name = "Left"
-column.Position = UDim2.fromOffset(12, 12)
-column.Size = UDim2.fromOffset(250, 0)
 column.AutomaticSize = Enum.AutomaticSize.Y
 column.BackgroundTransparency = 1
 column.Parent = gui
@@ -189,54 +189,49 @@ staffSpend.Size = UDim2.new(1, 0, 0, 32)
 staffSpend.TextSize = 16
 
 local roster = panel("Campers", gui)
-roster.AnchorPoint = Vector2.new(1, 0)
-roster.Position = UDim2.new(1, -12, 0, 12)
-roster.Size = UDim2.fromOffset(240, 300)
 -- The list folds down to its title, so it needn't cover what stands behind it, and is only as tall as its rows.
-local ROSTER_TITLE, ROSTER_ROW, ROSTER_MAX, ROSTER_PAD = 36, 20, 300, 10
--- Kept free under the list on a short screen: the Sound button's row, its gap to the screen's edge and one above it.
-local ROSTER_CLEAR = 52
 local rosterOpen = true
 local rows = Instance.new("ScrollingFrame")
 local rosterTitle = Instance.new("TextButton")
 rosterTitle.Name = "Fold"
-rosterTitle.Size = UDim2.new(1, 0, 0, ROSTER_TITLE)
+rosterTitle.Size = UDim2.new(1, 0, 0, HudLayout.ROSTER_TITLE)
 rosterTitle.BackgroundTransparency = 1
 rosterTitle.Font = Enum.Font.FredokaOne
 rosterTitle.TextSize = 20
 rosterTitle.TextColor3 = INK
 rosterTitle.TextXAlignment = Enum.TextXAlignment.Left
 rosterTitle.Parent = roster
+-- Puts a piece where HudLayout has it for this screen.
+local function place(piece: GuiObject, rect: HudLayout.Rect)
+	piece.Position = UDim2.fromOffset(rect.x, rect.y)
+	piece.Size = UDim2.fromOffset(rect.width, rect.height)
+end
+
 local function fitRoster(count: number)
 	local open = rosterOpen and count > 0
 	rosterTitle.Text = if rosterOpen then "Campers  –" else "Campers  +"
 	rows.Visible = open
-	local listed = if open then count * (ROSTER_ROW + 2) else 0
-	local room = math.min(ROSTER_MAX, gui.AbsoluteSize.Y - roster.Position.Y.Offset - ROSTER_CLEAR)
-	roster.Size = UDim2.fromOffset(240, math.min(room, 2 * ROSTER_PAD + ROSTER_TITLE + listed))
+	-- Roblox shows its touch controls while touch is the input in use.
+	local touch = UserInputService.PreferredInput == Enum.PreferredInput.Touch
+	local screen = gui.AbsoluteSize
+	place(roster, HudLayout.roster(screen.X, screen.Y, touch, if open then count else 0))
 end
 local rosterCount = 0
 rosterTitle.Activated:Connect(function()
 	rosterOpen = not rosterOpen
 	fitRoster(rosterCount)
 end)
-gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
-	fitRoster(rosterCount)
-end)
-rows.Position = UDim2.fromOffset(0, ROSTER_TITLE)
-rows.Size = UDim2.new(1, 0, 1, -ROSTER_TITLE)
+rows.Position = UDim2.fromOffset(0, HudLayout.ROSTER_TITLE)
+rows.Size = UDim2.new(1, 0, 1, -HudLayout.ROSTER_TITLE)
 rows.BackgroundTransparency = 1
 rows.BorderSizePixel = 0
 rows.ScrollBarThickness = 6
 rows.AutomaticCanvasSize = Enum.AutomaticSize.Y
 rows.CanvasSize = UDim2.new()
 rows.Parent = roster
-list(rows, 2)
+list(rows, HudLayout.ROSTER_GAP)
 
 local shop = panel("Shop", gui)
-shop.AnchorPoint = Vector2.new(0.5, 1)
-shop.Position = UDim2.new(0.5, 0, 1, -64)
-shop.Size = UDim2.fromOffset(300, 380)
 shop.Visible = false
 local shopRows = Instance.new("ScrollingFrame")
 shopRows.Size = UDim2.fromScale(1, 1)
@@ -249,9 +244,6 @@ shopRows.Parent = shop
 list(shopRows, 6)
 
 local shopToggle = Instance.new("TextButton")
-shopToggle.AnchorPoint = Vector2.new(0.5, 1)
-shopToggle.Position = UDim2.new(0.5, 0, 1, -12)
-shopToggle.Size = UDim2.fromOffset(160, 44)
 shopToggle.BackgroundColor3 = GREEN
 shopToggle.Font = Enum.Font.FredokaOne
 shopToggle.TextSize = 24
@@ -261,9 +253,6 @@ round(shopToggle, 10)
 shopToggle.Parent = gui
 
 local toast = Instance.new("TextLabel")
-toast.AnchorPoint = Vector2.new(0.5, 0)
-toast.Position = UDim2.new(0.5, 0, 0, 12)
-toast.Size = UDim2.fromOffset(460, 40)
 -- A long notice (what a new season opens) wraps and the toast grows down to fit it.
 toast.AutomaticSize = Enum.AutomaticSize.Y
 toast.TextWrapped = true
@@ -756,11 +745,24 @@ soundToggle = button(gui, "Sound: on", GREEN, 1, function()
 	soundToggle.Text = if on then "Sound: on" else "Sound: off"
 	soundToggle.BackgroundColor3 = if on then GREEN else MUTED
 end)
--- Beside the Shop button: the left column can be as tall as a phone's screen, and the bottom corners are for the thumbs.
-soundToggle.AnchorPoint = Vector2.new(0, 1)
-soundToggle.Position = UDim2.new(0.5, 88, 1, -12)
-soundToggle.Size = UDim2.fromOffset(110, 32)
 soundToggle.TextSize = 16
+
+-- Placing ------------------------------------------------------------------------------------
+
+local function layout()
+	local screen = gui.AbsoluteSize
+	local columnRect = HudLayout.column(screen.X, screen.Y)
+	column.Position = UDim2.fromOffset(columnRect.x, columnRect.y)
+	column.Size = UDim2.fromOffset(columnRect.width, 0) -- as tall as its panels
+	place(shop, HudLayout.shop(screen.X, screen.Y))
+	place(shopToggle, HudLayout.shopToggle(screen.X, screen.Y))
+	place(soundToggle, HudLayout.sound(screen.X, screen.Y))
+	place(toast, HudLayout.toast(screen.X, screen.Y))
+	fitRoster(rosterCount)
+end
+gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(layout)
+UserInputService:GetPropertyChangedSignal("PreferredInput"):Connect(layout)
+layout()
 
 -- Camper list and tracker --------------------------------------------------------------------
 
@@ -789,7 +791,7 @@ local function refreshRoster(folder: Instance?)
 		local feeling = Fights.label(if type(mood) == "number" then mood else Fights.START, fightState)
 		-- The need it is lowest on, once that is low (Timetable.feeling): hungry, tired or bored.
 		local lacking = camper:GetAttribute("Feeling")
-		local row = text(rows, ROSTER_ROW, 15, if missing then 0 elseif fighting then 1 else 2)
+		local row = text(rows, HudLayout.ROSTER_ROW, 15, if missing then 0 elseif fighting then 1 else 2)
 		row.TextColor3 = if missing or fighting then RED else INK
 		-- The mood comes before the status: the row is cut off at the end, and a status can be longer than it.
 		local mark = if missing or fighting then "! " else ""
