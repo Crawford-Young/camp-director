@@ -128,6 +128,22 @@ function Switches.swaps(name)
 	return { Fights = table.freeze(fights), MissingRules = table.freeze(missing) }, forced
 end
 
+-- What Play.run takes to play it.
+function Switches.options(name, seed)
+	local row = Switches.ROWS[name] or {}
+	local swaps, forced = Switches.swaps(name)
+	return {
+		knobs = Switches.knobs(name),
+		order = Switches.order(name),
+		seed = seed,
+		walk = row.walk,
+		instant = row.instant,
+		hours = row.hours,
+		swaps = swaps,
+		forced = forced,
+	}
+end
+
 -- What a run shows of the rules that were meant to be off: empty, or the switch did nothing.
 function Switches.check(name, run)
 	local rules, out = off(name), {}
