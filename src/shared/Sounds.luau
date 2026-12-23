@@ -1,7 +1,8 @@
 --!strict
 -- What the camp sounds like (camp-director#11): the bell at every change of the camp day, and one sound a site for the
 -- activities campers are at. Each comes from its place in the world and fades with distance. A site has one sound
--- however many campers are there, a little louder or more often for a crowd, so a full camp never stacks into noise.
+-- however many campers are there, louder and more often for a crowd up to a limit, so a full camp never stacks into
+-- noise.
 -- Pure: src/server/Audio.luau plays it.
 
 local Decor = require("./Decor")
@@ -58,13 +59,18 @@ function Sounds.loudness(here: number): number
 	return QUIET + (1 - QUIET) * (math.min(here, CROWD) - 1) / (CROWD - 1)
 end
 
--- Seconds to the next of a site's now-and-then sounds with `here` campers at it; `roll` in [0, 1) varies it by half
--- either way.
-function Sounds.wait(gap: number, here: number, roll: number): number
-	return gap / math.clamp(here, 1, BUSY) * (0.5 + roll)
+-- One camper's seconds to the next of a site's now-and-then sounds; `roll` in [0, 1) varies it by half either way.
+function Sounds.wait(gap: number, roll: number): number
+	return gap * (0.5 + roll)
 end
 
--- Where the bell hangs: the bell post by the mess hall door.
+-- How fast that wait runs down with `here` campers at the site.
+function Sounds.pace(here: number): number
+	return math.clamp(here, 1, BUSY)
+end
+
+-- Where the bell hangs: the bell post by the mess hall door. The post comes with the hall, but a camp without one still
+-- hears its day change from there.
 function Sounds.bellAt(): Point
 	for _, prop in Decor.ALL do
 		if prop.kind == "bellPost" then

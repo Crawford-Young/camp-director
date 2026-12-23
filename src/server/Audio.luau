@@ -14,7 +14,7 @@ local CampBuilder = require(script.Parent:WaitForChild("CampBuilder") :: ModuleS
 
 local LIFT = 5 -- studs over the ground or the lake a sound comes from
 
--- `nextIn`: seconds campers have still to be there before a now-and-then sound plays again.
+-- `nextIn`: seconds one camper has still to be there before a now-and-then sound plays again.
 type Emitter = { sound: Sound, clip: Sounds.Clip, gap: number?, playing: boolean, nextIn: number }
 
 local Audio = {}
@@ -88,10 +88,10 @@ function Audio.step(here: { [string]: number }, dt: number)
 		end
 		e.sound.Volume = e.clip.volume * Sounds.loudness(count)
 		if e.gap then
-			e.nextIn -= dt
+			e.nextIn -= dt * Sounds.pace(count)
 			if e.nextIn <= 0 then
 				e.sound:Play()
-				e.nextIn = Sounds.wait(e.gap, count, math.random())
+				e.nextIn = Sounds.wait(e.gap, math.random())
 			end
 		elseif not e.playing then
 			e.sound:Play()
