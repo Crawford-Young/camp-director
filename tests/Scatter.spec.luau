@@ -2,6 +2,7 @@
 local Harness = require("./harness")
 local Heightmap = require("../src/shared/Heightmap")
 local Paths = require("../src/shared/Paths")
+local Props = require("../src/shared/Props")
 local Scatter = require("../src/shared/Scatter")
 local Sites = require("../src/shared/Sites")
 
@@ -97,7 +98,6 @@ describe("Scatter.points", function()
 end)
 
 describe("Scatter.points over the built camp", function()
-	local Props = require("../src/shared/Props")
 	local Waterfront = require("../src/shared/Waterfront")
 	local CLEAR = 4
 	-- The scatter Scenery places: the world seed and Scatter.COUNT.
@@ -152,6 +152,92 @@ describe("Scatter.points over the built camp", function()
 						error(`point ({p.x}, {p.z}) is on or within 4 of a {s.kind}`)
 					end
 				end
+			end
+		end
+	end)
+end)
+
+describe("Scatter.riverBoulders", function()
+	local boulders = Scatter.riverBoulders()
+
+	local function over(b: Scatter.Boulder, x: number, z: number, hx: number, hz: number): boolean
+		return math.abs(b.x - x) < hx + b.radius and math.abs(b.z - z) < hz + b.radius
+	end
+
+	-- Points over a boulder's footprint, one stud apart, out to `past` studs round it.
+	local function round(b: Scatter.Boulder, past: number): { { number } }
+		local out = {}
+		local reach = b.radius + past
+		for dx = -reach, reach do
+			for dz = -reach, reach do
+				if dx * dx + dz * dz <= reach * reach then
+					table.insert(out, { b.x + dx, b.z + dz })
+				end
+			end
+		end
+		return out
+	end
+
+	it("lines the river with boulders, the same each time", function()
+		expect(#boulders >= 15).toBe(true)
+		local again = Scatter.riverBoulders()
+		expect(#again).toBe(#boulders)
+		for i, b in boulders do
+			expect(b.x == again[i].x and b.z == again[i].z and b.y == again[i].y).toBe(true)
+		end
+	end)
+
+	it("stands each on the bank: top out of the water beside it and the ground, foot not floating", function()
+		for _, b in boulders do
+			expect(Heightmap.water(b.x, b.z)).toBe(nil)
+			local lowest, highest, wettest = math.huge, -math.huge, -math.huge
+			for _, p in round(b, 0) do
+				local ground = Heightmap.height(p[1], p[2])
+				lowest, highest = math.min(lowest, ground), math.max(highest, ground)
+			end
+			for _, p in round(b, Heightmap.GRID) do
+				wettest = math.max(wettest, Heightmap.water(p[1], p[2]) or -math.huge)
+			end
+			local top = b.y + b.size.y
+			if b.y > lowest then
+				error(`the boulder at {b.x}, {b.z} floats {b.y - lowest} over the ground`)
+			end
+			if top < wettest + 1 or top < highest + 0.5 then
+				error(`the boulder at {b.x}, {b.z} tops out at {top}, water {wettest}, ground {highest}`)
+			end
+		end
+	end)
+
+	it("keeps each off the paths, pads and props, clear of the waterfalls and of the other boulders", function()
+		for i, b in boulders do
+			for _, s in Paths.BUILT do
+				expect(Paths.pointToSegment(b.x, b.z, s.a, s.b) > s.width / 2 + b.radius).toBe(true)
+			end
+			for _, s in Sites.all() do
+				local hx, hz = Sites.halves(s)
+				expect(over(b, s.x, s.z, hx, hz)).toBe(false)
+			end
+			for _, q in Props.all() do
+				local hx, hz = Props.halves(q)
+				expect(over(b, q.x, q.z, hx, hz)).toBe(false)
+			end
+			for _, f in Heightmap.FALLS do
+				for n = 0, 8 do
+					local x, _, z = Heightmap.fallPoint(f, n / 8)
+					expect(math.sqrt((b.x - x) ^ 2 + (b.z - z) ^ 2) > f.width / 2).toBe(true)
+				end
+			end
+			for j = i + 1, #boulders do
+				local o = boulders[j]
+				expect(math.sqrt((b.x - o.x) ^ 2 + (b.z - o.z) ^ 2) > b.radius + o.radius).toBe(true)
+			end
+		end
+	end)
+
+	it("keeps the scattered trees and rocks off them", function()
+		for _, p in Scatter.points(Heightmap.SEED, Scatter.COUNT) do
+			for _, b in boulders do
+				expect(math.sqrt((p.x - b.x) ^ 2 + (p.z - b.z) ^ 2) > b.radius).toBe(true)
 			end
 		end
 	end)

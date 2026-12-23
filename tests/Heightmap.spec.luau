@@ -641,3 +641,168 @@ describe("Heightmap inflow waterfall & river", function()
 		expect(samples[#samples].waterY).toBe(LAKE_WATER_Y)
 	end)
 end)
+
+-- The river as TerrainBuilder builds it: every column of the grid, read through Heightmap.column.
+describe("Heightmap river as built", function()
+	local G = Heightmap.GRID
+	local NX, NZ = 2 * Heightmap.X_HALF // G, (Heightmap.Z_MAX - Heightmap.Z_MIN) // G
+	local FREEBOARD = 0.5 -- a surface may stand this far above dry ground beside it: an eighth of a voxel
+	local LEVEL = 1 -- and this far above the water beside it, away from a waterfall
+	local SHORE_EXPOSED = 1.6 -- the lake's and the outlet's flat shores, unchanged by the river
+
+	local columns: { { Heightmap.Column } } = {}
+	for i = 1, NX do
+		columns[i] = {}
+		for k = 1, NZ do
+			columns[i][k] = Heightmap.column(-Heightmap.X_HALF + (i - 0.5) * G, Heightmap.Z_MIN + (k - 0.5) * G)
+		end
+	end
+	local function centre(i: number, k: number): (number, number)
+		return -Heightmap.X_HALF + (i - 0.5) * G, Heightmap.Z_MIN + (k - 0.5) * G
+	end
+	local function indexAt(x: number, z: number): (number, number)
+		return (x + Heightmap.X_HALF) // G + 1, (z - Heightmap.Z_MIN) // G + 1
+	end
+	-- The drawn ground: straight between column centres.
+	local function builtGround(x: number, z: number): number
+		local u, v = (x + Heightmap.X_HALF) / G + 0.5, (z - Heightmap.Z_MIN) / G + 0.5
+		local i, k = math.floor(u), math.floor(v)
+		local fx, fz = u - i, v - k
+		return (1 - fx) * ((1 - fz) * columns[i][k].ground + fz * columns[i][k + 1].ground)
+			+ fx * ((1 - fz) * columns[i + 1][k].ground + fz * columns[i + 1][k + 1].ground)
+	end
+	-- Whether the face at (x, z) between two wet columns, the upper one at `surface`, is part of a waterfall.
+	local function atFall(x: number, z: number, surface: number): boolean
+		for _, f in Heightmap.FALLS do
+			local dx, dz = f.foot.x - f.top.x, f.foot.z - f.top.z
+			local run = math.sqrt(dx * dx + dz * dz)
+			local t = ((x - f.top.x) * dx + (z - f.top.z) * dz) / run
+			local off = math.abs((x - f.top.x) * dz - (z - f.top.z) * dx) / run
+			if t >= -G and t <= run + G and off <= f.width / 2 + G / 2 and math.abs(surface - f.top.y) < 0.01 then
+				return true
+			end
+		end
+		return false
+	end
+
+	it("holds every river surface in: level water, higher ground or a waterfall on each side", function()
+		local worst, at, faces = 0, "", 0
+		for i = 2, NX - 1 do
+			for k = 2, NZ - 1 do
+				local surface = columns[i][k].water
+				if surface then
+					local x, z = centre(i, k)
+					for _, step in { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } } do
+						local beside = columns[i + step[1]][k + step[2]]
+						local river = surface > LAKE_WATER_Y and z < Heightmap.CREEK[4].z
+						local falling = beside.water ~= nil
+							and atFall(x + step[1] * G / 2, z + step[2] * G / 2, surface)
+						local over = surface - math.max(beside.ground, beside.water or -math.huge)
+						local allowed = if falling
+							then math.huge
+							elseif not river then SHORE_EXPOSED
+							elseif beside.water then LEVEL
+							else FREEBOARD
+						faces += 1
+						if over > allowed and over > worst then
+							worst, at = over, `({x}, {z}) stands {over} above the {step[1]}, {step[2]} side`
+						end
+					end
+				end
+			end
+		end
+		expect(faces > 1000).toBe(true)
+		if worst > 0 then
+			error(`the water at {at}`)
+		end
+	end)
+
+	it("runs unbroken from the headwall to the lake", function()
+		local queue, seen, reached = {}, {}, false
+		local function push(i: number, k: number)
+			local column = columns[i] and columns[i][k]
+			if column and column.water and not seen[i * NZ + k] then
+				seen[i * NZ + k] = true
+				table.insert(queue, { i, k })
+			end
+		end
+		-- Upstream end: the highest water north of the creek's first point.
+		local top, ti, tk = -math.huge, 0, 0
+		for i = 1, NX do
+			for k = 1, NZ do
+				local water = columns[i][k].water
+				if water and water > top then
+					top, ti, tk = water, i, k
+				end
+			end
+		end
+		expect(top >= 65).toBe(true) -- on the headwall, whose foot is at 50
+		push(ti, tk)
+		while #queue > 0 do
+			local at = table.remove(queue) :: { number }
+			local i, k = at[1], at[2]
+			local water = columns[i][k].water :: number
+			if water == LAKE_WATER_Y and inPoly(LAKE_WATER_POLY, centre(i, k)) then
+				reached = true
+				break
+			end
+			for _, step in { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } } do
+				local beside = columns[i + step[1]] and columns[i + step[1]][k + step[2]]
+				if beside and beside.water and beside.water <= water then
+					push(i + step[1], k + step[2])
+				end
+			end
+			for _, f in Heightmap.FALLS do
+				local fi, fk = indexAt(f.top.x, f.top.z)
+				if fi == i and fk == k then
+					push(indexAt(f.foot.x, f.foot.z))
+				end
+			end
+		end
+		expect(reached).toBe(true)
+	end)
+
+	it("hangs every waterfall from water to lower water, over the ground between", function()
+		expect(#Heightmap.FALLS >= 2).toBe(true)
+		for _, f in Heightmap.FALLS do
+			for _, finish in { f.top, f.foot } do
+				local i, k = indexAt(finish.x, finish.z)
+				local water = columns[i][k].water
+				if water == nil or math.abs(water - finish.y) > 0.01 then
+					error(`{f.name} ends at {finish.x}, {finish.y}, {finish.z} over {water or "dry ground"}`)
+				end
+			end
+			expect(f.top.y - f.foot.y > LEVEL).toBe(true)
+			for n = 0, 16 do
+				local x, y, z = Heightmap.fallPoint(f, n / 16)
+				local over = builtGround(x, z) - y
+				if over > 0 then
+					error(`{f.name} runs {over} under the ground at {x}, {z}`)
+				end
+			end
+		end
+	end)
+
+	it("wets no path, stair, pad, prop or lot, and leaves the ground there to its own profile", function()
+		local raster =
+			Paths.raster({ size = G, xHalf = Heightmap.X_HALF, zMin = Heightmap.Z_MIN, zMax = Heightmap.Z_MAX })
+		for i = 1, NX do
+			for k = 1, NZ do
+				local x, z = centre(i, k)
+				if columns[i][k].bank and raster[Paths.columnKey(i, k)] then
+					error(`river bank on the network at {x}, {z}`)
+				end
+			end
+		end
+		for _, site in Sites.all() do
+			local hx, hz = Sites.halves(site)
+			for x = site.x - hx, site.x + hx, G / 2 do
+				for z = site.z - hz, site.z + hz, G / 2 do
+					if Heightmap.column(x, z).bank then
+						error(`river bank on {site.id} at {x}, {z}`)
+					end
+				end
+			end
+		end
+	end)
+end)

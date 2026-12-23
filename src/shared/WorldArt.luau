@@ -54,6 +54,8 @@ WorldArt.VEHICLES = table.freeze({
 WorldArt.WATERFRONT = table.freeze({
 	waterBlob = mesh(78715907969321, 80407092233296, 11.65, 5.0, 8.71, 1.0),
 }) :: { [string]: MeshArt }
+-- The weathered granite boulder on the river's banks: Shared.Scatter sizes and places each one.
+WorldArt.RIVER_BOULDER = mesh(100502202418284, 138740782731265, 4.39, 4.0, 4.31, 1.0)
 
 WorldArt.SUBJECTS = {
 	trees = {

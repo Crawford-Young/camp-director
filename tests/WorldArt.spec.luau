@@ -88,3 +88,11 @@ describe("WorldArt vehicle and waterfront meshes", function()
 		expect(type(WorldArt.SUBJECTS.waterfront.waterBlob)).toBe("string")
 	end)
 end)
+
+describe("WorldArt.RIVER_BOULDER", function()
+	it("names a mesh, a texture and an as-generated size", function()
+		local boulder = WorldArt.RIVER_BOULDER
+		expectPositiveIntegers({ boulder.meshId, boulder.textureId })
+		expect(boulder.size.x > 0 and boulder.size.y > 0 and boulder.size.z > 0).toBe(true)
+	end)
+end)
