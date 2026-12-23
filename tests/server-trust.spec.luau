@@ -343,7 +343,7 @@ describe("a client that says its character is nowhere", function()
 			local title = bought.ObjectText
 			at.world.press(at.ann, bought)
 			at.run(1)
-			expect(#pads(title)).toBe(0) -- built: it isn't for sale any more
+			expect(#pads(title)).toBe(0) -- the pads were rebuilt: it isn't for sale any more
 			at.world.leave(at.ann)
 			at.run(1)
 			expect(at.state:GetAttribute("Director")).toBe("Ben")
