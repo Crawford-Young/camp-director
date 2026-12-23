@@ -38,6 +38,7 @@ local Team = require(Shared:WaitForChild("Team") :: ModuleScript)
 local Timetable = require(Shared:WaitForChild("Timetable") :: ModuleScript)
 local ToyMotion = require(Shared:WaitForChild("ToyMotion") :: ModuleScript)
 local ToyTrip = require(Shared:WaitForChild("ToyTrip") :: ModuleScript)
+local Treads = require(Shared:WaitForChild("Treads") :: ModuleScript)
 
 local CampBuilder = require(script.Parent:WaitForChild("CampBuilder") :: ModuleScript)
 local CarModels = require(script.Parent:WaitForChild("CarModels") :: ModuleScript)
@@ -548,9 +549,9 @@ end
 
 -- Walks the walker from where it stands through `route`'s waypoints after the first (where it stands), its root
 -- centre its own `lift` above the ground; `moving` stays true until it arrives. Leg i (route[i] -> route[i + 1])
--- stands on raise[i] where that floor reaches, the terrain elsewhere: only the hops into and out of a standing spot
--- carry one. On arrival it turns to `face` when given. A new walk replaces the one in progress (a walker already
--- walking keeps its walk animation playing).
+-- stands on raise[i] where that floor reaches, else on the stairs or the bridge (Treads.height), else on the terrain:
+-- only the hops into and out of a standing spot carry a raise. On arrival it turns to `face` when given. A new walk
+-- replaces the one in progress (a walker already walking keeps its walk animation playing).
 local function walkAlong(walker: Walker, route: { Point }, raise: { [number]: Floor }?, face: Point?)
 	walks[walker] = nil
 	local turn = if face then Vector3.new(face.x, 0, face.z) else nil
@@ -563,7 +564,7 @@ local function walkAlong(walker: Walker, route: { Point }, raise: { [number]: Fl
 		for k = 1, n do
 			local t = k / n
 			local x, z = a.x + (b.x - a.x) * t, a.z + (b.z - a.z) * t
-			local y = if floor then floor(x, z) else nil
+			local y = (if floor then floor(x, z) else nil) or Treads.height(x, z)
 			table.insert(points, if y then Vector3.new(x, y + walker.lift, z) else standAt(x, z, walker.lift).Position)
 			local water = if y then Heightmap.water(x, z) else nil
 			if y and water and y < water then
@@ -1181,18 +1182,19 @@ local function stormOff(camp: Camp, fight: Fight)
 end
 
 -- Steps the walker to (x, z) at the ground height it stands on now, turning to `face` (a fighter on a raised floor
--- stays on it).
+-- stays on it; one on the stairs or the bridge follows them).
 local function standTo(walker: Walker, x: number, z: number, face: Point)
 	local here = walker.root.Position
 	local y = here.Y - walker.lift
-	local level: Floor = function(_: number, _: number): number?
-		return y
+	local level: Floor = function(px: number, pz: number): number?
+		return Treads.height(px, pz) or y
 	end
 	walkAlong(walker, { { x = here.X, z = here.Z }, { x = x, z = z } }, { [1] = level }, face)
 end
 
 -- The fighters face each other across the centre, one shoved back each tick, the other the next. A shove that would put
--- one off the deck they fight on leaves it where it is. Each shove lands with a thud, by turns lower and higher.
+-- one off the deck, stairs or bridge they fight on leaves it where it is. Each shove lands with a thud, by turns lower
+-- and higher.
 local function shove(fight: Fight)
 	local pa, pb = fight.a.root.Position, fight.b.root.Position
 	local dx, dz = pb.X - pa.X, pb.Z - pa.Z
@@ -1205,8 +1207,9 @@ local function shove(fight: Fight)
 	local reachA = if fight.shoved then SHOVE_REACH else FIGHT_GAP
 	local reachB = if fight.shoved then FIGHT_GAP else SHOVE_REACH
 	local deck = Spots.siteAt(fight.x, fight.z)
+	local onTreads = Treads.height(fight.x, fight.z) ~= nil
 	local function put(fighter: Camper, x: number, z: number, face: Point)
-		if deck and Spots.siteAt(x, z) ~= deck then
+		if (deck and Spots.siteAt(x, z) ~= deck) or (onTreads and not Treads.height(x, z)) then
 			local at = fighter.root.Position
 			x, z = at.X, at.Z
 		end
@@ -1277,7 +1280,8 @@ local function fightAnchor(camp: Camp, fight: Fight)
 end
 
 -- Idle and walking campers within WATCH_RADIUS gather round to watch, the nearest first, up to WATCHERS_PER_FIGHT. One
--- that would cross water, a deck or a shell to get there watches from where it stands.
+-- that would cross water, a deck, a shell or the side of the stairs or the bridge to get there watches from where it
+-- stands.
 local function gather(camp: Camp, fight: Fight)
 	local room = WATCHERS_PER_FIGHT
 	for _, watcher in fight.watchers do
@@ -1322,7 +1326,7 @@ local function gather(camp: Camp, fight: Fight)
 end
 
 -- Sends the nearest counselor not already at a fight, when none of the camp's is on its way to this one: beside it on
--- open ground, to the standing spot by it on a raised floor.
+-- open ground, the stairs or the bridge, to the standing spot by it on a raised floor.
 local function sendCounselor(camp: Camp, fight: Fight)
 	local sent = fight.counselor
 	if sent and table.find(camp.counselors, sent) then
@@ -1362,7 +1366,7 @@ local function startFight(camp: Camp, a: Camper, b: Camper)
 	local pa, pb = a.root.Position, b.root.Position
 	local x, z = (pa.X + pb.X) / 2, (pa.Z + pb.Z) / 2
 	local site = Spots.siteAt(x, z)
-	local floor = if site then Spots.floor(site, x, z) else nil
+	local floor = if site then Spots.floor(site, x, z) else Treads.height(x, z)
 	local anchor = CampBuilder.part({
 		size = Vector3.new(1, 1, 1),
 		cframe = if floor then CFrame.new(x, floor + 0.5, z) else CFrame.new(CampBuilder.ground({ x = x, z = z }, 0.5)),

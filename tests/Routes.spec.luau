@@ -6,6 +6,7 @@ local Props = require("../src/shared/Props")
 local Routes = require("../src/shared/Routes")
 local Scale = require("../src/shared/Scale")
 local Sites = require("../src/shared/Sites")
+local Treads = require("../src/shared/Treads")
 
 local describe, it, expect = Harness.describe, Harness.it, Harness.expect
 
@@ -646,7 +647,7 @@ describe("Routes.path", function()
 		end
 	end)
 	it("with no site, walks the network to the point on it nearest the target, then straight off it", function()
-		local woods = { x = 130, z = 90 }
+		local woods = { x = 120, z = 110 }
 		for _, s in SHELLS do
 			expect(inside(s, woods)).toBe(false)
 		end
@@ -658,6 +659,21 @@ describe("Routes.path", function()
 		expect(onStrip(path[#path - 1])).toBe(true)
 		expect(dist(path[#path - 1], woods)).toBeCloseTo(nearest, 1e-6)
 		expect(path[#path].x == woods.x and path[#path].z == woods.z).toBe(true)
+	end)
+	it("goes round to the end of a flight whose side is the nearest point", function()
+		local woods, nearest, kind = { x = 130, z = 90 }, math.huge, ""
+		for _, s in Paths.BUILT do
+			local d = Paths.pointToSegment(woods.x, woods.z, s.a, s.b)
+			if d < nearest then
+				nearest, kind = d, s.kind
+			end
+		end
+		expect(kind).toBe("stairs")
+		local path = Routes.path(Paths.DROP_OFF.x, Paths.DROP_OFF.z, woods.x, woods.z)
+		local last = path[#path - 1]
+		expect(onStrip(last)).toBe(true)
+		expect(dist(last, woods) > nearest).toBe(true)
+		expect(Treads.overSide(last.x, last.z, woods.x, woods.z)).toBe(false)
 	end)
 	it("is just the two points for a step shorter than a stud, and the one point to itself", function()
 		local p = Routes.path(10, 120, 10.5, 120)

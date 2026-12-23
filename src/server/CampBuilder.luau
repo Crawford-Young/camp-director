@@ -23,6 +23,7 @@ local Props = require(Shared:WaitForChild("Props") :: ModuleScript)
 local Scale = require(Shared:WaitForChild("Scale") :: ModuleScript)
 local Scatter = require(Shared:WaitForChild("Scatter") :: ModuleScript)
 local Sites = require(Shared:WaitForChild("Sites") :: ModuleScript)
+local Treads = require(Shared:WaitForChild("Treads") :: ModuleScript)
 local Waterfront = require(Shared:WaitForChild("Waterfront") :: ModuleScript)
 local WorldArt = require(Shared:WaitForChild("WorldArt") :: ModuleScript)
 
@@ -47,7 +48,6 @@ type Site = {
 	d: number,
 	yaw: number?,
 }
-type Segment = { kind: string, a: Point, b: Point, width: number }
 type Building = { width: number, depth: number, ceiling: number, door: string?, open: boolean? }
 
 local WOOD = Color3.fromRGB(120, 81, 45)
@@ -73,7 +73,6 @@ local SIGN_STROKE = Color3.fromRGB(48, 28, 12)
 local TOY = Color3.fromRGB(245, 200, 60)
 local FIRE = Color3.fromRGB(255, 140, 60)
 
-local DECK_LIFT = 0.3 -- a deck's top above the ground it starts from: a step any character takes
 local RAIL_HEIGHT = 3.5
 local FENCE_SPAN = 20
 local FENCE_HEIGHT = 3
@@ -745,7 +744,7 @@ end
 
 -- A plank footbridge from `from` to `to` (both at their deck top), railed both sides; returns the deck.
 local function footbridge(parent: Instance, from: Vector3, to: Vector3, width: number)
-	local length = (to - from).Magnitude + 1
+	local length = (to - from).Magnitude + 2 * Treads.DECK_LAP
 	local frame = CFrame.lookAt((from + to) / 2, to)
 	local deck = block(
 		parent,
@@ -768,13 +767,11 @@ local function footbridge(parent: Instance, from: Vector3, to: Vector3, width: n
 	return deck
 end
 
--- A bridge site's footbridge along x across its span (w), site.d wide, each end on the bank above the water.
+-- A bridge site's footbridge (Treads.DECKS), from bank to bank.
 local function bridgeDeck(site: Site, parent: Instance)
-	local surface = Heightmap.water(site.x, site.z) or Heightmap.height(site.x, site.z)
-	local function bank(x: number): Vector3
-		return Vector3.new(x, math.max(Heightmap.height(x, site.z), surface + 0.5) + DECK_LIFT, site.z)
-	end
-	local deck = footbridge(parent, bank(site.x - site.w / 2), bank(site.x + site.w / 2), site.d)
+	local d = Treads.DECKS[site.id]
+	local from, to = Vector3.new(d.from.x, d.from.y, d.from.z), Vector3.new(d.to.x, d.to.y, d.to.z)
+	local deck = footbridge(parent, from, to, d.width)
 	nameLabel(site, deck, 5)
 end
 
@@ -1062,7 +1059,7 @@ end
 -- The summit deck: planks over the pad, a rail on the headwall (-Z) and west sides, the stairs arriving from the
 -- east, and a telescope.
 local function stargazing(site: Site, parent: Instance)
-	local top = Heightmap.height(site.x, site.z) + DECK_LIFT
+	local top = Heightmap.height(site.x, site.z) + Treads.DECK_LIFT
 	local deck = block(
 		parent,
 		"Deck",
@@ -1238,24 +1235,16 @@ end
 
 -- Paths -----------------------------------------------------------------------------------------------------------
 
--- A stairs segment as a Greybox flight from its lower end's ground climbing to its upper end's: each step solid
--- down to the ground under it, a top landing carrying on to the upper end when the flight is shorter than the
--- segment, and the terrain cleared above it so no bank buries a tread.
-local function flight(parent: Instance, s: Segment, index: number)
-	local low, high = s.a, s.b
-	local yLow, yHigh = Heightmap.height(s.a.x, s.a.z), Heightmap.height(s.b.x, s.b.z)
-	if yHigh < yLow then
-		low, high, yLow, yHigh = s.b, s.a, yHigh, yLow
-	end
-	local rise = yHigh - yLow
-	local length = math.sqrt((high.x - low.x) ^ 2 + (high.z - low.z) ^ 2)
-	-- Local frame: origin on the low end's ground, +Z (Greybox's climbing direction) towards the high end.
+-- A flight of stairs (Treads.FLIGHTS): each step and landing solid down to the ground under it, and the terrain
+-- cleared above it so no bank buries a tread.
+local function flight(parent: Instance, f: Treads.Flight)
+	local low, high, yLow = f.low, f.high, f.yLow
+	-- Local frame: origin on the low end's ground, +Z (the climbing direction) towards the high end.
 	local origin = CFrame.lookAt(Vector3.new(low.x, yLow, low.z), Vector3.new(high.x, yLow, high.z))
 		* CFrame.Angles(0, math.pi, 0)
 	local model = Instance.new("Model")
-	model.Name = `Stairs{index}`
+	model.Name = `Stairs{f.index}`
 
-	local boxes, run = Greybox.stairs(rise, s.width)
 	-- One tread or landing: solid from its top down to the ground under it, the terrain above it cleared.
 	local function solid(name: string, cz: number, sz: number, top: number)
 		local at = origin * Vector3.new(0, 0, cz)
@@ -1263,34 +1252,29 @@ local function flight(parent: Instance, s: Segment, index: number)
 		block(
 			model,
 			name,
-			Vector3.new(s.width, top - bottom, sz),
+			Vector3.new(f.width, top - bottom, sz),
 			origin.Rotation + Vector3.new(at.X, (top + bottom) / 2, at.Z),
 			PLANK,
 			Enum.Material.WoodPlanks
 		)
 		TerrainBuilder.clear(
 			origin.Rotation + Vector3.new(at.X, top + CARVE_HEIGHT / 2, at.Z),
-			Vector3.new(s.width, CARVE_HEIGHT, sz)
+			Vector3.new(f.width, CARVE_HEIGHT, sz)
 		)
 	end
-	for _, b in boxes do
-		solid(b.name, b.cz, b.sz, yLow + b.cy + b.sy / 2)
-	end
-	if run < length then
-		solid("TopLanding", (run + length) / 2, length - run, yHigh)
+	for _, t in f.treads do
+		solid(t.name, t.cz, t.sz, t.top)
 	end
 	model.Parent = parent
 end
 
--- The built network's flights (Paths.BUILT's stairs legs): every other leg is painted into the terrain by
--- TerrainBuilder, and a wet run is carried by a bridge site's deck.
+-- The built network's flights: every other leg is painted into the terrain by TerrainBuilder, and a wet run is carried
+-- by a bridge site's deck.
 local function buildPaths(parent: Instance)
 	local folder = Instance.new("Folder")
 	folder.Name = "Paths"
-	for index, s in Paths.BUILT do
-		if s.kind == "stairs" then
-			flight(folder, s, index)
-		end
+	for _, f in Treads.FLIGHTS do
+		flight(folder, f)
 	end
 	folder.Parent = parent
 end
