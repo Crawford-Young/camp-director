@@ -6,6 +6,7 @@ local roblox = require("@lune/roblox")
 local Greybox = require("../src/shared/Greybox")
 local Harness = require("./harness")
 local Heightmap = require("../src/shared/Heightmap")
+local HidingSpots = require("../src/shared/HidingSpots")
 local MissingRules = require("../src/shared/MissingRules")
 local Paths = require("../src/shared/Paths")
 local Routes = require("../src/shared/Routes")
@@ -1006,7 +1007,7 @@ describe("Heightmap terrain as built", function()
 	it("keeps the walk out to every hideout off the mountains' slopes", function()
 		for _, id in Routes.STOP_IDS do
 			local start = Routes.stop(id)
-			for _, h in MissingRules.hideouts() do
+			for _, h in HidingSpots.spots() do
 				local route = MissingRules.walkOut(start.x, start.z, h)
 				for n = 2, #route do
 					local a, b = route[n - 1], route[n]
@@ -1073,7 +1074,7 @@ describe("Heightmap.edgeWalls", function()
 		for _, p in Sites.CAR_QUEUE do
 			clear("a car", p.x, p.z, 12)
 		end
-		for _, p in MissingRules.hideouts() do
+		for _, p in HidingSpots.spots() do
 			clear("a hideout", p.x, p.z, 12)
 		end
 		for _, p in FENCE do

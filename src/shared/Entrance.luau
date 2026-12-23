@@ -390,7 +390,7 @@ function Entrance.curbParts(): { Piece }
 	local s = PARKING
 	local y = Heightmap.height(s.x, s.z) - 0.15
 	local east = s.x + s.w / 2 - EAST_CURB_IN
-	local x0, x1 = s.x - s.w / 2 - CURB / 2, east + CURB / 2
+	local x0, x1 = s.x - s.w / 2 + 1, east + CURB / 2 -- the ground rises past the west edge
 	local north, south = s.z - s.d / 2, s.z + s.d / 2
 	local function eastCurb(z0: number, z1: number): Piece
 		return box("ParkingCurbEast", "stone", east, y, (z0 + z1) / 2, CURB, 2.1, z1 - z0)
