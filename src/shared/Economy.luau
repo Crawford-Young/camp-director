@@ -230,8 +230,8 @@ function Economy.incomePerMinute(config: Config, present: number, stars: number,
 end
 
 -- Cash a cash-pack purchase grants: a few minutes of what the buyer's own camp earns with every bed full, never below
--- the minimum. It reads the buyer's save and not the camp of the moment, so the price button, a late receipt and a
--- change of director all give the same figure.
+-- the minimum. It reads the buyer's save and not the camp of the moment, so it pays the figure on the button
+-- whether or not the director changes in between.
 function Economy.cashPackAmount(config: Config, cabinLevels: { number }, multiplier: number): number
 	local beds = Economy.capacity(config, cabinLevels)
 	local incomePerMinute = Economy.incomePerMinute(config, beds, config.cashPackStars, multiplier)

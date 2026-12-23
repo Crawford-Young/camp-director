@@ -339,7 +339,8 @@ describe("Cars.step", function()
 	end)
 
 	it("never drives one car into another or backwards, in a busy camp", function()
-		-- The biggest camp at 5 stars, for six camp days. Campers whose stay runs out at night all go home at wake-up.
+		-- The biggest camp at 5 stars, for six camp days. Campers whose stay runs out during lights
+		-- out all go home at wake-up.
 		local traffic = Cars.new()
 		local queue = ArrivalQueue.new(ArrivalQueue.DEFAULT)
 		local seed = 7

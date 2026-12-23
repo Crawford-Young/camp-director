@@ -5,6 +5,7 @@
 -- Paths.DROP_OFF, any other site's the network point nearest its pad's middle. Routes are Dijkstra's shortest, built on
 -- first use and cached; Routes.path wraps one in a camper's hops onto and off the network.
 
+local Heightmap = require("./Heightmap")
 local Paths = require("./Paths")
 local Scale = require("./Scale")
 local Sites = require("./Sites")
@@ -149,6 +150,18 @@ local function crossesShell(a: Point, b: Point): boolean
 		end
 	end
 	return false
+end
+
+-- Whether the straight walk a -> b stays out of the water, sampled every stud. The ends aren't checked: a camper may
+-- be standing at the water's edge.
+local function dry(a: Point, b: Point): boolean
+	local n = math.ceil(dist(a.x, a.z, b.x, b.z))
+	for k = 1, n - 1 do
+		if Heightmap.water(a.x + (b.x - a.x) * k / n, a.z + (b.z - a.z) * k / n) then
+			return false
+		end
+	end
+	return true
 end
 
 -- The graph ---------------------------------------------------------------------------------------------------------
@@ -366,29 +379,46 @@ end
 -- One end of a walk: a network node and the waypoints between it and the camper's spot (nearest the spot first).
 type End = { node: number, via: { Point } }
 
--- Where a camper at (x, z) joins the network: out through its door from inside a walk-in; otherwise the point on the
--- network nearest it that a straight hop reaches without crossing a shell, then either end of the edge it is on.
+-- The point on the network nearest (x, z) that a straight hop reaches without crossing a shell, and the leg it is on;
+-- the nearest of all if none does. With `dryOnly`, one the hop also reaches dry, or nil.
+local function join(x: number, z: number, dryOnly: boolean): (Leg?, Point)
+	local here = point(x, z)
+	local best: Leg?, bestPoint, bestDistance = nil, here, math.huge
+	local clear: Leg?, clearPoint, clearDistance = nil, here, math.huge
+	for _, l in legs do
+		local p = project(x, z, nodes[l.i], nodes[l.j])
+		local d = dist(p.x, p.z, x, z)
+		if d < bestDistance then
+			best, bestPoint, bestDistance = l, p, d
+		end
+		if d < clearDistance and not crossesShell(here, p) and (not dryOnly or dry(here, p)) then
+			clear, clearPoint, clearDistance = l, p, d
+		end
+	end
+	if clear or dryOnly then
+		return clear, clearPoint
+	end
+	return best, bestPoint
+end
+
+-- Where a camper at (x, z) joins the network: out through its door from inside a walk-in; otherwise a hop to the
+-- nearest point on it, or from dry ground to the nearest one it reaches dry if there is one, then either end of the
+-- edge it is on. The slower look for a dry hop runs only when the nearest one is wet: a bell sets the whole camp
+-- walking at once.
 local function ends(x: number, z: number): { End }
 	local shell = inWalls(x, z)
 	if shell then
 		return { { node = doorNode[shell.id], via = { shell.exit } } }
 	end
-	local here = point(x, z)
-	local best: Leg?, bestPoint, bestDistance = nil, here, math.huge
-	local clear: Leg?, clearPoint, clearDistance = nil, here, math.huge
-	for _, l in legs do
-		local a, b = nodes[l.i], nodes[l.j]
-		local p = project(x, z, a, b)
-		local d = dist(p.x, p.z, x, z)
-		if d < bestDistance then
-			best, bestPoint, bestDistance = l, p, d
-		end
-		if d < clearDistance and not crossesShell(here, p) then
-			clear, clearPoint, clearDistance = l, p, d
+	local leg, p = join(x, z, false)
+	if not Heightmap.water(x, z) and not dry(point(x, z), p) then
+		local dryLeg, dryPoint = join(x, z, true)
+		if dryLeg then
+			leg, p = dryLeg, dryPoint
 		end
 	end
-	local leg, p = (clear or best) :: Leg, if clear then clearPoint else bestPoint
-	return { { node = leg.i, via = { p } }, { node = leg.j, via = { p } } }
+	local on = leg :: Leg
+	return { { node = on.i, via = { p } }, { node = on.j, via = { p } } }
 end
 
 local function hops(via: { Point }, n: Node, spot: Point): number
