@@ -46,11 +46,11 @@ local OUT_Z = 238 -- where the way out is back on the road
 local DRIVE_Z = 230
 local LOOP_Z = 227
 
--- Where campers wait for their ride: rows of eight across the path beside the stop, off the drive, front row first.
+-- Where campers wait for their ride: eight rows of six across the path beside the stop, off the drive, front row first.
 -- Enough for everyone who goes home at wake-up from the biggest camp.
 local kerb: { Point } = {}
-for row = 0, 5 do
-	for x = -7, 7, 2 do
+for row = 0, 7 do
+	for x = -5, 5, 2 do
 		table.insert(kerb, table.freeze({ x = x, z = Paths.DROP_OFF.z - 10 - 2 * row }))
 	end
 end
