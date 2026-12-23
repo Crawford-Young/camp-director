@@ -41,6 +41,7 @@ local REAL = newproxy() -- the key of a stand-in instance's Lune instance
 -- or only reads from a file, and methods.
 local SIGNALS = {
 	CharacterAdded = "Player",
+	ChildAdded = "Instance",
 	Destroying = "Instance",
 	Died = "Humanoid",
 	Heartbeat = "RunService",
@@ -67,6 +68,7 @@ local CLASS = {
 	CreateHumanoidModelFromDescription = "Players",
 	CreateMeshPartAsync = "InsertService",
 	Destroy = "Instance",
+	Emit = "ParticleEmitter",
 	FillBlock = "Terrain",
 	FireClient = "RemoteEvent",
 	GenerateGUID = "HttpService",
@@ -123,6 +125,7 @@ function Roblox.new(seed: number, store: { [string]: any }?): World
 		errors = {} :: { string },
 		warnings = {} :: { string },
 		told = {} :: { [any]: { string } },
+		launched = {} :: { { player: any, action: string, velocity: any } }, -- by the water blob (Remotes.BlobLaunch)
 		kicked = {} :: { [any]: string },
 		store = store or {},
 		-- Pass ids a player owns, by user id.
@@ -290,6 +293,9 @@ function Roblox.new(seed: number, store: { [string]: any }?): World
 		else
 			assert(key ~= "Parent" or not destroyed[self], `the Parent of {self} is locked: it was destroyed`)
 			real[key] = unwrap(value)
+			if key == "Parent" and value then
+				fire(value, "ChildAdded", self)
+			end
 		end
 		if watchers and self[key] ~= before then
 			fire(self, `property {key}`)
@@ -514,7 +520,12 @@ function Roblox.new(seed: number, store: { [string]: any }?): World
 	function METHODS:Kick(why: string)
 		world.kicked[self] = why
 	end
-	function METHODS:FireClient(player, text: string)
+	function METHODS:Emit() end
+	function METHODS:FireClient(player, text: string, velocity: any)
+		if self.Name == "BlobLaunch" then
+			table.insert(world.launched, { player = player, action = text, velocity = velocity })
+			return
+		end
 		assert(self.Name == "Notify", `nothing listens to {self} here`)
 		world.told[player] = world.told[player] or {}
 		table.insert(world.told[player], text)

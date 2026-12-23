@@ -1,9 +1,10 @@
 --!strict
 -- Server controller for interactive Kettle Lake Water Blob launches (refs #9).
 -- Watches Camp.Sites for `water_blob` (handles DebugFullCamp, Season 4 purchase, and New Season rebuilds),
--- detects pre-impact fall speeds on Heartbeat before Roblox's solver zeroes Y velocity, sends launch/bounce
--- impulses to client-network-owned characters via Remotes.BlobLaunch, and plays spring squash-and-stretch
--- plus splash particle bursts on both ends.
+-- follows each player's fall on Heartbeat (BlobPhysics.fall), sends launch/bounce impulses to client-network-owned
+-- characters via Remotes.BlobLaunch, and plays spring squash-and-stretch plus splash particle bursts on both ends.
+-- Nothing listens to that remote here: a launch comes only from where the server sees the players. Campers' rides
+-- (ToyTrip) are theirs alone: no player moves a camper, and no camper launches a player.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -76,6 +77,10 @@ end
 
 type AnimTarget = { part: BasePart, baseSize: Vector3, baseCFrame: CFrame }
 
+-- The prompt hangs at a standing player's root, and reaches far enough for one anywhere on the launch pad but not for a
+-- swimmer under it, who can't be launched.
+local PROMPT_REACH = 10
+
 local function attach(model: Model)
 	if model:GetAttribute("BlobAttached") == true then
 		return
@@ -144,8 +149,11 @@ local function attach(model: Model)
 	promptAnchor.CanQuery = false
 	promptAnchor.Transparency = 1
 	promptAnchor.Size = Vector3.one
-	promptAnchor.CFrame =
-		CFrame.new(BlobPhysics.LAUNCH_ANCHOR.x, BlobPhysics.LAUNCH_ANCHOR.y + 1.5, BlobPhysics.LAUNCH_ANCHOR.z)
+	promptAnchor.CFrame = CFrame.new(
+		BlobPhysics.LAUNCH_ANCHOR.x,
+		BlobPhysics.LAUNCH_ANCHOR.y + BlobPhysics.STAND,
+		BlobPhysics.LAUNCH_ANCHOR.z
+	)
 	promptAnchor.Parent = model
 
 	local prompt = Instance.new("ProximityPrompt")
@@ -153,7 +161,7 @@ local function attach(model: Model)
 	prompt.ActionText = "Launch!"
 	prompt.ObjectText = "Water Blob"
 	prompt.HoldDuration = 0
-	prompt.MaxActivationDistance = 14
+	prompt.MaxActivationDistance = PROMPT_REACH
 	prompt.RequiresLineOfSight = false
 	prompt.Parent = promptAnchor
 
@@ -161,7 +169,7 @@ local function attach(model: Model)
 	local animStarted = -math.huge
 	local animPower = 0
 	local animating = false
-	local peakFall: { [Player]: number } = {}
+	local falls: { [Player]: { BlobPhysics.Seen } } = {} -- BlobPhysics.fall
 
 	local function playBounceAnimation(power: number)
 		animStarted = os.clock()
@@ -184,7 +192,7 @@ local function attach(model: Model)
 
 	local function launchPlayer(player: Player, pos: Vector3, power: number)
 		local vel = BlobPhysics.launchVelocity(pos.X, pos.Y, pos.Z, power)
-		launchRemote:FireClient(player, "launch", Vector3.new(vel.vx, vel.vy, vel.vz), power)
+		launchRemote:FireClient(player, "launch", Vector3.new(vel.vx, vel.vy, vel.vz))
 	end
 
 	local conns: { RBXScriptConnection } = {}
@@ -202,17 +210,7 @@ local function attach(model: Model)
 				return
 			end
 			local pos = hrp.Position
-			if (pos - promptAnchor.Position).Magnitude > 14 then
-				return
-			end
-			local z = BlobPhysics.zone(pos.X, pos.Y, pos.Z)
-			local nearTip = z == "launch"
-				or (
-					math.abs(pos.X - blob.cx) <= blob.sx / 2 + 2
-					and pos.Z >= blob.zMin - 2
-					and pos.Z <= BlobPhysics.LAUNCH_Z_MAX + 2
-				)
-			if not nearTip then
+			if BlobPhysics.zone(pos.X, pos.Y, pos.Z) ~= "launch" then
 				return
 			end
 			lastTrigger = now
@@ -224,13 +222,13 @@ local function attach(model: Model)
 	table.insert(
 		conns,
 		Players.PlayerRemoving:Connect(function(player: Player)
-			peakFall[player] = nil
+			falls[player] = nil
 		end)
 	)
 
 	table.insert(
 		conns,
-		RunService.Heartbeat:Connect(function(dt: number)
+		RunService.Heartbeat:Connect(function()
 			if model.Parent == nil then
 				return
 			end
@@ -243,18 +241,23 @@ local function attach(model: Model)
 					animating = false
 				else
 					local scaleY, pitchRad = BlobPhysics.deformation(elapsed, animPower)
+					-- One move for the box and the mesh over it: the mesh is turned a quarter, so its own axes aren't
+					-- the box's.
+					local rest = targets[1].baseCFrame
+					local move = rest
+						* CFrame.new(0, (scaleY - 1) * blob.sy * 0.35, 0)
+						* CFrame.Angles(pitchRad, 0, 0)
+						* rest:Inverse()
 					for _, t in targets do
 						if t.part.Parent then
-							local yOffset = (scaleY - 1) * t.baseSize.Y * 0.35
 							t.part.Size = Vector3.new(t.baseSize.X, t.baseSize.Y * scaleY, t.baseSize.Z)
-							t.part.CFrame = t.baseCFrame * CFrame.new(0, yOffset, 0) * CFrame.Angles(pitchRad, 0, 0)
+							t.part.CFrame = move * t.baseCFrame
 						end
 					end
 					syncPads()
 				end
 			end
 
-			local jumpTriggered = false
 			local jumper: Player? = nil
 			local impactSpeed = 0
 
@@ -262,44 +265,27 @@ local function attach(model: Model)
 				local character = player.Character
 				local hrp = character and character:FindFirstChild("HumanoidRootPart")
 				if not (hrp and hrp:IsA("BasePart")) then
-					peakFall[player] = nil
+					falls[player] = nil
 					continue
 				end
 				local pos = hrp.Position
-				local horizDist = math.sqrt((pos.X - blob.cx) ^ 2 + (pos.Z - blob.cz) ^ 2)
-				if horizDist <= 35 then
-					local vy = hrp.AssemblyLinearVelocity.Y
-					if pos.Y > blob.top + 1.5 and vy < 0 then
-						local down = -vy
-						if down > (peakFall[player] or 0) then
-							peakFall[player] = down
-						end
-					end
-					local z = BlobPhysics.zone(pos.X, pos.Y, pos.Z)
-					local recorded = peakFall[player] or 0
-					if
-						not jumpTriggered
-						and z == "jump"
-						and pos.Y <= blob.top + 5.0
-						and BlobPhysics.triggers(recorded)
-						and BlobPhysics.canTrigger(lastTrigger, now)
-					then
-						jumpTriggered = true
-						jumper = player
-						impactSpeed = recorded
-					elseif pos.Y <= blob.top + 1.5 and math.abs(vy) < 4 then
-						peakFall[player] = math.max(0, recorded - dt * 120)
-					end
-				else
-					peakFall[player] = 0
+				if math.sqrt((pos.X - blob.cx) ^ 2 + (pos.Z - blob.cz) ^ 2) > 35 then
+					falls[player] = nil
+					continue
+				end
+				local seen = falls[player] or {}
+				falls[player] = seen
+				local hit = BlobPhysics.fall(seen, now, pos.X, pos.Y, pos.Z)
+				if hit and not jumper and BlobPhysics.canTrigger(lastTrigger, now) then
+					jumper = player
+					impactSpeed = hit
 				end
 			end
 
-			if jumpTriggered and jumper then
+			if jumper then
 				local power = BlobPhysics.power(impactSpeed)
 				local bounceY = BlobPhysics.jumperBounce(impactSpeed)
 				lastTrigger = now
-				peakFall[jumper] = 0
 				for _, other in Players:GetPlayers() do
 					if other ~= jumper then
 						local otherChar = other.Character
@@ -312,13 +298,13 @@ local function attach(model: Model)
 						end
 					end
 				end
-				launchRemote:FireClient(jumper, "bounce", Vector3.new(0, bounceY, 0), power)
+				launchRemote:FireClient(jumper, "bounce", Vector3.new(0, bounceY, 0))
 				playBounceAnimation(power)
 			end
 		end)
 	)
 
-	-- Keep late-loading BlobMesh (e.g. PR #39) animated in sync with the base Box.
+	-- The mesh loads after the box (Art): it moves with it from then on.
 	table.insert(
 		conns,
 		model.ChildAdded:Connect(function(child: Instance)
@@ -339,15 +325,7 @@ local function attach(model: Model)
 end
 
 function BlobService.start()
-	local remotes = ReplicatedStorage:WaitForChild("Remotes")
-	local existing = remotes:FindFirstChild("BlobLaunch")
-	if existing and existing:IsA("RemoteEvent") then
-		launchRemote = existing
-	else
-		launchRemote = Instance.new("RemoteEvent")
-		launchRemote.Name = "BlobLaunch"
-		launchRemote.Parent = remotes
-	end
+	launchRemote = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("BlobLaunch") :: RemoteEvent -- CampService
 
 	task.spawn(function()
 		local camp = Workspace:WaitForChild("Camp")

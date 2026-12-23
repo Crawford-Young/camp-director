@@ -2750,6 +2750,9 @@ function CampService.start()
 	local buy = Instance.new("RemoteEvent")
 	buy.Name = "Buy"
 	buy.Parent = remotes
+	local blobLaunch = Instance.new("RemoteEvent") -- BlobService
+	blobLaunch.Name = "BlobLaunch"
+	blobLaunch.Parent = remotes
 	remotes.Parent = ReplicatedStorage
 	campState = Instance.new("Folder")
 	campState.Name = "CampState"

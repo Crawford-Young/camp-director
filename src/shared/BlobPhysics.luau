@@ -8,6 +8,8 @@ local Waterfront = require("./Waterfront")
 
 export type Zone = "jump" | "launch" | "middle"
 export type Velocity = { vx: number, vy: number, vz: number }
+-- A root's height at a time.
+export type Seen = { at: number, y: number }
 export type Bounds = {
 	cx: number,
 	cy: number,
@@ -25,7 +27,14 @@ export type Bounds = {
 local BlobPhysics = {}
 
 BlobPhysics.GRAVITY = 196.2
-BlobPhysics.MIN_IMPACT_SPEED = 22 -- walking/hopping won't fire; jumping off LaunchPlatform (~64 studs/s) triggers hard
+-- Studs a player has to have come down onto the blob: more than a jump on the spot rises (7.2), less than the step off
+-- the LaunchPlatform (10.5).
+BlobPhysics.MIN_DROP = 9
+BlobPhysics.FALL_SECONDS = 0.5 -- a fall off the platform takes 0.33, off the top of a jump there 0.42
+BlobPhysics.STAND = 3 -- a standing character's root over its feet
+BlobPhysics.TOUCH = 5 -- a root this far or less over the top has landed (or is about to)
+-- Impact speeds the launch power runs between, 0 to 1. Stepping off the LaunchPlatform is about 64.
+BlobPhysics.MIN_IMPACT_SPEED = 22
 BlobPhysics.MAX_IMPACT_SPEED = 78
 BlobPhysics.SOLO_POWER = 0.72 -- power used when a solo player triggers the Launch! ProximityPrompt
 BlobPhysics.COOLDOWN = 1.35
@@ -68,7 +77,6 @@ local blob: Bounds = table.freeze({
 })
 
 BlobPhysics.BLOB = blob
-BlobPhysics.ENTRY = table.freeze({ x = ep.x, z = ep.z })
 
 -- North 16x16 impact pad under LaunchPlatform (z in [-50, -34]) and south 16x14 launch tip (z in [-78, -64]).
 BlobPhysics.JUMP_Z_MIN = blob.zMax - 16
@@ -85,13 +93,14 @@ BlobPhysics.LAUNCH_ANCHOR = table.freeze({
 	z = (blob.zMin + BlobPhysics.LAUNCH_Z_MAX) / 2,
 })
 
--- Which zone of the blob (x, y, z) sits inside, or nil when off the blob.
+-- Which zone of the blob a character whose root is at (x, y, z) is on or just over, or nil when off the blob. Under its
+-- top is off it: that is a swimmer alongside.
 function BlobPhysics.zone(x: number, y: number, z: number): Zone?
 	if
 		math.abs(x - blob.cx) > blob.sx / 2 + 1.0
 		or z < blob.zMin - 1.0
 		or z > blob.zMax + 1.0
-		or y < blob.top - 3.5
+		or y < blob.top
 		or y > blob.top + 8.0
 	then
 		return nil
@@ -104,15 +113,36 @@ function BlobPhysics.zone(x: number, y: number, z: number): Zone?
 	return "middle"
 end
 
-function BlobPhysics.triggers(fallSpeed: number): boolean
-	return fallSpeed >= BlobPhysics.MIN_IMPACT_SPEED
+-- Follows one player's fall: `seen` is their root's recent heights, kept between calls, and (x, y, z) where it is at
+-- `now`. On the step they come down in the jump zone from MIN_DROP or more, returns the speed they hit it at. Heights
+-- and not speeds, because a standing player's speed is 0 and the server sees a falling one's only now and then: the top
+-- of a fall is where they are slowest. Only FALL_SECONDS back, so walking down the tower's stairs isn't a fall.
+function BlobPhysics.fall(seen: { Seen }, now: number, x: number, y: number, z: number): number?
+	local zone = BlobPhysics.zone(x, y, z)
+	if y >= blob.top and (zone == nil or y > blob.top + BlobPhysics.TOUCH) then
+		while seen[1] and now - seen[1].at > BlobPhysics.FALL_SECONDS do
+			table.remove(seen, 1)
+		end
+		table.insert(seen, { at = now, y = y })
+		return nil
+	end
+	-- On the blob, or in the water beside it.
+	local peak = y
+	for _, s in seen do
+		if now - s.at <= BlobPhysics.FALL_SECONDS then
+			peak = math.max(peak, s.y)
+		end
+	end
+	table.clear(seen)
+	local drop = peak - (blob.top + BlobPhysics.STAND)
+	if zone == "jump" and drop >= BlobPhysics.MIN_DROP then
+		return math.sqrt(2 * BlobPhysics.GRAVITY * drop)
+	end
+	return nil
 end
 
 -- Normalised impact strength in [0, 1]; 0 below MIN_IMPACT_SPEED.
 function BlobPhysics.power(fallSpeed: number): number
-	if fallSpeed < BlobPhysics.MIN_IMPACT_SPEED then
-		return 0
-	end
 	return math.clamp(
 		(fallSpeed - BlobPhysics.MIN_IMPACT_SPEED) / (BlobPhysics.MAX_IMPACT_SPEED - BlobPhysics.MIN_IMPACT_SPEED),
 		0,
@@ -147,7 +177,7 @@ end
 
 -- Upward rebound velocity for the player who jumped onto the north impact zone.
 function BlobPhysics.jumperBounce(fallSpeed: number): number
-	return math.clamp(fallSpeed * 0.42, 24, 42)
+	return math.min(fallSpeed * 0.42, 42)
 end
 
 function BlobPhysics.canTrigger(lastTime: number, now: number): boolean
