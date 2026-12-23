@@ -78,7 +78,8 @@ local UPGRADE_PAD_SIDE = 11
 -- Bed numbers a cabin slot takes up, whatever its level: a lodge that grows leaves every camper its bed.
 local BED_STRIDE = Scale.CAPACITY.lodge
 -- The owned-structure band over a door, between the door's top and the ceiling.
-local BAND_HEIGHT = 1.5
+local BAND_HEIGHT = 0.7
+local BAND_LIFT = 0.55 -- the band's middle over the door's top
 local BAND_DEPTH = 0.2
 local BANNER_POLE = 10
 -- How long a counselor stands at each stop of its beat (Shared.Patrol).
@@ -1508,13 +1509,13 @@ local function doorBand(folder: Instance, site: Site, shell: Scale.Building, col
 	local fx, fz = doorFacing(site)
 	local face = shell.depth / 2 + Scale.WALL + BAND_DEPTH / 2
 	local x, z = site.x + fx * face, site.z + fz * face
-	-- The shell's floor is its site's flat pad; the band sits midway between the door's top and the ceiling.
-	local y = CampBuilder.ground(site).Y + (door.height + shell.ceiling) / 2
+	-- The shell's floor is its site's flat pad; the band is a slim lintel just over the door.
+	local y = CampBuilder.ground(site).Y + door.height + BAND_LIFT
 	CampBuilder.part({
 		size = Vector3.new(door.width + 2, BAND_HEIGHT, BAND_DEPTH),
 		cframe = CFrame.lookAt(Vector3.new(x, y, z), Vector3.new(x + fx, y, z + fz)),
 		color = color,
-		material = Enum.Material.Neon,
+		material = Enum.Material.SmoothPlastic,
 		collide = false,
 		name = "DoorBand",
 	}, folder)

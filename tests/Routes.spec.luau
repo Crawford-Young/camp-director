@@ -518,6 +518,24 @@ describe("Routes.path", function()
 			end
 		end
 	end)
+	it("goes round the water onto the network and off it where there is a dry way", function()
+		-- By the lake, west of the creek, and south-west of it: the nearest trail is across the water from each.
+		local gate = Paths.DROP_OFF
+		for _, spot in { { x = -98, z = 18 }, { x = -56, z = 48 }, { x = -80, z = 198 }, { x = -38, z = 162 } } do
+			for _, path in { Routes.path(spot.x, spot.z, gate.x, gate.z), Routes.path(gate.x, gate.z, spot.x, spot.z) } do
+				local first = path[1].x == spot.x and path[1].z == spot.z
+				local a = if first then path[1] else path[#path - 1]
+				local b = if first then path[2] else path[#path]
+				local n = math.ceil(dist(a, b))
+				for k = 0, n do
+					local x, z = a.x + (b.x - a.x) * k / n, a.z + (b.z - a.z) * k / n
+					if Heightmap.water(x, z) then
+						error(`the hop at {spot.x}, {spot.z} is in the water at {x}, {z}`)
+					end
+				end
+			end
+		end
+	end)
 	it("walks the built paths between the two end hops", function()
 		for _, w in walks() do
 			local path = Routes.path(w.from.x, w.from.z, w.to.x, w.to.z, w.site)
@@ -585,10 +603,12 @@ describe("Routes.path", function()
 			end
 		end
 	end)
-	it("walks at most 1.6 times the stop-to-stop route plus the end hops", function()
+	it("walks at most 1.6 times the stop-to-stop route plus the end hops, 1.8 where the short hop wades", function()
 		for _, w in walks() do
 			local ratio = Routes.length(Routes.path(w.from.x, w.from.z, w.to.x, w.to.z, w.site)) / w.base
-			if ratio >= 1.6 then
+			-- The network's nearest point to the dock is 38 off across the lake, 23 of it water.
+			local most = if w.name == "lodge 1 door -> waterfront dock" then 1.8 else 1.6
+			if ratio >= most then
 				error(`{w.name}: {ratio} times the network route`)
 			end
 		end

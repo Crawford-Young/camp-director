@@ -112,6 +112,12 @@ local function number(of: Instance, name: string): number
 	return if type(value) == "number" then value else 0
 end
 
+-- The Cash Pack button, with what it pays once the player's save is open.
+local function packText(): string
+	local amount = number(player, "CashPack")
+	return if amount > 0 then `Cash Pack: {Format.cash(amount)}` else "Cash Pack"
+end
+
 local function isDirector(): boolean
 	return player:GetAttribute("Role") == "director"
 end
@@ -183,9 +189,31 @@ local roster = panel("Campers", gui)
 roster.AnchorPoint = Vector2.new(1, 0)
 roster.Position = UDim2.new(1, -12, 0, 12)
 roster.Size = UDim2.fromOffset(240, 300)
-local rosterTitle = text(roster, 24, 20, 0)
-rosterTitle.Text = "Campers"
+-- The list folds down to its title, so it needn't cover what stands behind it, and is only as tall as its rows.
+local ROSTER_TITLE, ROSTER_ROW, ROSTER_MAX, ROSTER_PAD = 24, 20, 300, 10
+local rosterOpen = true
 local rows = Instance.new("ScrollingFrame")
+local rosterTitle = Instance.new("TextButton")
+rosterTitle.Name = "Fold"
+rosterTitle.Size = UDim2.new(1, 0, 0, ROSTER_TITLE)
+rosterTitle.BackgroundTransparency = 1
+rosterTitle.Font = Enum.Font.FredokaOne
+rosterTitle.TextSize = 20
+rosterTitle.TextColor3 = INK
+rosterTitle.TextXAlignment = Enum.TextXAlignment.Left
+rosterTitle.Parent = roster
+local function fitRoster(count: number)
+	local open = rosterOpen and count > 0
+	rosterTitle.Text = if rosterOpen then "Campers  –" else "Campers  +"
+	rows.Visible = open
+	local listed = if open then 4 + count * (ROSTER_ROW + 2) else 0
+	roster.Size = UDim2.fromOffset(240, math.min(ROSTER_MAX, 2 * ROSTER_PAD + ROSTER_TITLE + listed))
+end
+local rosterCount = 0
+rosterTitle.Activated:Connect(function()
+	rosterOpen = not rosterOpen
+	fitRoster(rosterCount)
+end)
 rows.Position = UDim2.fromOffset(0, 28)
 rows.Size = UDim2.new(1, 0, 1, -28)
 rows.BackgroundTransparency = 1
@@ -264,7 +292,6 @@ local function ownedActivities(): { [string]: boolean }
 	local owned = {}
 	local raw = CampState:GetAttribute("Activities")
 	if type(raw) == "string" then
-		-- Studio's test players have negative ids.
 		for id in string.gmatch(raw, "[^,]+") do
 			owned[id] = true
 		end
@@ -277,7 +304,7 @@ local function cabinLevels(): { number }
 	local levels = {}
 	local raw = CampState:GetAttribute("CabinLevels")
 	if type(raw) == "string" then
-		for level in string.gmatch(raw, "-?%d+") do
+		for level in string.gmatch(raw, "%d+") do
 			table.insert(levels, tonumber(level) :: number)
 		end
 	end
@@ -293,7 +320,6 @@ local function ownedOutfits(): { [string]: boolean }
 	local owned = {}
 	local raw = CampState:GetAttribute("Outfits")
 	if type(raw) == "string" then
-		-- Studio's test players have negative ids.
 		for id in string.gmatch(raw, "[^,]+") do
 			owned[id] = true
 		end
@@ -478,7 +504,7 @@ local function addOwnRows(add: Add)
 	end
 	local pack = Products.developerProducts.cashPack
 	if Products.isEnabled(pack) then
-		packButton = add(`Cash Pack: {Format.cash(number(player, "CashPack"))}`, ROBUX_BLUE, function()
+		packButton = add(packText(), ROBUX_BLUE, function()
 			MarketplaceService:PromptProductPurchase(player, pack)
 		end)
 	end
@@ -708,10 +734,10 @@ local function refreshRoster(folder: Instance?)
 			child:Destroy()
 		end
 	end
-	if not folder then
-		return
-	end
-	for _, camper in folder:GetChildren() do
+	local campers = if folder then folder:GetChildren() else {}
+	rosterCount = #campers
+	fitRoster(rosterCount)
+	for _, camper in campers do
 		local missing = camper:GetAttribute("Missing") == true
 		local status = camper:GetAttribute("Status")
 		-- Mood and fights (Shared.Fights): fighting campers list right after the missing ones, flagged the same way.
@@ -722,7 +748,7 @@ local function refreshRoster(folder: Instance?)
 		local feeling = Fights.label(if type(mood) == "number" then mood else Fights.START, fightState)
 		-- The need it is lowest on, once that is low (Timetable.feeling): hungry, tired or bored.
 		local lacking = camper:GetAttribute("Feeling")
-		local row = text(rows, 20, 15, if missing then 0 elseif fighting then 1 else 2)
+		local row = text(rows, ROSTER_ROW, 15, if missing then 0 elseif fighting then 1 else 2)
 		row.TextColor3 = if missing or fighting then RED else INK
 		-- The mood comes before the status: the row is cut off at the end, and a status can be longer than it.
 		local mark = if missing or fighting then "! " else ""
@@ -823,7 +849,7 @@ while true do
 		warn(`[CampHud] refresh failed: {err}`)
 	end
 	if packButton and packButton.Parent then
-		packButton.Text = `Cash Pack: {Format.cash(number(player, "CashPack"))}`
+		packButton.Text = packText()
 	end
 	task.wait(0.5)
 end
