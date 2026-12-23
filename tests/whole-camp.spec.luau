@@ -10,6 +10,7 @@ local CampDay = require("../src/shared/CampDay")
 local Economy = require("../src/shared/Economy")
 local Fights = require("../src/shared/Fights")
 local Harness = require("./harness")
+local MissingRules = require("../src/shared/MissingRules")
 local Rating = require("../src/shared/Rating")
 local Roblox = require("./roblox")
 local Seasons = require("../src/shared/Seasons")
@@ -181,8 +182,10 @@ local STATUS_SECONDS = 200 -- longer than any block of the day, with the walk to
 local RIDE_SECONDS = 60
 local COUNSELOR_SECONDS = 90 -- longer than a stop on a counselor's round, or a fight it stands at
 local STAY_SECONDS = 2.5 * DAY -- a stay is up to 900 s, held up by fights, straying and the night
+local CALLED_BACK_SECONDS = 60 -- longer than the way from anywhere in camp to the fence
 
 local wentHome, returned, cooledOff, stormedOff, mostAsleep = 0, 0, 0, 0, 0
+local sleptIn: { [number]: boolean } = {} -- the lodges campers have slept in, 38 by 28 studs, by cabin slot
 local counselors: { [any]: any } = {} -- where each last stood and since when
 local block, blockLeft = "", 0
 local canGo = false -- whether both places in PLACE have been there since the bell rang
@@ -225,7 +228,18 @@ local function watchCampers()
 		here[model] = true
 		local s = seen[model]
 		local at, status = model.PrimaryPart.Position, model:GetAttribute("Status")
-		asleep += if status == "Asleep" then 1 else 0
+		if status == "Asleep" then
+			asleep += 1
+			for slot, cabin in Sites.CABINS do
+				if math.abs(at.X - cabin.x) <= 19 and math.abs(at.Z - cabin.z) <= 14 then
+					sleptIn[slot] = true
+				end
+			end
+		end
+		check(
+			not (s.calledBack and model:GetAttribute("Missing")) or now - s.calledBack > CALLED_BACK_SECONDS,
+			`{s.name} went missing {now - (s.calledBack or 0)} s after being called back`
+		)
 		if status ~= s.status then
 			if s.status == "Heading back to camp" then
 				returned += 1
@@ -323,7 +337,7 @@ local function prompt(folder: any, action: string, title: string?): any
 end
 
 local ann, ben
-local brokenUp, rescues, calledBack = 0, 0, 0
+local brokenUp, rescues, calledBack, atFence = 0, 0, 0, 0
 local onCounselor = false -- whether fights are left to the counselor
 local since: { [any]: number } = {} -- when a prompt was first seen
 
@@ -334,9 +348,21 @@ local function paidBonus(by: any)
 	end
 end
 
+local function callBack(straying: any)
+	local camper = straying.Parent
+	while not seen[camper] do
+		camper = camper.Parent
+	end
+	world.press(ben, straying)
+	check(straying.Parent == nil, `{ben} called nobody back`)
+	seen[camper].calledBack = world.now
+	calledBack += 1
+	paidBonus(ben)
+end
+
 -- Ann breaks up the first fight and the second runs its course; Ben breaks up the rest. She brings back the first camper
 -- lost for a while, and Ben, who is paid for it, the rest. Ben also calls back campers on their way out: one after two
--- rescues, and all of them once the camp has its campfire.
+-- rescues, one just past the fence (watchFence), and all of them once the camp has its campfire.
 local function keepWatch()
 	local fight = ann.Parent and prompt(camp.Fights, "Break up")
 	if fight and brokenUp + stormedOff ~= 1 and not onCounselor then
@@ -358,10 +384,25 @@ local function keepWatch()
 	end
 	local straying = rescues > 1 and (calledBack == 0 or owns("campfire")) and prompt(camp.Campers, "Call back")
 	if straying then
-		world.press(ben, straying)
-		check(straying.Parent == nil, "a camper called back strayed on")
-		calledBack += 1
-		paidBonus(ben)
+		callBack(straying)
+	end
+end
+
+-- One camper is called back at the last moment: past the fence, but not yet counted missing.
+local function watchFence()
+	if rescues == 0 or atFence > 0 then
+		return
+	end
+	for _, model in camp.Campers:GetChildren() do
+		local at = model.PrimaryPart.Position
+		local straying = MissingRules.isOutside(at.X, at.Z) and prompt(model, "Call back")
+		if straying then
+			callBack(straying)
+			local status = model:GetAttribute("Status")
+			check(status == "Heading back to camp", `{model} was called back past the fence and is "{status}"`)
+			atFence += 1
+			return
+		end
 	end
 end
 
@@ -372,6 +413,7 @@ local function play(seconds: number, act: (() -> ())?, done: (() -> boolean)?): 
 		world.step(FRAME)
 		watchCampers()
 		watchBells()
+		watchFence()
 		if world.now % 1 == 0 then
 			if done and done() then
 				return true
@@ -442,6 +484,9 @@ local function story()
 	-- A new camp, on the starting cash. Ben joins a minute later.
 	books.camp = config.startingCash
 	ann = world.join("Ann", ANN)
+	while published("Activities") == nil and #world.errors == 0 and world.now < opened + 30 do
+		world.step(FRAME) -- her save is loading
+	end
 	play(60)
 	did.annDirects = ann:GetAttribute("Role") == "director"
 	local at = ann.Character.PrimaryPart.Position
@@ -469,7 +514,7 @@ local function story()
 
 	-- With nothing to eat or do, campers wander off and fight.
 	did.trouble = play(4 * DAY, keepWatch, function()
-		return brokenUp > 1 and stormedOff > 0 and rescues > 1 and calledBack > 0
+		return brokenUp > 1 and stormedOff > 0 and rescues > 1 and calledBack > 0 and atFence > 0
 	end)
 
 	-- A counselor, who breaks up the next fight.
@@ -505,7 +550,10 @@ local function story()
 	end)
 	did.full = mostCampers
 	-- Nothing but the autosave has written this.
-	did.autosaved = #saved(ANN).activities == 3 and saved(ANN).counselors == 1 and saved(ANN).lock ~= nil
+	did.autosaved = #saved(ANN).activities == 3
+		and saved(ANN).counselors == 1
+		and saved(ANN).lock ~= nil
+		and saved(BEN).cash > config.startingCash
 	world.press(ann, prompt(camp.Dynamic, "Start (resets camp)"))
 	books.camp = config.startingCash
 	books.staff[ben].rebirths = 1
@@ -516,7 +564,7 @@ local function story()
 		and published("Counselors") == 0
 		and #camp.Counselors:GetChildren() == 0
 		and told(ben, "You earned this season too")
-	did.seasonSaved = saved(ANN).rebirths == 1
+	did.seasonSaved = saved(ANN).rebirths == 1 and saved(BEN).rebirths == 1
 
 	-- Ben buys shoes with his own pay and, once Ann lets staff spend, the Mess Hall with the camp's cash. Ann adds a
 	-- second cabin.
@@ -537,12 +585,12 @@ local function story()
 	end, function()
 		return published("CabinLevels") == "1,1"
 	end)
-	-- With something to do again, campers stay in at night: more sleep than the first cabin has beds.
+	-- With something to do again, campers stay in at night: more sleep than the first cabin has beds, some in the second.
 	did.slept = play(3 * DAY, function()
 		keepWatch()
 		build(ann, { "hammocks", "campfire" })
 	end, function()
-		return mostAsleep > Economy.capacity(config, { 1 })
+		return mostAsleep > Economy.capacity(config, { 1 }) and sleptIn[2] == true
 	end)
 	did.cabin = did.cabin and stands(cabinSite(2)) and not stands(cabinSite(3))
 
