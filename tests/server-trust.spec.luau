@@ -1,7 +1,8 @@
 --!nocheck
 -- Plays the real server code (src/server, on the stand-ins in tests/roblox.luau) against clients that lie: passes they
--- never bought, purchases with nonsense in them, and asks from someone with no right to ask. What the engine itself
--- lets a client do (move its own character, press a prompt from afar) isn't shown here.
+-- never bought, purchases with nonsense in them, and asks from someone with no right to ask. And against another server
+-- that has had the player's save. What the engine itself lets a client do (move its own character, press a prompt from
+-- afar) isn't shown here.
 
 local Economy = require("../src/shared/Economy")
 local Harness = require("./harness")
@@ -489,3 +490,43 @@ for _, kind: any in PADS do
 		end)
 	end)
 end
+
+-- This server's lock on a save can run out while Roblox's saving is down. A player who left could then have played on
+-- another server, and paid there, before this one's save gets through.
+describe("a save another server has had since", function()
+	local key = `player_{ANN}`
+	local function elsewhere(lock: any): (any, any)
+		local at = open()
+		local save = table.clone(at.world.store[key])
+		save.cash, save.receipts, save.lock = 777, { "bought elsewhere" }, lock
+		at.world.store[key] = save
+		return at, save
+	end
+	local function keeps(lock: any)
+		local at, save = elsewhere(lock)
+		local decision
+		coroutine.wrap(function()
+			decision = at.world.game:GetService("MarketplaceService").ProcessReceipt({
+				PurchaseId = "bought here",
+				ProductId = Products.developerProducts.cashPack,
+				PlayerId = ANN,
+			})
+		end)()
+		at.run(65) -- past an autosave
+		expect(tostring(decision)).toBe("Enum.ProductPurchaseDecision.NotProcessedYet") -- Roblox asks again
+		expect(at.world.store[key]).toEqual(save)
+		expect(at.ann:GetAttribute("Saving")).toBe(false)
+		at.world.leave(at.ann)
+		at.run(2)
+		expect(at.world.store[key]).toEqual(save)
+		expect(at.world.errors).toEqual({})
+	end
+
+	it("is left alone while that server holds it", function()
+		keeps({ jobId = "another server", time = os.time() })
+	end)
+
+	it("is left alone once that server has let go of it", function()
+		keeps(nil)
+	end)
+end)
