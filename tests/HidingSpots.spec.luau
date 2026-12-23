@@ -11,6 +11,8 @@ local Routes = require("../src/shared/Routes")
 local Scale = require("../src/shared/Scale")
 local Scatter = require("../src/shared/Scatter")
 local Sites = require("../src/shared/Sites")
+local fingerprint = require("./fingerprint")
+local plain = require("./plain")
 
 type Point = Sites.Point
 
@@ -87,6 +89,19 @@ describe("HidingSpots.spots", function()
 								error(`{id} -> {spot.x}, {spot.z} walks into the {t.kind} at {t.x}, {t.z}`)
 							end
 						end
+					end
+				end
+			end
+		end
+	end)
+
+	-- The one from the first stop is asked about on its own first, so the few spots picked can't show that the rest are.
+	it("leaves every way off the trails to each place that qualifies clear", function()
+		for _, spot in all do
+			for _, leg in MissingRules.exits(spot) do
+				for _, t in scatter do
+					if Paths.pointToSegment(t.x, t.z, leg.a, leg.b) < t.solid + config.clear then
+						error(`the way out to {spot.x}, {spot.z} meets the {t.kind} at {t.x}, {t.z}`)
 					end
 				end
 			end
@@ -406,5 +421,53 @@ describe("HidingSpots.hidden", function()
 			end
 		end
 		expect(byTree > 0).toBe(true)
+	end)
+end)
+
+-- hidden leaves out the trees too far from the line of sight to cover any of the camper.
+describe("HidingSpots.hidden's shortcut", function()
+	it("changes nothing: the same places are hidden as when every tree is looked at", function()
+		local slow = plain("HidingSpots", "ROUNDING", "math.huge")
+		local wide = with({ camperWidth = 10, treeWidth = 1 })
+		local hidden = 0
+		for x = -250, 250, 10 do
+			for z = -350, 350, 10 do
+				local p = { x = x + z % 7, z = z + x % 9 }
+				for _, c in { config, wide } do
+					local quick = HidingSpots.hidden(c, p)
+					hidden += if quick then 1 else 0
+					if quick ~= slow.hidden(c, p) then
+						error(`{p.x}, {p.z} is {if quick then "" else "not "}hidden`)
+					end
+				end
+			end
+		end
+		expect(hidden > 100).toBe(true)
+	end)
+end)
+
+-- Before asking for every leg out to a spot, it looks at the last leg from the first stop.
+describe("HidingSpots' quick look at a spot", function()
+	it("looks at a leg that is one of the legs out to it", function()
+		local stop = Routes.stop(Routes.STOP_IDS[1])
+		for i = 1, #all, 10 do
+			local route = MissingRules.walkOut(stop.x, stop.z, all[i])
+			local a, b = route[#route - 1], route[#route]
+			local found = false
+			for _, leg in MissingRules.exits(all[i]) do
+				found = found or (distance(leg.a, a) == 0 and distance(leg.b, b) == 0)
+			end
+			expect(found).toBe(true)
+		end
+	end)
+end)
+
+-- Pinned so that a change meant only to be faster can't move a hiding spot. When one
+-- is meant to (new terrain, trails, art or rules), check the world and put the number the failure prints here.
+local SPOTS = 2710184859
+
+describe("HidingSpots' fingerprint", function()
+	it("has every spot where it was, in the same order", function()
+		expect(fingerprint(HidingSpots.spots())).toBe(SPOTS)
 	end)
 end)

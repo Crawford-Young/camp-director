@@ -11,6 +11,7 @@ local MissingRules = require("../src/shared/MissingRules")
 local Paths = require("../src/shared/Paths")
 local Routes = require("../src/shared/Routes")
 local Sites = require("../src/shared/Sites")
+local plain = require("./plain")
 
 local describe, it, expect = Harness.describe, Harness.it, Harness.expect
 
@@ -1079,6 +1080,67 @@ describe("Heightmap.edgeWalls", function()
 		end
 		for _, p in FENCE do
 			clear("the fence", p[1], p[2], 12)
+		end
+	end)
+end)
+
+-- height, water and inflowBank ask what is near once per square of ground and leave the rest out.
+describe("Heightmap's shortcuts", function()
+	local slow = plain("Heightmap", "ROUND", "math.huge") -- leaves nothing out
+	-- Asks anew all but at the point itself, so a shortcut that forgets how wide a square is shows.
+	local fine = plain("Heightmap", "CELL", "1 / 8")
+	local SQUARE = 8 -- its CELL
+
+	-- A point in every square of the map and of a border round it, somewhere else in each: `at` picks among the
+	-- square's corners, where a shortcut that looks too near shows first, and points inside.
+	local AT = { { 0, 0 }, { 7.99, 7.99 }, { 0.01, 7.99 }, { 7.99, 0.01 }, { 4, 4 }, { 1.3, 5.9 }, { 6.1, 2.7 } }
+	local function everySquare(first: number, body: (x: number, z: number) -> ())
+		local at = first
+		for x = -Heightmap.X_HALF - 5 * SQUARE, Heightmap.X_HALF + 4 * SQUARE, SQUARE do
+			for z = Heightmap.Z_MIN - 5 * SQUARE, Heightmap.Z_MAX + 4 * SQUARE, SQUARE do
+				local p = AT[at % #AT + 1]
+				at += 1
+				body((x // SQUARE) * SQUARE + p[1], (z // SQUARE) * SQUARE + p[2])
+			end
+		end
+	end
+
+	it("change nothing: the same heights, water and banks as looking at everything everywhere", function()
+		for first = 0, 1 do
+			everySquare(first, function(x: number, z: number)
+				for _, name in { "height", "water", "inflowBank" } do
+					local quick = (Heightmap :: any)[name](x, z)
+					for _, copy in { slow, fine } do
+						local full = copy[name](x, z)
+						if quick ~= full then
+							error(`{name} at {x}, {z} is {quick}, not {full}`)
+						end
+					end
+				end
+			end)
+		end
+	end)
+
+	it("hold for another seed's hills", function()
+		everySquare(3, function(x: number, z: number)
+			expect(Heightmap.height(x, z, 5)).toBe(slow.height(x, z, 5))
+		end)
+	end)
+
+	it("draw the ground from the heights, the first time and the next", function()
+		local function middle(at: number): number
+			return (at + 0.5) * Heightmap.GRID
+		end
+		for _ = 1, 2 do
+			for n = 0, 2000 do
+				local x, z = (n * 37.7) % 540 - 270, (n * 91.3) % 740 - 370
+				local i, k = math.floor(x / Heightmap.GRID - 0.5), math.floor(z / Heightmap.GRID - 0.5)
+				local fx, fz = (x - middle(i)) / Heightmap.GRID, (z - middle(k)) / Heightmap.GRID
+				local west = (1 - fz) * slow.height(middle(i), middle(k)) + fz * slow.height(middle(i), middle(k + 1))
+				local east = (1 - fz) * slow.height(middle(i + 1), middle(k))
+					+ fz * slow.height(middle(i + 1), middle(k + 1))
+				expect(Heightmap.drawn(x, z)).toBeCloseTo((1 - fx) * west + fx * east)
+			end
 		end
 	end)
 end)

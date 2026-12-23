@@ -12,6 +12,7 @@ local Scatter = require("../src/shared/Scatter")
 local Sites = require("../src/shared/Sites")
 local Waterfront = require("../src/shared/Waterfront")
 local WorldArt = require("../src/shared/WorldArt")
+local fingerprint = require("./fingerprint")
 
 local describe, it, expect = Harness.describe, Harness.it, Harness.expect
 
@@ -461,5 +462,25 @@ describe("Scatter.placed", function()
 				end
 			end
 		end
+	end)
+end)
+
+-- Pinned so that a change meant only to be faster can't move a tree, a rock or a boulder. When one
+-- is meant to (new terrain, trails, art or rules), check the world and put the number the failure prints here.
+local PLACED, BOULDERS = 2289326277, 4288954394
+
+describe("Scatter's fingerprint", function()
+	it("has every tree and rock where it was, in the same order", function()
+		expect(fingerprint(Scatter.placed())).toBe(PLACED)
+	end)
+
+	it("has every river boulder where it was, in the same order", function()
+		local flat = {}
+		for _, b in Scatter.riverBoulders() do
+			local record: any = table.clone(b)
+			record.size = string.format("%.6f %.6f %.6f", b.size.x, b.size.y, b.size.z)
+			table.insert(flat, record)
+		end
+		expect(fingerprint(flat)).toBe(BOULDERS)
 	end)
 end)
