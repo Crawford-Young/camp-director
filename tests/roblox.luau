@@ -482,13 +482,15 @@ function Roblox.new(seed: number, store: { [string]: any }?, swaps: { [string]: 
 
 	-- Players and characters --------------------------------------------------------------------
 
-	-- An R15 rig's shape as far as the server reads it: a root, a head and a Humanoid with its hips off the ground.
+	-- An R15 rig's shape as far as the server and the specs read it: a root, a head, a torso and a thigh to colour, and
+	-- a Humanoid with its hips off the ground.
 	local function rig(scale: number): any
 		local model = create("Model", "Rig")
 		local root = create("Part", "HumanoidRootPart", model)
 		root.Size = lune.Vector3.new(2, 2, 1) * scale
 		create("Part", "Head", model)
 		create("Part", "UpperTorso", model)
+		create("Part", "LeftUpperLeg", model)
 		local humanoid = create("Humanoid", "Humanoid", model)
 		humanoid.HipHeight = 2 * scale
 		humanoid.Health = 100
