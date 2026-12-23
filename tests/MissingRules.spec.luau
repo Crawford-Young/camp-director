@@ -209,6 +209,43 @@ describe("MissingRules.walkOut", function()
 			end
 		end
 	end)
+	it("leaves the trails by the legs exits() lists for the hideout, and by no others", function()
+		for _, h in HidingSpots.spots() do
+			local listed: { [string]: boolean } = {}
+			local left = 0
+			for _, leg in MissingRules.exits(h) do
+				local key = `{leg.a.x},{leg.a.z},{leg.b.x},{leg.b.z}`
+				expect(listed[key]).toBe(nil)
+				listed[key] = false
+				left += 1
+			end
+			for _, id in Routes.STOP_IDS do
+				local s = Routes.stop(id)
+				local route = MissingRules.walkOut(s.x, s.z, h)
+				-- The trail part is what Routes.path starts with too.
+				local trail, i = Routes.path(s.x, s.z, h.x, h.z), 1
+				while
+					i < #trail - 1
+					and route[i + 1].x == trail[i + 1].x
+					and route[i + 1].z == trail[i + 1].z
+					and not MissingRules.isOutside(trail[i + 1].x, trail[i + 1].z)
+				do
+					i += 1
+				end
+				for k = i + 1, #route do
+					local a, b = route[k - 1], route[k]
+					local key = `{a.x},{a.z},{b.x},{b.z}`
+					if listed[key] == nil then
+						error(`{id} -> {h.x}, {h.z} takes an unlisted leg from {a.x}, {a.z}`)
+					elseif listed[key] == false then
+						listed[key] = true
+						left -= 1
+					end
+				end
+			end
+			expect(left).toBe(0)
+		end
+	end)
 	it("crosses from inside to outside exactly once", function()
 		for name, s in starts do
 			for _, h in HidingSpots.spots() do

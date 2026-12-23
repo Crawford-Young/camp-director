@@ -1,7 +1,7 @@
 --!strict
 -- Deterministic tree and rock scatter, the pines round the valley's rim and the boulders lining the river:
 -- rejection-sampled over the terrain, kept dry, off every flat and path, clear of everything built (site pads,
--- waterfront parts, props and door stubs) and off the campers' ways out to their hideouts.
+-- waterfront parts, props, door stubs and the entrance) and off the landmarks and the ways out to them.
 
 local Boundary = require("./Boundary")
 local Decor = require("./Decor")
@@ -10,7 +10,7 @@ local Heightmap = require("./Heightmap")
 local MissingRules = require("./MissingRules")
 local Paths = require("./Paths")
 local Props = require("./Props")
-local Routes = require("./Routes")
+local Scale = require("./Scale")
 local Sites = require("./Sites")
 local Waterfront = require("./Waterfront")
 local WorldArt = require("./WorldArt")
@@ -39,8 +39,9 @@ local FLAT_CLEARANCE = 6
 local PATH_CLEARANCE = 4
 local BUILT_CLEARANCE = 4 -- off every site pad, waterfront part and prop
 local FENCE_CLEARANCE = 1
-local CAMPER_ROOM = 2 -- either side of a camper or a player, about 4 wide with arms
+local CAMPER_ROOM = 2 -- either side of someone walking to a landmark, about 4 wide with arms
 local TRUNKS_APART = 1
+local PASSAGE = 6 -- studs of open ground round a trunk or rock that stands where players walk
 local OUT_OF_JUMP = 8 -- a player jumps 7.2
 local SINK = 0.6 -- a foot goes this much further under its lowest ground, so a lean leaves no gap
 local ROCK_LINE = 85 -- only rocks grow above this
@@ -219,47 +220,22 @@ for _, e in Decor.ALL do
 	table.insert(decor, { x = e.x, z = e.z, radius = math.max(art.size.x, art.size.z) / 2 * art.scale })
 end
 
--- Where campers and players must get to outside the trails: the hideouts and the landmarks, and the legs that lead to
--- them. Worked out on first use.
-type Leg = { a: Sites.Point, b: Sites.Point }
-type Kept = { spots: { Sites.Point }, legs: { Leg } }
+-- The landmarks, and the legs that lead to them off the trails. Not the hideouts: HidingSpots picks those from among
+-- these trees. Worked out on first use.
+type Kept = { spots: { Sites.Point }, legs: { MissingRules.Leg } }
 local keptClear: Kept? = nil
 local function kept(): Kept
 	if keptClear then
 		return keptClear
 	end
-	local spots: { Sites.Point }, legs: { Leg } = {}, {}
-	for _, h in MissingRules.hideouts() do
-		table.insert(spots, h)
-	end
+	local result: Kept = { spots = {}, legs = {} }
 	for _, l in Sites.LANDMARKS do
-		table.insert(spots, { x = l.x, z = l.z })
-	end
-	for _, spot in spots do
-		-- MissingRules.walkOut keeps to the trails up to the last point inside the fence. Most stops leave them at the
-		-- same one, and finding the way on from there is the slow part, so each is asked for once.
-		local seen: { [string]: boolean } = {}
-		for _, id in Routes.STOP_IDS do
-			local from = Routes.stop(id)
-			local trail = Routes.path(from.x, from.z, spot.x, spot.z)
-			local leave = trail[1]
-			for i = 2, #trail - 1 do
-				if MissingRules.isOutside(trail[i].x, trail[i].z) then
-					break
-				end
-				leave = trail[i]
-			end
-			local key = `{leave.x},{leave.z}`
-			if not seen[key] then
-				seen[key] = true
-				for _, to in MissingRules.exitFor(leave.x, leave.z, spot) do
-					table.insert(legs, { a = leave, b = to })
-					leave = to
-				end
-			end
+		local spot = { x = l.x, z = l.z }
+		table.insert(result.spots, spot)
+		for _, leg in MissingRules.exits(spot) do
+			table.insert(result.legs, leg)
 		end
 	end
-	local result: Kept = { spots = spots, legs = legs }
 	keptClear = result
 	return result
 end
@@ -268,9 +244,30 @@ local function within(x: number, z: number, p: { x: number, z: number }, distanc
 	return (x - p.x) ^ 2 + (z - p.z) ^ 2 < distance * distance
 end
 
+local function walkable(x: number, z: number): boolean
+	local east = Heightmap.height(x + 2, z) - Heightmap.height(x - 2, z)
+	local south = Heightmap.height(x, z + 2) - Heightmap.height(x, z - 2)
+	return Heightmap.water(x, z) == nil and math.max(math.abs(east), math.abs(south)) / 4 <= Scale.WALK_GRADE_MAX
+end
+
+-- Whether it would stand in a narrow way over ground a player can walk, with a slope or water close by: one trunk
+-- there can cut a whole hillside off from camp. On the slopes themselves nobody walks, so there it may stand.
+local function narrows(x: number, z: number, solid: number): boolean
+	if not walkable(x, z) then
+		return false
+	end
+	for k = 0, 7 do
+		local a = k * math.pi / 4
+		if not walkable(x + (solid + PASSAGE) * math.cos(a), z + (solid + PASSAGE) * math.sin(a)) then
+			return true
+		end
+	end
+	return false
+end
+
 -- Whether branches (or a rock) reaching `reach` round (x, z), solid out to `solid`, leave everything free: the branches
--- end at a path's edge and stay out of what is built, off the waterfalls and off the hideouts and landmarks; what is
--- solid stands dry, off the fence, off every walk out of camp and off `among`.
+-- end at a path's edge and stay out of what is built, off the waterfalls and off the landmarks; what is solid
+-- stands dry, off the fence, off every walk out to a landmark, out of the narrow ways and off `among`.
 local function roomFor(x: number, z: number, reach: number, solid: number, among: { { Point } }): boolean
 	if not clear(x, z, flats, math.max(reach - PATH_CLEARANCE, 0)) then
 		return false
@@ -311,7 +308,7 @@ local function roomFor(x: number, z: number, reach: number, solid: number, among
 			return false
 		end
 	end
-	return true
+	return not narrows(x, z, solid)
 end
 
 -- The lowest ground under a trunk, or nil where the slope would leave its top within a jump of the uphill side.
