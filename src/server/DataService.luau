@@ -120,8 +120,8 @@ end
 
 -- Writes the session's profile. `extra` changes the copy being written (and only replaces fields,
 -- because the copy is shallow); the caller applies the same change to the live profile once this
--- returns true. Writes only while the save still has this session's lock: once another server has taken it, what's stored
--- is newer, even after that server has let go.
+-- returns true. A save that no longer has this session's lock is left alone, even one with no lock:
+-- another server may have played on from it and let go.
 local function write(player: Player, session: Session, release: boolean, extra: ((Profile) -> ())?): boolean
 	local dataStore = store
 	if not dataStore or not session.persistent then
@@ -136,14 +136,17 @@ local function write(player: Player, session: Session, release: boolean, extra: 
 	end
 	session.saving = true
 	local stolen = false
+	local tried = false
 	local ok = withRetry(`save {player.UserId}`, function()
 		dataStore:UpdateAsync(keyFor(player), function(raw: any): any
 			local lock = if type(raw) == "table" then raw.lock else nil
 			if raw ~= nil and (type(lock) ~= "table" or lock.jobId ~= session.lockId) then
-				stolen = true
+				-- Unlocked when a releasing write tries again: most likely the first try landed and its answer was lost.
+				stolen = not (release and tried and lock == nil)
 				return nil
 			end
 			stolen = false
+			tried = true
 			local out = table.clone(session.profile)
 			if extra then
 				extra(out)
@@ -161,7 +164,7 @@ local function write(player: Player, session: Session, release: boolean, extra: 
 		session.released = true
 	end
 	if stolen then
-		warn(`[DataService] {player.UserId}'s save is no longer locked to this server; not saving`)
+		warn(`[DataService] {player.UserId}'s save is no longer locked to this session; not saving`)
 		session.persistent = false
 		player:SetAttribute("Saving", false)
 	end

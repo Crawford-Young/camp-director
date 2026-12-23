@@ -274,7 +274,6 @@ type Member = {
 	profile: Profile,
 	-- What staff earn into and spend from: their profile, or a copy of it beside a Studio debug camp.
 	own: Profile,
-	persistent: boolean,
 	-- When the player last bought something (guarded).
 	lastAction: number,
 }
@@ -1978,7 +1977,7 @@ local function shareSeason(earned: { number })
 		if player and member then
 			SaveData.earnSeason(member.own)
 			local season = Seasons.season(member.own.rebirths)
-			local kept = if member.persistent then "" else ", for this session only"
+			local kept = if player:GetAttribute("Saving") then "" else ", for this session only"
 			tell(player, `You earned this season too: your own camp is now in Season {season}{kept}`)
 			if CampService.onRebirth then
 				CampService.onRebirth(player)
@@ -2591,7 +2590,7 @@ local function promote(userId: number?)
 			startCamp(heir, member)
 			for player in members do
 				local news = if player == heir
-					then if member.persistent
+					then if heir:GetAttribute("Saving")
 						then "you now run the camp, from your own save"
 						else "you now run the camp, a new one that won't be saved"
 					else `{heir.DisplayName} now runs the camp`
@@ -2687,7 +2686,6 @@ function CampService.leaveSaves()
 		local save = member.profile
 		member.profile = TestChecks.copy(save)
 		member.own = if member.own == save then member.profile else TestChecks.copy(member.own)
-		member.persistent = false
 		player:SetAttribute("Saving", false)
 		if camp and camp.player == player then
 			camp.profile = if camp.profile == save then member.profile else TestChecks.copy(camp.profile)
@@ -2824,7 +2822,6 @@ function CampService.open(player: Player, profile: Profile, persistent: boolean)
 	local member: Member = {
 		profile = profile,
 		own = if debugging then table.clone(profile) else profile,
-		persistent = persistent,
 		lastAction = 0,
 	}
 	members[player] = member
