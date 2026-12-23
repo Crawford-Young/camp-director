@@ -2,6 +2,7 @@
 -- Deterministic tree and rock scatter: rejection-sampled over the terrain, kept dry, off every flat and path, and
 -- clear of everything built: site pads, waterfront parts, props and door stubs.
 
+local Entrance = require("./Entrance")
 local Heightmap = require("./Heightmap")
 local Paths = require("./Paths")
 local Props = require("./Props")
@@ -34,7 +35,7 @@ local function stream(seed: number): () -> number
 	end
 end
 
--- Everything built, as centre and half sizes: every site's pad, every waterfront part and every prop.
+-- Everything built, as centre and half sizes: every site's pad, every waterfront part, every prop and the entrance.
 type Rect = { x: number, z: number, hx: number, hz: number }
 local built: { Rect } = {}
 for _, site in Sites.all() do
@@ -47,6 +48,9 @@ end
 for _, p in Props.all() do
 	local hx, hz = Props.halves(p)
 	table.insert(built, { x = p.x, z = p.z, hx = hx, hz = hz })
+end
+for _, r in Entrance.footprints() do
+	table.insert(built, r)
 end
 
 local function clear(x: number, z: number, flats: { Sites.Site }): boolean
