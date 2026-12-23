@@ -221,10 +221,11 @@ describe("Entrance plaza pieces", function()
 				for k = 0, 24 do
 					local x, z = p.cx + p.sx * (i / 24 - 0.5), p.cz + p.sz * (k / 24 - 0.5)
 					local top = Entrance.topAt(p, z)
+					-- The loop falls away to both sides of the pad, so its corners stand up to half a stud proud.
 					-- Height has dips narrower than Terrain can show, so only the built ground says what hovers.
 					local built = builtGround(x, z)
 					local low, high = top - math.max(built, Heightmap.height(x, z)), top - built
-					if low < 0.02 or high > 0.4 then
+					if low < 0.02 or high > 0.55 then
 						error(`{p.name} is {low} to {high} above the ground at ({x}, {z})`)
 					end
 					-- The slab reaches into the ground all round, so there is no gap beneath it.

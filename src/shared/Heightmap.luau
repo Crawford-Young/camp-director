@@ -465,6 +465,7 @@ type Profile = {
 	dx: number,
 	dz: number,
 	len2: number,
+	half: number, -- half the path's width
 	ts: { number },
 	ys: { number },
 	grade: number, -- its steepest rise per run, infinite where it jumps
@@ -568,7 +569,7 @@ for _ = 1, 200 do
 	end
 end
 
-local function profile(s: { a: Point, b: Point }, ts: { number }, ys: { number }): Profile
+local function profile(s: { a: Point, b: Point, width: number }, ts: { number }, ys: { number }): Profile
 	local dx, dz = s.b.x - s.a.x, s.b.z - s.a.z
 	local len2 = dx * dx + dz * dz
 	local grade = 0
@@ -577,7 +578,7 @@ local function profile(s: { a: Point, b: Point }, ts: { number }, ys: { number }
 			grade = math.max(grade, math.abs(ys[k] - ys[k - 1]) / ((ts[k] - ts[k - 1]) * math.sqrt(len2)))
 		end
 	end
-	return { ax = s.a.x, az = s.a.z, dx = dx, dz = dz, len2 = len2, ts = ts, ys = ys, grade = grade }
+	return { ax = s.a.x, az = s.a.z, dx = dx, dz = dz, len2 = len2, half = s.width / 2, ts = ts, ys = ys, grade = grade }
 end
 
 -- Each walkable profile becomes an anchor; a profile steeper than the walk grade (a dataset scramble that a stairs
@@ -622,14 +623,19 @@ local function padHold(r: Rect, x: number, z: number): (number, number)
 	return r.y, math.sqrt(dx * dx + dz * dz)
 end
 
-local function profileHold(p: Profile, x: number, z: number): (number, number)
+-- The profile's height beside (x, z), how far (x, z) is past the path's edge, and how far from its middle: a path
+-- is level from side to side and banks past its edges.
+local function profileHold(p: Profile, x: number, z: number): (number, number, number)
 	local t = if p.len2 == 0 then 0 else math.clamp(((x - p.ax) * p.dx + (z - p.az) * p.dz) / p.len2, 0, 1)
-	return profileAt(p, t), math.sqrt((x - p.ax - t * p.dx) ^ 2 + (z - p.az - t * p.dz) ^ 2)
+	local off = math.sqrt((x - p.ax - t * p.dx) ^ 2 + (z - p.az - t * p.dz) ^ 2)
+	return profileAt(p, t), math.max(off - p.half, 0), off
 end
 
 -- The anchors that can set either side of the envelope somewhere in (x, z)'s square. What an anchor allows changes by
--- at most BANK a stud, plus its own grade: one that stays inside the others' all over the square is left out.
+-- at most BANK a stud, plus its own grade: one that stays inside the others' all over the square is left out, unless
+-- the two sides may cross there and it may be the one whose middle counts (envelope).
 type Anchors = { pads: { Rect }, profiles: { Profile } }
+local OVERTAKE = 1 -- an anchor short of the envelope's edge counts as this much further off for each stud
 local anchors: { [number]: Anchors } = {}
 local function anchorsNear(x: number, z: number): Anchors
 	local key, mx, mz = cellOf(x, z)
@@ -638,15 +644,24 @@ local function anchorsNear(x: number, z: number): Anchors
 		return known
 	end
 	local lo, hi = -math.huge, math.huge -- as tight as the envelope is all over the square, at least
-	local function tighten(grade: number, y: number, d: number)
+	local loMost, hiLeast = -math.huge, math.huge -- as tight as it is anywhere in the square, at most
+	local loOff, hiOff = math.huge, math.huge -- as near as a middle counts all over the square, at least
+	local function tighten(grade: number, y: number, d: number, middle: number?)
 		local slack = (BANK + grade) * ROUND
-		lo = math.max(lo, y - BANK * d - slack)
-		hi = math.min(hi, y + BANK * d + slack)
+		local low, high, off = y - BANK * d, y + BANK * d, (middle or d) + ROUND
+		lo, hi = math.max(lo, low - slack), math.min(hi, high + slack)
+		loMost, hiLeast = math.max(loMost, low + slack), math.min(hiLeast, high - slack)
+		loOff = math.min(loOff, off - OVERTAKE * (low - slack))
+		hiOff = math.min(hiOff, off + OVERTAKE * (high + slack))
 	end
-	local function matters(grade: number, y: number, d: number): boolean
+	local function matters(grade: number, y: number, d: number, middle: number?): boolean
 		local slack = (BANK + grade) * ROUND
-		return y - BANK * d + slack >= lo or y + BANK * d - slack <= hi
+		local low, high, off = y - BANK * d + slack, y + BANK * d - slack, (middle or d) - ROUND
+		return low >= lo
+			or high <= hi
+			or loMost > hiLeast and (off - OVERTAKE * low <= loOff or off + OVERTAKE * high <= hiOff)
 	end
+	tighten(0, padHold(creekHead, mx, mz)) -- held everywhere
 	for _, r in pads do
 		tighten(0, padHold(r, mx, mz))
 	end
@@ -668,13 +683,20 @@ local function anchorsNear(x: number, z: number): Anchors
 	return near
 end
 
--- The band every anchor allows at (x, z): no lower than any anchor minus BANK * distance, no higher than plus.
+-- The band every anchor allows at (x, z): no lower than any anchor minus BANK * distance, no higher than plus. Where two
+-- ask for more than there is room for (paths at different heights side by side), the nearer one's middle counts more,
+-- so each keeps its own height along its middle. An anchor that falls short of the band's edge counts as that much
+-- further off, so the ground has no step where one takes over from another. (A pad is exact, so beside a path at
+-- another height its edge can still be one.)
 local function envelope(x: number, z: number): (number, number)
 	local near = anchorsNear(x, z)
 	local lo, hi = -math.huge, math.huge
-	local function hold(y: number, d: number)
-		lo = math.max(lo, y - BANK * d)
-		hi = math.min(hi, y + BANK * d)
+	local loOff, hiOff = math.huge, math.huge
+	local function hold(y: number, d: number, middle: number?)
+		local off = middle or d
+		local low, high = y - BANK * d, y + BANK * d
+		lo, hi = math.max(lo, low), math.min(hi, high)
+		loOff, hiOff = math.min(loOff, off - OVERTAKE * low), math.min(hiOff, off + OVERTAKE * high)
 	end
 	for _, r in near.pads do
 		hold(padHold(r, x, z))
@@ -683,15 +705,17 @@ local function envelope(x: number, z: number): (number, number)
 	for _, p in near.profiles do
 		hold(profileHold(p, x, z))
 	end
+	if lo > hi then
+		local a, b = loOff + OVERTAKE * lo, hiOff - OVERTAKE * hi
+		local y = if a + b > 0 then (lo * b + hi * a) / (a + b) else (lo + hi) / 2
+		return y, y
+	end
 	return lo, hi
 end
 
 -- math.clamp with both corners eased over k, so banks meet the ground beside them without a crease.
 local CREASE = 3.5
 local function softClamp(v: number, lo: number, hi: number, k: number): number
-	if lo > hi then
-		return (lo + hi) / 2
-	end
 	local span = hi - lo
 	local kk = math.min(k, span * 0.45)
 	if kk <= 1e-4 then

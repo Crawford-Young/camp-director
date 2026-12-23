@@ -447,9 +447,15 @@ local PAD_PROUD = 0.06
 -- The drop-off pad, tilted to the ground, then its four painted edge stripes.
 function Entrance.padParts(): { Piece }
 	local at, half = Paths.DROP_OFF, Entrance.PAD_HALF
-	-- The slope from the pad's side edges: paths worn down the middle are not the lie of the ground.
+	-- The slope between the ground under its north and south edges, each taken as a whole: the loop falls away to
+	-- either side of here.
 	local function across(z: number): number
-		return (Heightmap.height(at.x - half, z) + Heightmap.height(at.x + half, z)) / 2
+		local sum, count = 0, 0
+		for x = -half, half, PAD_SAMPLE do
+			sum += Heightmap.height(at.x + x, z)
+			count += 1
+		end
+		return sum / count
 	end
 	local north, south = across(at.z - half), across(at.z + half)
 	local pitch = math.atan2(north - south, 2 * half)

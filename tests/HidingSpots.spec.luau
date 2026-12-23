@@ -464,7 +464,7 @@ end)
 
 -- Pinned so that a change meant only to be faster can't move a hiding spot. When one
 -- is meant to (new terrain, trails, art or rules), check the world and put the number the failure prints here.
-local SPOTS = 2710184859
+local SPOTS = 1693992777
 
 describe("HidingSpots' fingerprint", function()
 	it("has every spot where it was, in the same order", function()
