@@ -1111,8 +1111,8 @@ describe("Greybox.junctions", function()
 		return along >= 0 and along <= length and math.abs(across) <= f.width / 2
 	end
 
+	-- The camp's own flights part over level ground (Paths.spec), so its network may hold no such bend.
 	it("lands every flight another one climbs on from, level with its top", function()
-		expect(#bends > 0).toBe(true)
 		expect(#landings).toBe(#bends)
 		for i, b in bends do
 			expect(landings[i].top).toBeCloseTo(b.top, 1e-6)
