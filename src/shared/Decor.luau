@@ -28,6 +28,8 @@ local STEP, REACH = 0.5, 20 -- a free spot is searched for on a STEP grid up to 
 local BELL_GAP = 6 -- the bell post's near edge this far beside the porch's side
 -- How far its near edge stands out of the door wall, tried in order: out past the porch, then against the wall.
 local BELL_OUTS = { 6, 8, 10, 1.5 }
+-- A for-sale label shows this far off, and at least LABEL_PAST beyond the nearest trail's edge.
+local LABEL_RANGE, LABEL_PAST = 85, 15
 local LAMP_EVERY, LAMP_SPACING, LAMP_MAX = 36, 25, 24
 -- A lamp stands LAMP_MARGIN past CLEAR off its strip: exactly CLEAR off fails the clearance checks on rounding.
 local LAMP_MARGIN = 0.25
@@ -360,6 +362,13 @@ Decor.ALL = table.freeze(all)
 -- The for-sale sign by lot `id`.
 function Decor.forLot(id: string): Entry
 	return assert(forLot[id], `{id} is not a lot`)
+end
+
+-- How far off lot `id`'s for-sale label shows: LABEL_RANGE, or further where the nearest trail is, so that a sign on the
+-- far shore reads from a stretch of it.
+function Decor.labelRange(id: string): number
+	local e = Decor.forLot(id)
+	return math.max(LABEL_RANGE, nearestStrip(e.x, e.z) + LABEL_PAST)
 end
 
 -- The props built with site `id`.

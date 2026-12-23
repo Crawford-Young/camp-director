@@ -5,6 +5,7 @@ local Harness = require("./harness")
 local Heightmap = require("../src/shared/Heightmap")
 local Lots = require("../src/shared/Lots")
 local Paths = require("../src/shared/Paths")
+local Routes = require("../src/shared/Routes")
 local Scale = require("../src/shared/Scale")
 local Sites = require("../src/shared/Sites")
 local Waterfront = require("../src/shared/Waterfront")
@@ -13,6 +14,7 @@ local WorldArt = require("../src/shared/WorldArt")
 local describe, it, expect = Harness.describe, Harness.it, Harness.expect
 
 local PORCH_DEPTH, PORCH_EXTRA = 5, 4 -- Greybox.exterior's porch deck: 5 deep, the door's width + 4 wide
+local LABEL_UP, EYE = 6.5, 5 -- CampBuilder.lot's label over the ground, and a standing player's camera
 local TERRACE_JUNCTION = { x = 44, z = 47 } -- where the terrace 1 trail leaves main street's corridor (Paths)
 
 local function site(id: string): Sites.Site
@@ -260,6 +262,46 @@ describe("Decor: facing", function()
 				end
 			end
 		end
+	end)
+end)
+
+describe("Decor: for-sale labels", function()
+	it("show from a stretch of the nearest trail, with no ground in the way", function()
+		local bad: { string } = {}
+		for _, id in Lots.PURCHASABLE do
+			local e, range = Decor.forLot(id), Decor.labelRange(id)
+			local top = Heightmap.height(e.x, e.z) + LABEL_UP
+			-- How many points 2 apart along the trails a camera at eye height reads it from.
+			local seen = 0
+			for _, s in Paths.BUILT do
+				local length = math.sqrt((s.b.x - s.a.x) ^ 2 + (s.b.z - s.a.z) ^ 2)
+				for along = 0, length, 2 do
+					local x, z = s.a.x + (s.b.x - s.a.x) * along / length, s.a.z + (s.b.z - s.a.z) * along / length
+					local eye = Heightmap.height(x, z) + EYE
+					local flat = math.sqrt((x - e.x) ^ 2 + (z - e.z) ^ 2)
+					local clear = math.sqrt(flat * flat + (top - eye) ^ 2) < range
+					for k = 1, if clear then math.floor(flat) else 0 do
+						local t = k / flat
+						if Heightmap.height(x + (e.x - x) * t, z + (e.z - z) * t) > eye + (top - eye) * t then
+							clear = false
+							break
+						end
+					end
+					seen += if clear then 1 else 0
+				end
+			end
+			if seen < 5 then
+				table.insert(bad, `{id} reads from {seen} points`)
+			end
+		end
+		expect(bad).toEqual({})
+	end)
+
+	it("the campfire ring's sign faces the ring's own trail", function()
+		local e, stop = Decor.forLot("campfire_ring"), Routes.stop("campfire_ring")
+		local dx, dz = stop.x - e.x, stop.z - e.z
+		local cos = (-math.sin(e.yaw) * dx - math.cos(e.yaw) * dz) / math.sqrt(dx * dx + dz * dz)
+		expect(cos > 0.9).toBe(true)
 	end)
 end)
 

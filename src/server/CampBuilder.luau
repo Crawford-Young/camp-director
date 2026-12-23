@@ -1209,7 +1209,7 @@ function CampBuilder.lot(lot: Lots.Lot, parent: Instance): Model
 		transparency = 1,
 		name = "SignLabel",
 	}, model)
-	CampBuilder.label(lot.text, anchor, 3, 44)
+	CampBuilder.label(lot.text, anchor, 3, 44, nil, Decor.labelRange(lot.id))
 	model.Parent = parent
 	standProp(model, sale)
 	return model
