@@ -31,8 +31,8 @@ for _, activity in Economy.ACTIVITIES do
 	table.insert(profile.activities, activity.id)
 end
 
-local function prompt(camper: any, action: string): any
-	for _, found in camper:GetDescendants() do
+local function prompt(within: any, action: string): any
+	for _, found in within:GetDescendants() do
 		if found.ClassName == "ProximityPrompt" and found.ActionText == action then
 			return found
 		end
@@ -50,23 +50,33 @@ describe("the camp's sounds", function()
 	local opened = world.now -- the camp day starts here
 	local ann = world.join("Ann", DIRECTOR)
 	local sounds = world.workspace.Sounds
-	local function bringBack(camper: any): boolean
-		local lost = prompt(camper, "Bring back")
-		if lost then
-			world.press(ann, lost)
+	-- Ann runs the camp: she breaks up every fight and brings back every camper. Returns who she just brought back.
+	local function tend(): { [any]: boolean }
+		local fight = prompt(world.workspace.Camp.Fights, "Break up")
+		if fight then
+			world.press(ann, fight)
 		end
-		return lost ~= nil
+		local back = {}
+		for _, camper in world.workspace.Camp.Campers:GetChildren() do
+			local lost = prompt(camper, "Bring back")
+			if lost then
+				world.press(ann, lost)
+				back[camper] = true
+			end
+		end
+		return back
 	end
 	local block, bells = CampDay.at(CampDay.DEFAULT, 0).block.id, 0
 	local wrong: { string } = {}
 	local visited: { [string]: boolean } = {}
 	-- By activity id: the most and the least its wait can have run down since it last played, and how many times that was;
-	-- how many campers were there at each of the last frames; how often it started from silence.
+	-- how many campers stood there at each of the last frames, latest first; how often it started from silence.
 	local waited: { [string]: number } = {}
 	local quiet: { [string]: number } = {}
 	local heard: { [string]: number } = {}
 	local before: { [string]: { { least: number, most: number } } } = {}
-	local stood: { [any]: any } = {} -- where each camper last was
+	local stood: { [any]: { at: any, frames: number } } = {} -- where each camper last was, for how many frames
+	local volumes: { [string]: number } = {} -- of each sound that played, a frame ago
 	local starts: { [string]: number } = {}
 	local soft = false -- one played under its full volume, as a small group's does
 	local was: { [string]: boolean } = {}
@@ -76,7 +86,28 @@ describe("the camp's sounds", function()
 	local up: { [any]: string } = {}
 	local down: { [any]: { at: number, was: string, rider: boolean } } = {}
 	local splashed: { [string]: number } = {}
-	while world.now < opened + DAY and #world.errors == 0 do
+	-- A day, and up to three more until everything has been heard: some days nobody picks the low dive.
+	local days = 1
+	local function unheard(): boolean
+		for id in Sounds.ACTIVITIES do
+			if not world.played[id] then
+				return true
+			end
+		end
+		for site in TOYS do
+			if not world.played[`{site} splash`] then
+				return true
+			end
+		end
+		return false
+	end
+	while #world.errors == 0 do
+		if world.now >= opened + days * DAY then
+			if days == 4 or not unheard() then
+				break
+			end
+			days += 1
+		end
 		world.step(FRAME)
 		local now = CampDay.at(CampDay.DEFAULT, world.now - opened).block.id
 		if now ~= block then
@@ -84,15 +115,21 @@ describe("the camp's sounds", function()
 			bells += 1
 		end
 		local at: { [string]: number } = {}
+		-- Standing there for two frames, which is one of the server's ticks, or for one: a rider moves again after one.
+		local settled: { [string]: number } = {}
 		local still: { [string]: number } = {}
+		local back = tend()
 		for _, camper in world.workspace.Camp.Campers:GetChildren() do
 			local status = camper:GetAttribute("Status")
 			local root = camper.HumanoidRootPart.Position
-			if not bringBack(camper) and status and not prompt(camper, "Call back") then
+			local stand = stood[camper]
+			local frames = if stand and stand.at == root then stand.frames + 1 else 0
+			stood[camper] = { at = root, frames = frames }
+			if not back[camper] and status and not prompt(camper, "Call back") then
 				at[status] = (at[status] or 0) + 1 -- one walking out of camp still shows where it was
-				still[status] = (still[status] or 0) + (if stood[camper] == root then 1 else 0)
+				settled[status] = (settled[status] or 0) + (if frames >= 2 then 1 else 0)
+				still[status] = (still[status] or 0) + (if frames >= 1 then 1 else 0)
 			end
-			stood[camper] = root
 			local over = Heightmap.water(root.X, root.Z) ~= nil
 			if over and root.Y > Heightmap.LAKE_WATER_Y + 4 then
 				up[camper] = if status and string.find(status, "^At ") then status else up[camper] or ""
@@ -106,7 +143,7 @@ describe("the camp's sounds", function()
 			local clip, gap = Sounds.ACTIVITIES[id].clip, Sounds.ACTIVITIES[id].gap
 			local status = `At {Economy.activity(id).name}`
 			-- A rider on the low dive is at the swim dock too, but its sound counts only the campers standing there.
-			local heads, standing = at[status] or 0, still[status] or 0
+			local heads, standing = at[status] or 0, settled[status] or 0
 			local there = heads > 0
 			visited[id] = visited[id] or there
 			if gap and there then
@@ -125,22 +162,27 @@ describe("the camp's sounds", function()
 					table.insert(wrong, `{world.now - opened} s: {id} is silent after {quiet[id]} s of {longest}`)
 				end
 			end
-			if world.playing[id] then
-				starts[id] = (starts[id] or 0) + (if was[id] then 0 else 1)
-				local volume = sounds[id].Sound.Volume
+			-- Last frame's volume fits the campers there about then. A rider whose turn has just come moves a frame later.
+			local counts = before[id] or {}
+			before[id] = { { least = standing, most = still[status] or 0 }, counts[1], counts[2] }
+			local volume = volumes[id]
+			volumes[id] = if world.playing[id] then sounds[id].Sound.Volume else nil
+			if volume then
 				soft = soft or volume < clip.volume * 0.9
 				local fits = false
-				for _, count in { { least = standing, most = heads }, unpack(before[id] or {}) } do
+				for _, count in before[id] do
 					fits = fits
 						or volume >= clip.volume * Sounds.loudness(count.least) - 1e-6
 							and volume <= clip.volume * Sounds.loudness(count.most) + 1e-6
 				end
 				if not fits then
-					table.insert(wrong, `{world.now - opened} s: {id} is at volume {volume} with {heads} there`)
+					table.insert(wrong, `{world.now - opened} s: {id} was at volume {volume} with {heads} there`)
 				end
 			end
+			if world.playing[id] and not was[id] then
+				starts[id] = (starts[id] or 0) + 1
+			end
 			was[id] = world.playing[id]
-			before[id] = { { least = standing, most = heads }, (before[id] or {})[1] }
 			if (world.playing[id] == true) and not there then
 				table.insert(wrong, `{world.now - opened} s: {id} sounds with nobody there`)
 			elseif there and gap == nil and not world.playing[id] then
@@ -184,7 +226,7 @@ describe("the camp's sounds", function()
 	end)
 
 	it("rings the bell at every new block and at no other time", function()
-		expect(bells).toBe(#CampDay.DEFAULT.day + #CampDay.DEFAULT.night)
+		expect(bells).toBe(days * (#CampDay.DEFAULT.day + #CampDay.DEFAULT.night))
 		expect(world.played.Bell).toBe(bells)
 	end)
 
@@ -194,12 +236,12 @@ describe("the camp's sounds", function()
 			expect(visited[id] or world.played[id] == nil).toBe(true)
 		end
 		expect(soft).toBe(true)
-		local count = 0
-		for id, been in visited do
-			count += if been and (world.played[id] or 0) > 0 then 1 else 0
+	end)
+
+	it("sounds every activity that has a sound", function()
+		for id in Sounds.ACTIVITIES do
+			expect(`{id} {(world.played[id] or 0) > 0}`).toBe(`{id} true`)
 		end
-		-- The snack shack serves only camps with no mess hall.
-		expect(count >= 6).toBe(true)
 	end)
 
 	it("starts a loop only when campers turn up", function()
@@ -239,8 +281,8 @@ describe("the camp's sounds", function()
 		expect(#sounds:GetChildren()).toBe(count)
 	end)
 
-	it("splashes at the high dive, the blob and the slide", function()
-		for _, site in { "high_dive", "water_blob", "waterslide" } do
+	it("splashes at every water toy", function()
+		for site in TOYS do
 			expect(`{site} {(world.played[`{site} splash`] or 0) > 0}`).toBe(`{site} true`)
 		end
 	end)
@@ -256,9 +298,7 @@ describe("the camp's sounds", function()
 		local ends = world.now + 120
 		while sounding() == 0 and world.now < ends do
 			world.step(FRAME)
-			for _, camper in world.workspace.Camp.Campers:GetChildren() do
-				bringBack(camper)
-			end
+			tend()
 		end
 		expect(sounding() > 0).toBe(true)
 		world.leave(ann)
