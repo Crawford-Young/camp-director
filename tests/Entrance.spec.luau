@@ -3,6 +3,7 @@ local Decor = require("../src/shared/Decor")
 local Entrance = require("../src/shared/Entrance")
 local Harness = require("./harness")
 local Heightmap = require("../src/shared/Heightmap")
+local HidingSpots = require("../src/shared/HidingSpots")
 local MissingRules = require("../src/shared/MissingRules")
 local Paths = require("../src/shared/Paths")
 local Routes = require("../src/shared/Routes")
@@ -125,7 +126,7 @@ describe("Entrance plaza connectors", function()
 	end)
 end)
 
--- Every leg campers walk by the entrance: between stops, and out from every stop to every hideout.
+-- Every leg campers walk by the entrance: between stops, and out from every stop to every hiding spot.
 local function camperLegs(): { { a: Routes.Point, b: Routes.Point } }
 	local legs = {}
 	local seen: { [string]: boolean } = {}
@@ -144,7 +145,7 @@ local function camperLegs(): { { a: Routes.Point, b: Routes.Point } }
 			add(Routes.between(from, to))
 		end
 		local s = Routes.stop(from)
-		for _, h in MissingRules.hideouts() do
+		for _, h in HidingSpots.spots() do
 			add(MissingRules.walkOut(s.x, s.z, h))
 		end
 	end
