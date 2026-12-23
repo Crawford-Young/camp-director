@@ -48,6 +48,7 @@ local REACHES = {
 	{ name = "Cove", till = 113, y = 20, half = INFLOW_HALF, depth = INFLOW_DEPTH },
 }
 local PLUNGE_AT, PLUNGE_RADIUS = -1, 11 -- the round pool under the headwall, on the same scale
+local RIVER_REACH = PLUNGE_RADIUS + CREEK_BANK -- its widest water and its widest bank: nothing it shapes is farther out
 local FREEBOARD, RIM_WIDE, RIM_SLOPE = 0.7, 2, 2.5 -- a bank lower than this over the water is raised to it
 local LIP_SHOULDER = 5 -- a column and a bit
 local RAISED_ROCK = 1 -- a bank raised by more than this is bare rock
@@ -201,6 +202,20 @@ local function smoothstep(t: number): number
 	return smooth(math.clamp(t, 0, 1))
 end
 
+-- Squares -----------------------------------------------------------------------------------------------------------
+
+-- What is slow to ask at every point (which outline, anchor or stretch of river is near) is asked once per CELL-stud
+-- square, on its first use, of the square's middle; ROUND is as far as any point of it lies from there (and a hair
+-- more, for rounding).
+local CELL = 8
+local ROUND = CELL * math.sqrt(0.5) + 1e-6
+
+-- The key of (x, z)'s square and its middle.
+local function cellOf(x: number, z: number): (number, number, number)
+	local ix, iz = x // CELL, z // CELL
+	return ix * 65536 + iz, (ix + 0.5) * CELL, (iz + 0.5) * CELL
+end
+
 -- Noise ---------------------------------------------------------------------------------------------------------
 
 -- Integer hash of a seed and lattice cell to a value in [-1, 1].
@@ -277,6 +292,33 @@ end
 
 local WATER, BEACH = Heightmap.LAKE_WATER_POLY, Heightmap.LAKE_BEACH_POLY
 
+-- Whether a square lies all inside (true) or all outside (false) the lake and the beach, nil where the outline crosses
+-- it, and whether any of it is within SHORE of the beach's outline.
+type Shore = { lake: boolean?, beach: boolean?, near: boolean }
+local shores: { [number]: Shore } = {}
+local function shoreAt(x: number, z: number): Shore
+	local key, mx, mz = cellOf(x, z)
+	local known = shores[key]
+	if known == nil then
+		local toBeach = toOutline(BEACH, mx, mz)
+		known = {
+			lake = if toOutline(WATER, mx, mz) > ROUND then inPoly(WATER, mx, mz) else nil,
+			beach = if toBeach > ROUND then inPoly(BEACH, mx, mz) else nil,
+			near = toBeach <= SHORE + ROUND,
+		}
+		shores[key] = known
+	end
+	return known
+end
+
+local function inside(known: boolean?, poly: { Point }, x: number, z: number): boolean
+	return if known == nil then inPoly(poly, x, z) else known
+end
+
+local function inLake(x: number, z: number): boolean
+	return inside(shoreAt(x, z).lake, WATER, x, z)
+end
+
 local function lakeBed(x: number, z: number): number
 	local top = Heightmap.LAKE_WATER_Y - 0.5
 	return top - (top - Heightmap.LAKE_BED_Y) * smoothstep(toOutline(WATER, x, z) / BED_RUN)
@@ -306,9 +348,10 @@ local function peakRise(x: number, z: number, seed: number): number
 end
 
 local function natural(x: number, z: number, seed: number): number
-	if inPoly(WATER, x, z) then
+	local shore = shoreAt(x, z)
+	if inside(shore.lake, WATER, x, z) then
 		return lakeBed(x, z)
-	elseif inPoly(BEACH, x, z) then
+	elseif inside(shore.beach, BEACH, x, z) then
 		return beachHeight(x, z)
 	end
 	local h = band(x, z)
@@ -322,10 +365,10 @@ local function natural(x: number, z: number, seed: number): number
 			h += FOOTHILL_RISE * foothill * (0.5 + 0.5 * ridge(x, z, seed))
 		end
 	end
-	local shore = toOutline(BEACH, x, z)
-	if shore < SHORE then
+	local toBeach = if shore.near then toOutline(BEACH, x, z) else SHORE
+	if toBeach < SHORE then
 		local beach = beachHeight(x, z)
-		h = beach + (h - beach) * smoothstep(shore / SHORE)
+		h = beach + (h - beach) * smoothstep(toBeach / SHORE)
 	end
 	return h
 end
@@ -361,8 +404,21 @@ end
 -- The waterfall pool the creek springs from, at the top of the headwall.
 local creekHead: Rect = { x = Heightmap.CREEK[1].x, z = Heightmap.CREEK[1].z, hx = 0, hz = 0, y = CREEK_HEAD_GROUND }
 
+-- The pads that touch each square, in their order: the first that holds a point sets its height.
+local padsOn: { [number]: { Rect } } = {}
 local function padAt(x: number, z: number): Rect?
-	for _, r in pads do
+	local key, mx, mz = cellOf(x, z)
+	local on = padsOn[key]
+	if on == nil then
+		on = {}
+		for _, r in pads do
+			if math.abs(mx - r.x) <= r.hx + ROUND and math.abs(mz - r.z) <= r.hz + ROUND then
+				table.insert(on, r)
+			end
+		end
+		padsOn[key] = on
+	end
+	for _, r in on do
 		if math.abs(x - r.x) <= r.hx and math.abs(z - r.z) <= r.hz then
 			return r
 		end
@@ -403,7 +459,16 @@ type Node = {
 	links: { { node: Node?, fixed: number, run: number } },
 }
 type Control = { t: number, fixed: number?, node: Node? }
-type Profile = { ax: number, az: number, dx: number, dz: number, len2: number, ts: { number }, ys: { number } }
+type Profile = {
+	ax: number,
+	az: number,
+	dx: number,
+	dz: number,
+	len2: number,
+	ts: { number },
+	ys: { number },
+	grade: number, -- its steepest rise per run, infinite where it jumps
+}
 
 local nodes: { Node } = {}
 local nodeAt: { [string]: Node } = {}
@@ -503,6 +568,18 @@ for _ = 1, 200 do
 	end
 end
 
+local function profile(s: { a: Point, b: Point }, ts: { number }, ys: { number }): Profile
+	local dx, dz = s.b.x - s.a.x, s.b.z - s.a.z
+	local len2 = dx * dx + dz * dz
+	local grade = 0
+	for k = 2, #ts do
+		if ys[k] ~= ys[k - 1] then
+			grade = math.max(grade, math.abs(ys[k] - ys[k - 1]) / ((ts[k] - ts[k - 1]) * math.sqrt(len2)))
+		end
+	end
+	return { ax = s.a.x, az = s.a.z, dx = dx, dz = dz, len2 = len2, ts = ts, ys = ys, grade = grade }
+end
+
 -- Each walkable profile becomes an anchor; a profile steeper than the walk grade (a dataset scramble that a stairs
 -- flight carries) holds nothing.
 local profiles: { Profile } = {}
@@ -521,7 +598,7 @@ for i, s in walked do
 		steep = steep or (run > 1e-6 and math.abs(ys[k + 1] - ys[k]) / run > Scale.WALK_GRADE_MAX)
 	end
 	if not steep then
-		table.insert(profiles, { ax = s.a.x, az = s.a.z, dx = dx, dz = dz, len2 = dx * dx + dz * dz, ts = ts, ys = ys })
+		table.insert(profiles, profile(s, ts, ys))
 	end
 end
 
@@ -539,22 +616,72 @@ local function profileAt(p: Profile, t: number): number
 	return ys[#ys]
 end
 
+local function padHold(r: Rect, x: number, z: number): (number, number)
+	local dx = math.max(math.abs(x - r.x) - r.hx, 0)
+	local dz = math.max(math.abs(z - r.z) - r.hz, 0)
+	return r.y, math.sqrt(dx * dx + dz * dz)
+end
+
+local function profileHold(p: Profile, x: number, z: number): (number, number)
+	local t = if p.len2 == 0 then 0 else math.clamp(((x - p.ax) * p.dx + (z - p.az) * p.dz) / p.len2, 0, 1)
+	return profileAt(p, t), math.sqrt((x - p.ax - t * p.dx) ^ 2 + (z - p.az - t * p.dz) ^ 2)
+end
+
+-- The anchors that can set either side of the envelope somewhere in (x, z)'s square. What an anchor allows changes by
+-- at most BANK a stud, plus its own grade: one that stays inside the others' all over the square is left out.
+type Anchors = { pads: { Rect }, profiles: { Profile } }
+local anchors: { [number]: Anchors } = {}
+local function anchorsNear(x: number, z: number): Anchors
+	local key, mx, mz = cellOf(x, z)
+	local known = anchors[key]
+	if known then
+		return known
+	end
+	local lo, hi = -math.huge, math.huge -- as tight as the envelope is all over the square, at least
+	local function tighten(grade: number, y: number, d: number)
+		local slack = (BANK + grade) * ROUND
+		lo = math.max(lo, y - BANK * d - slack)
+		hi = math.min(hi, y + BANK * d + slack)
+	end
+	local function matters(grade: number, y: number, d: number): boolean
+		local slack = (BANK + grade) * ROUND
+		return y - BANK * d + slack >= lo or y + BANK * d - slack <= hi
+	end
+	for _, r in pads do
+		tighten(0, padHold(r, mx, mz))
+	end
+	for _, p in profiles do
+		tighten(p.grade, profileHold(p, mx, mz))
+	end
+	local near: Anchors = { pads = {}, profiles = {} }
+	for _, r in pads do
+		if matters(0, padHold(r, mx, mz)) then
+			table.insert(near.pads, r)
+		end
+	end
+	for _, p in profiles do
+		if matters(p.grade, profileHold(p, mx, mz)) then
+			table.insert(near.profiles, p)
+		end
+	end
+	anchors[key] = near
+	return near
+end
+
 -- The band every anchor allows at (x, z): no lower than any anchor minus BANK * distance, no higher than plus.
 local function envelope(x: number, z: number): (number, number)
+	local near = anchorsNear(x, z)
 	local lo, hi = -math.huge, math.huge
 	local function hold(y: number, d: number)
 		lo = math.max(lo, y - BANK * d)
 		hi = math.min(hi, y + BANK * d)
 	end
-	for _, r in pads do
-		local dx = math.max(math.abs(x - r.x) - r.hx, 0)
-		local dz = math.max(math.abs(z - r.z) - r.hz, 0)
-		hold(r.y, math.sqrt(dx * dx + dz * dz))
+	for _, r in near.pads do
+		hold(padHold(r, x, z))
 	end
-	hold(creekHead.y, math.sqrt((x - creekHead.x) ^ 2 + (z - creekHead.z) ^ 2))
-	for _, p in profiles do
-		local t = if p.len2 == 0 then 0 else math.clamp(((x - p.ax) * p.dx + (z - p.az) * p.dz) / p.len2, 0, 1)
-		hold(profileAt(p, t), math.sqrt((x - p.ax - t * p.dx) ^ 2 + (z - p.az - t * p.dz) ^ 2))
+	hold(padHold(creekHead, x, z))
+	for _, p in near.profiles do
+		hold(profileHold(p, x, z))
 	end
 	return lo, hi
 end
@@ -585,7 +712,7 @@ local function shaped(x: number, z: number, seed: number): number
 	local n = natural(x, z, seed)
 	local lo, hi = envelope(x, z)
 	local h = softClamp(n, lo, hi, CREASE)
-	if inPoly(WATER, x, z) then
+	if inLake(x, z) then
 		return math.min(h, lakeBed(x, z))
 	end
 	-- After the anchors: nothing is built among the peaks, and a pad's banks would hold them down.
@@ -621,15 +748,13 @@ do
 				table.insert(ts, c[1])
 				table.insert(ys, c[2])
 			end
-			table.insert(
-				stubs,
-				{ ax = l.a.x, az = l.a.z, dx = dx, dz = dz, len2 = dx * dx + dz * dz, ts = ts, ys = ys }
-			)
+			table.insert(stubs, profile(l, ts, ys))
 		end
 	end
 	for _, p in stubs do
 		table.insert(profiles, p)
 	end
+	table.clear(anchors) -- worked out without the stubs
 end
 
 -- The creek: surface heights sampled downstream, never rising ------------------------------------------------
@@ -661,13 +786,13 @@ end
 local surfaces: { number } = {}
 do
 	local count = math.ceil(creekLength / CREEK_STEP)
-	local ground, inLake = {}, {}
+	local ground, wet = {}, {}
 	local first, last = math.huge, -math.huge
 	for k = 0, count do
 		local x, z = creekPoint(math.min(k * CREEK_STEP, creekLength))
 		ground[k] = shaped(x, z, Heightmap.SEED) - CREEK_DEPTH
-		inLake[k] = inPoly(WATER, x, z)
-		if inLake[k] then
+		wet[k] = inPoly(WATER, x, z)
+		if wet[k] then
 			first, last = math.min(first, k), math.max(last, k)
 		end
 	end
@@ -793,6 +918,25 @@ local function rimAt(x: number, z: number): number
 	return rim
 end
 
+-- Whether any of a square is within reach of the river, its banks and the outlet creek, whether all of it is clear of
+-- those and of the lake, and the highest rimAt asks for anywhere in it.
+type River = { near: boolean, dry: boolean, rim: number }
+local rivers: { [number]: River } = {}
+local function riverAt(x: number, z: number): River
+	local key, mx, mz = cellOf(x, z)
+	local known = rivers[key]
+	if known == nil then
+		local near = nearestCreek(mx, mz) <= RIVER_REACH + ROUND
+		known = {
+			near = near,
+			dry = not near and shoreAt(mx, mz).lake == false,
+			rim = rimAt(mx, mz) + RIM_SLOPE * ROUND,
+		}
+		rivers[key] = known
+	end
+	return known
+end
+
 do
 	local x, z = riverPoint(PLUNGE_AT)
 	local plunge = REACHES[2]
@@ -874,8 +1018,14 @@ function Heightmap.height(x: number, z: number, seed: number?): number
 		return pad.y
 	end
 	local h = shaped(x, z, seed or Heightmap.SEED)
-	if not inPoly(WATER, x, z) then
-		h = math.max(h, rimAt(x, z))
+	if not inLake(x, z) then
+		local river = riverAt(x, z)
+		if h < river.rim then
+			h = math.max(h, rimAt(x, z))
+		end
+		if not river.near then
+			return h
+		end
 		local d, along = nearestCreek(x, z)
 		local half, depth, bank = creekShape(along)
 		if d < half + bank then
@@ -894,7 +1044,9 @@ end
 -- The water surface y over a column, or nil when it is dry. The river fills its banks out to where they meet its
 -- surface; the outlet keeps to its bed.
 function Heightmap.water(x: number, z: number): number?
-	if inPoly(WATER, x, z) then
+	if riverAt(x, z).dry then
+		return nil
+	elseif inLake(x, z) then
 		return Heightmap.LAKE_WATER_Y
 	end
 	local d, along = nearestCreek(x, z)
@@ -917,12 +1069,19 @@ end
 
 -- The ground as the engine draws it at (x, z): straight between the middles of the terrain's columns, so up to a few
 -- studs off `height` where the slope bends within one.
+local columnHeights: { [number]: number } = {} -- kept: a boulder's circle reads the same few columns over and over
 function Heightmap.drawn(x: number, z: number): number
 	local u, v = (x - Heightmap.GRID / 2) / Heightmap.GRID, (z - Heightmap.GRID / 2) / Heightmap.GRID
 	local i, k = math.floor(u), math.floor(v)
 	local fx, fz = u - i, v - k
 	local function at(di: number, dk: number): number
-		return Heightmap.height((i + di + 0.5) * Heightmap.GRID, (k + dk + 0.5) * Heightmap.GRID)
+		local key = (i + di) * 65536 + k + dk
+		local known = columnHeights[key]
+		if known == nil then
+			known = Heightmap.height((i + di + 0.5) * Heightmap.GRID, (k + dk + 0.5) * Heightmap.GRID)
+			columnHeights[key] = known
+		end
+		return known
 	end
 	return (1 - fx) * ((1 - fz) * at(0, 0) + fz * at(0, 1)) + fx * ((1 - fz) * at(1, 0) + fz * at(1, 1))
 end

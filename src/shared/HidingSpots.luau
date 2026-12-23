@@ -7,6 +7,7 @@
 local Heightmap = require("./Heightmap")
 local MissingRules = require("./MissingRules")
 local Paths = require("./Paths")
+local Routes = require("./Routes")
 local Scale = require("./Scale")
 local Scatter = require("./Scatter")
 local Sites = require("./Sites")
@@ -76,9 +77,11 @@ local function groundAt(x: number, z: number): number
 	return near * (1 - fz) + far * fz
 end
 
+local ROUNDING = 1e-6 -- on a distance test that only saves work, so that rounding never decides it
 local SIGHT_STEP = GRID / 2 -- studs between ground samples along a sight line
 
--- Whether the ground or a tree stands on the line from the player's eyes to the point `y` high over (x, z).
+-- Whether the ground or one of `trees` (no rocks) stands on the line from the player's eyes to the point `y` high over
+-- (x, z).
 local function blocked(config: Config, x: number, y: number, z: number, trees: { Scatter.Point }): boolean
 	local eye = groundAt(CENTRE.x, CENTRE.z) + config.eyeHeight
 	local dx, dy, dz = x - CENTRE.x, y - eye, z - CENTRE.z
@@ -90,16 +93,14 @@ local function blocked(config: Config, x: number, y: number, z: number, trees: {
 		end
 	end
 	for _, tree in trees do
-		if tree.kind == "tree" then
-			local tx, tz = tree.x - CENTRE.x, tree.z - CENTRE.z
-			local t = (tx * dx + tz * dz) / (length * length)
-			local aside = math.abs(tx * dz - tz * dx) / length
-			local radius = config.treeWidth * tree.reach
-			if t > 0 and t < 1 and aside < radius then
-				local up = eye + dy * t - tree.y
-				if up > 0 and aside < radius * (1 - up / (config.treeHeight * tree.height)) then
-					return true
-				end
+		local tx, tz = tree.x - CENTRE.x, tree.z - CENTRE.z
+		local t = (tx * dx + tz * dz) / (length * length)
+		local aside = math.abs(tx * dz - tz * dx) / length
+		local radius = config.treeWidth * tree.reach
+		if t > 0 and t < 1 and aside < radius then
+			local up = eye + dy * t - tree.y
+			if up > 0 and aside < radius * (1 - up / (config.treeHeight * tree.height)) then
+				return true
 			end
 		end
 	end
@@ -109,11 +110,19 @@ end
 -- Whether a camper at `spot` is wholly out of sight of a player standing at the camp centre. `trees` are the ones that
 -- can cover them (rocks in the list are ignored), by default those Scenery places.
 function HidingSpots.hidden(config: Config, spot: Point, trees: { Scatter.Point }?): boolean
-	local cover = trees or Scatter.placed()
 	local dx, dz = spot.x - CENTRE.x, spot.z - CENTRE.z
 	local length = math.sqrt(dx * dx + dz * dz)
 	if length == 0 then
 		return false
+	end
+	-- Every line below ends within half a camper of the spot, so a tree farther than that from the line to the spot
+	-- itself stands on none of them.
+	local cover: { Scatter.Point } = {}
+	for _, tree in trees or Scatter.placed() do
+		local near = config.treeWidth * tree.reach + config.camperWidth / 2 + ROUNDING
+		if tree.kind == "tree" and Paths.pointToSegment(tree.x, tree.z, CENTRE, spot) < near then
+			table.insert(cover, tree)
+		end
 	end
 	local ground = groundAt(spot.x, spot.z)
 	-- Head, middle and feet, each at both shoulders and between them: head first, as it shows most often.
@@ -215,11 +224,23 @@ end
 -- Whether campers can walk out to `spot` from every stop with `clear` round them. The trails are clear already, so only
 -- the legs off them are looked at.
 local function reachable(config: Config, spot: Point): boolean
-	for _, leg in MissingRules.exits(spot) do
+	local function open(a: Point, b: Point): boolean
 		for _, p in Scatter.placed() do
-			if Paths.pointToSegment(p.x, p.z, leg.a, leg.b) < p.solid + config.clear then
+			if Paths.pointToSegment(p.x, p.z, a, b) < p.solid + config.clear then
 				return false
 			end
+		end
+		return true
+	end
+	-- The last leg from one stop first: it is one of the legs below, mostly the one in the way, and quick to work out.
+	local stop = Routes.stop(Routes.STOP_IDS[1])
+	local route = MissingRules.walkOut(stop.x, stop.z, spot)
+	if not open(route[#route - 1], route[#route]) then
+		return false
+	end
+	for _, leg in MissingRules.exits(spot) do
+		if not open(leg.a, leg.b) then
+			return false
 		end
 	end
 	return true
@@ -269,8 +290,8 @@ local function find(config: Config): Found
 			and z >= zMin
 			and z <= zMax
 			and MissingRules.isOutside(x, z)
+			and standable(config, x, z) -- before the sight lines, which are the slow part
 			and HidingSpots.hidden(config, { x = x, z = z })
-			and standable(config, x, z)
 		then
 			table.insert(candidates, column)
 		end

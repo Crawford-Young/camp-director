@@ -99,11 +99,9 @@ local function clear(x: number, z: number, flats: { Sites.Site }, reach: number)
 			return false
 		end
 	end
-	for _, list in { Paths.SEGMENTS, Paths.BUILT } do
-		for _, s in list do
-			if Paths.pointToSegment(x, z, s.a, s.b) <= s.width / 2 + PATH_CLEARANCE + reach then
-				return false
-			end
+	for _, s in Paths.BUILT do
+		if Paths.pointToSegment(x, z, s.a, s.b) <= s.width / 2 + PATH_CLEARANCE + reach then
+			return false
 		end
 	end
 	return true
