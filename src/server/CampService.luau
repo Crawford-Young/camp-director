@@ -91,6 +91,9 @@ local SHOVE_REACH = 2.4
 local WATCHERS_PER_FIGHT = 6
 -- The "Fight!" sign over a fight: readable from about 150 studs.
 local FIGHT_SIGN_DISTANCE = 160
+-- A shove's thud, heard as far off as the sign is read. It is the landing sound Roblox's own character script plays, so
+-- it ships with the client: nothing to upload or get permission for.
+local SHOVE_SOUND = "rbxasset://sounds/action_jump_land.mp3"
 local CAMPER_NAMES = {
 	"Ava",
 	"Ben",
@@ -195,8 +198,8 @@ type Camper = {
 }
 
 -- A running fight between campers a and b, centred at (x, z): how long it has run, how long a counselor has stood
--- near it (Fights.counselorStep), the anchor at its centre carrying its sign, dust and "Break up" prompt, the campers
--- watching and the counselor sent to it.
+-- near it (Fights.counselorStep), the anchor at its centre carrying its sign, dust, "Break up" prompt and
+-- `thud` (played at each shove), the campers watching and the counselor sent to it.
 type Fight = {
 	a: Camper,
 	b: Camper,
@@ -205,6 +208,7 @@ type Fight = {
 	x: number,
 	z: number,
 	anchor: BasePart,
+	thud: Sound,
 	watchers: { Camper },
 	counselor: Counselor?,
 	shoved: boolean,
@@ -1179,7 +1183,7 @@ local function standTo(walker: Walker, x: number, z: number, face: Point)
 end
 
 -- The fighters face each other across the centre, one shoved back each tick, the other the next. A shove that would put
--- one off the deck they fight on leaves it where it is.
+-- one off the deck they fight on leaves it where it is. Each shove lands with a thud, by turns lower and higher.
 local function shove(fight: Fight)
 	local pa, pb = fight.a.root.Position, fight.b.root.Position
 	local dx, dz = pb.X - pa.X, pb.Z - pa.Z
@@ -1201,6 +1205,8 @@ local function shove(fight: Fight)
 	end
 	put(fight.a, fight.x - dx * reachA, fight.z - dz * reachA, { x = dx, z = dz })
 	put(fight.b, fight.x + dx * reachB, fight.z + dz * reachB, { x = -dx, z = -dz })
+	fight.thud.PlaybackSpeed = if fight.shoved then 0.8 else 1
+	fight.thud:Play()
 end
 
 -- The fight's anchor at its centre: a "Fight!" sign readable from about 150 studs, a dust cloud, and the "Break up"
@@ -1356,6 +1362,14 @@ local function startFight(camp: Camp, a: Camper, b: Camper)
 		transparency = 1,
 		name = `Fight {a.name} {b.name}`,
 	}, fightsFolder)
+	local thud = Instance.new("Sound")
+	thud.Name = "Thud"
+	thud.SoundId = SHOVE_SOUND
+	thud.Volume = 1
+	thud.RollOffMode = Enum.RollOffMode.InverseTapered
+	thud.RollOffMinDistance = 25
+	thud.RollOffMaxDistance = FIGHT_SIGN_DISTANCE
+	thud.Parent = anchor
 	local fight: Fight = {
 		a = a,
 		b = b,
@@ -1364,6 +1378,7 @@ local function startFight(camp: Camp, a: Camper, b: Camper)
 		x = x,
 		z = z,
 		anchor = anchor,
+		thud = thud,
 		watchers = {},
 		counselor = nil,
 		shoved = false,
