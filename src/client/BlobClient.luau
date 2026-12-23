@@ -4,6 +4,7 @@
 -- Remotes.BlobLaunch. Launches use PlatformStand for the flight arc so Roblox's Humanoid air-brake cannot
 -- cancel horizontal velocity back to zero mid-air, with guaranteed water/timeout recovery.
 
+local Debris = game:GetService("Debris")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
@@ -14,6 +15,8 @@ local Heightmap = require(Shared:WaitForChild("Heightmap") :: ModuleScript)
 local Sounds = require(Shared:WaitForChild("Sounds") :: ModuleScript)
 
 local LANDED_Y = Heightmap.LAKE_WATER_Y + BlobPhysics.WADE
+-- Long enough for the splash to play out before it is removed, even if it is slow to load.
+local SPLASH_SECONDS = 10
 
 local BlobClient = {}
 
@@ -26,11 +29,12 @@ local function splash(root: BasePart)
 	local sound = Instance.new("Sound")
 	sound.SoundId = Sounds.SPLASH.id
 	sound.Volume = Sounds.SPLASH.volume
+	sound.RollOffMode = Enum.RollOffMode.InverseTapered
+	sound.RollOffMinDistance = Sounds.SPLASH.near
+	sound.RollOffMaxDistance = Sounds.SPLASH.far
 	sound.Parent = root
-	sound.Ended:Once(function()
-		sound:Destroy()
-	end)
 	sound:Play()
+	Debris:AddItem(sound, SPLASH_SECONDS)
 end
 
 function BlobClient.start()
