@@ -68,6 +68,27 @@ local function flightOf(index: number, s: Paths.Segment): Flight
 	})
 end
 
+local FOOT_STEP = 1 -- studs between the places looked at
+local FOOT_DEEP = 1
+-- How low a step or landing of `f` reaches: FOOT_DEEP into the lowest ground under the whole of its foot, not only
+-- under its middle, or under the flight's low end where that is lower still.
+function Treads.bottom(f: Flight, t: Tread): number
+	local dx, dz = f.high.x - f.low.x, f.high.z - f.low.z
+	local length = math.sqrt(dx * dx + dz * dz)
+	local ux, uz = dx / length, dz / length
+	local lowest = f.yLow
+	local rows, across = math.ceil(t.sz / FOOT_STEP), math.ceil(f.width / FOOT_STEP)
+	for i = 0, rows do
+		local along = t.cz + t.sz * (i / rows - 0.5)
+		for k = 0, across do
+			local side = f.width * (k / across - 0.5)
+			local x, z = f.low.x + ux * along - uz * side, f.low.z + uz * along + ux * side
+			lowest = math.min(lowest, Heightmap.height(x, z), Heightmap.drawn(x, z))
+		end
+	end
+	return lowest - FOOT_DEEP
+end
+
 -- A bridge site's deck along x across its span (w), site.d wide, each end on the bank above the water.
 local function deckOf(site: Sites.Site): Deck
 	local surface = Heightmap.water(site.x, site.z) or Heightmap.height(site.x, site.z)

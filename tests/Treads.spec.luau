@@ -119,6 +119,39 @@ describe("Treads.FLIGHTS", function()
 	end)
 end)
 
+-- The flights stand on slopes, which fall away under one corner of a step as often as under its middle.
+describe("Treads.bottom", function()
+	it("is in the ground all round the foot of every step and landing, so none shows a gap under it", function()
+		local problems = {}
+		for n, leg in legs do
+			local f = Treads.FLIGHTS[n]
+			for k, t in leg.treads do
+				local bottom = Treads.bottom(f, f.treads[k])
+				expect(bottom < t.top).toBe(true)
+				local gap, where = 0, ""
+				for i = 0, 8 do
+					local along, side = t.front + (t.back - t.front) * i / 8, leg.width * (i / 8 - 0.5)
+					local rim =
+						{ { along, -leg.width / 2 }, { along, leg.width / 2 }, { t.front, side }, { t.back, side } }
+					for _, p in rim do
+						local x, z = on(leg, p[1], p[2])
+						local over = bottom - math.min(Heightmap.drawn(x, z), Heightmap.height(x, z))
+						if over > gap then
+							gap, where = over, `({x}, {z})`
+						end
+					end
+				end
+				if gap > 0 then
+					table.insert(problems, `step {k} of Stairs{leg.index} is {gap} over the ground at {where}`)
+				end
+			end
+		end
+		if #problems > 0 then
+			error(table.concat(problems, "\n"))
+		end
+	end)
+end)
+
 describe("Treads.height on the stairs", function()
 	it("stays within half a riser of the tread underfoot, and a whole one only on the first", function()
 		for _, leg in legs do

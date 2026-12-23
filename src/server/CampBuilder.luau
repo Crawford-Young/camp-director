@@ -1246,24 +1246,24 @@ local function flight(parent: Instance, f: Treads.Flight)
 	model.Name = `Stairs{f.index}`
 
 	-- One tread or landing: solid from its top down to the ground under it, the terrain above it cleared.
-	local function solid(name: string, cz: number, sz: number, top: number)
-		local at = origin * Vector3.new(0, 0, cz)
-		local bottom = math.min(yLow, Heightmap.height(at.X, at.Z)) - 1
+	local function solid(t: Treads.Tread)
+		local at = origin * Vector3.new(0, 0, t.cz)
+		local top, bottom = t.top, Treads.bottom(f, t)
 		block(
 			model,
-			name,
-			Vector3.new(f.width, top - bottom, sz),
+			t.name,
+			Vector3.new(f.width, top - bottom, t.sz),
 			origin.Rotation + Vector3.new(at.X, (top + bottom) / 2, at.Z),
 			PLANK,
 			Enum.Material.WoodPlanks
 		)
 		TerrainBuilder.clear(
 			origin.Rotation + Vector3.new(at.X, top + CARVE_HEIGHT / 2, at.Z),
-			Vector3.new(f.width, CARVE_HEIGHT, sz)
+			Vector3.new(f.width, CARVE_HEIGHT, t.sz)
 		)
 	end
 	for _, t in f.treads do
-		solid(t.name, t.cz, t.sz, t.top)
+		solid(t)
 	end
 	model.Parent = parent
 end
