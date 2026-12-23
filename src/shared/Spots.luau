@@ -10,12 +10,14 @@ local Heightmap = require("./Heightmap")
 local Props = require("./Props")
 local Scale = require("./Scale")
 local Sites = require("./Sites")
+local ToyTrip = require("./ToyTrip")
 local Waterfront = require("./Waterfront")
 
 type Point = Sites.Point
 -- (x, z) on the ground plan; y the floor or deck top it stands on when that is not the terrain; facing the level unit
 -- direction to turn to on arrival; inside whether it is in a walk-in shell; via the points it walks through from the
--- site's stop: a walk-in's doorway (and the corner of an L walk, if any), or the turns along the H-dock.
+-- site's stop: a walk-in's doorway (and the corner of an L walk, if any), the turns along the H-dock, or the lane over
+-- the water to a toy (ToyTrip.lane).
 export type Spot = { x: number, z: number, y: number?, facing: Point?, inside: boolean, via: { Point }? }
 -- A bed: (x, y, z) the middle of its mattress top, head the level unit direction the sleeper's head points, and stand
 -- the standing spot its sleeper gets in from and out to.
@@ -428,13 +430,16 @@ local function deckSpots(id: string): { Spot }
 					end
 				end
 				if clear then
-					local via = Waterfront.turns(id, x, z)
+					local via = ToyTrip.lane(id)
+					if #via == 0 then
+						via = Waterfront.turns(id, x, z)
+					end
 					keep(out, {
 						x = x,
 						z = z,
 						y = top,
 						inside = false,
-						via = if #via > 0 then table.freeze(via) else nil,
+						via = if #via > 0 then table.freeze(table.clone(via)) else nil,
 					})
 				end
 			end
@@ -545,12 +550,15 @@ function Spots.doorway(id: string): Point?
 end
 
 -- The points a camper on the raised floor of site `id` at (x, z) walks back out through. On a waterfront deck they
--- follow from where it stands alone, whatever it was walking to, and end at the landing; in a walk-in shell they are
+-- or a toy's lane they follow from where it is alone, whatever it was walking to, and end at the landing or on shore;
+-- in a walk-in shell they are
 -- the via points of the spot it holds there, last first from the leg it stands by, or just the doorway when it holds
 -- none. Empty where it walks straight off.
 function Spots.wayOut(id: string, x: number, z: number, held: Spot?): { Point }
 	local site = byId[id]
-	if site and site.water then
+	if #ToyTrip.lane(id) > 0 then
+		return ToyTrip.wayBack(id, x, z)
+	elseif site and site.water then
 		local turns = Waterfront.turns(id, x, z)
 		local back: { Point } = {}
 		for k = #turns, 1, -1 do
@@ -587,7 +595,8 @@ function Spots.wayOut(id: string, x: number, z: number, held: Spot?): { Point }
 end
 
 -- The top of a site's raised floor under (x, z): a shell's floor within its outer walls, the stargazing deck, or a
--- waterfront site's walking-level deck; nil anywhere else (the walker stands on the terrain).
+-- waterfront site's walking-level deck, or the height a camper swims or wades at on the lane out to it
+-- (ToyTrip.height); nil anywhere else (the walker stands on the terrain).
 function Spots.floor(id: string, x: number, z: number): number?
 	local site = byId[id]
 	if not site then
@@ -607,11 +616,12 @@ function Spots.floor(id: string, x: number, z: number): number?
 				return top
 			end
 		end
+		return ToyTrip.height(id, x, z)
 	end
 	return nil
 end
 
--- The site whose raised floor (Spots.floor) is under (x, z); nil on the terrain.
+-- The site whose raised floor or lane (Spots.floor) is under (x, z); nil on the terrain.
 function Spots.siteAt(x: number, z: number): string?
 	for _, site in Sites.all() do
 		if Spots.floor(site.id, x, z) then

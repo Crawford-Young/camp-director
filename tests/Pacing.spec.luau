@@ -40,7 +40,7 @@ describe("Pacing.DEFAULTS", function()
 		end
 		local kerb = Cars.KERB[1]
 		local sum, sites = 0, 0
-		for id in Seasons.visitable(all) do
+		for id in all do
 			local site = assert(Sites.activitySite(id))
 			local spots = Spots.forSite(site)
 			local seconds = 0
@@ -88,10 +88,10 @@ describe("Pacing.DEFAULTS", function()
 end)
 
 describe("Pacing.bedHeld", function()
-	it("matches the measured camp day: 54 s at 24 beds, 55 at 48, 65 at 88", function()
-		expect(Pacing.bedHeld(24)).toBeCloseTo(54)
-		expect(Pacing.bedHeld(48)).toBeCloseTo(55)
-		expect(Pacing.bedHeld(88)).toBeCloseTo(65)
+	it("matches the measured camp day and the rides' longer way back: 58 s at 24 beds, 59 at 48, 69 at 88", function()
+		expect(Pacing.bedHeld(24)).toBeCloseTo(58)
+		expect(Pacing.bedHeld(48)).toBeCloseTo(59)
+		expect(Pacing.bedHeld(88)).toBeCloseTo(69)
 	end)
 
 	it("starts from the uncrowded hold and grows with every bed", function()

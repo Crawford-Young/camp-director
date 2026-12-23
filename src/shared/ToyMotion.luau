@@ -1,7 +1,7 @@
 --!strict
 -- One motion per water toy (camp-director#9): each high dive board and the low dive jump, the blob throws its rider,
 -- the slide runs its chute. A motion is the rider's feet over time, from the toy's launch point to deep water at the
--- matching Waterfront entry. Getting from the waiting deck up to the launch point is not part of it. Pure.
+-- matching Waterfront entry. The climb to the launch point and the swim back are ToyTrip's. Pure.
 
 local Heightmap = require("./Heightmap")
 local Waterfront = require("./Waterfront")
@@ -31,7 +31,7 @@ ToyMotion.DEFAULT = table.freeze({
 	diveRise = 3,
 	blobRise = 14,
 	slideSpeed = 30,
-	dip = 2,
+	dip = 3, -- a camper is about 4 tall, so it swims with its head out
 	-- CampBuilder's waterfront() centres a 0.5-thick floor slab on CHUTE's line; its sloping top is this far above it.
 	floorLift = 0.27,
 }) :: Config

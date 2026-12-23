@@ -36,6 +36,8 @@ local Spots = require(Shared:WaitForChild("Spots") :: ModuleScript)
 local Looks = require(Shared:WaitForChild("Looks") :: ModuleScript)
 local Team = require(Shared:WaitForChild("Team") :: ModuleScript)
 local Timetable = require(Shared:WaitForChild("Timetable") :: ModuleScript)
+local ToyMotion = require(Shared:WaitForChild("ToyMotion") :: ModuleScript)
+local ToyTrip = require(Shared:WaitForChild("ToyTrip") :: ModuleScript)
 
 local CampBuilder = require(script.Parent:WaitForChild("CampBuilder") :: ModuleScript)
 local CarModels = require(script.Parent:WaitForChild("CarModels") :: ModuleScript)
@@ -126,7 +128,7 @@ type Site = Sites.Site
 -- "arriving": walking in from the drop-off. "leaving": walking to the kerb there, then waiting for its ride.
 -- "boarding": its car is at the stop, and it gets in. "fighting": in a fight (Shared.Fights), held where it stands.
 -- "coolingOff": broken up, standing at the cool-off site until coolLeft runs out. "watching": gathered round a fight.
--- "asleep": lying in its bunk.
+-- "asleep": lying in its bunk. "riding": on its turn on a water toy (ride), which it always finishes.
 type CamperState =
 	"arriving"
 	| "walking"
@@ -141,6 +143,7 @@ type CamperState =
 	| "coolingOff"
 	| "watching"
 	| "asleep"
+	| "riding"
 
 type Camper = {
 	id: string,
@@ -153,6 +156,7 @@ type Camper = {
 	needs: Needs,
 	state: CamperState,
 	moving: boolean,
+	striding: boolean,
 	-- The activity it is at or walking to, and how long it stays (math.huge: until the bell).
 	activityId: string?,
 	activityLeft: number,
@@ -180,6 +184,10 @@ type Camper = {
 	-- The fight it is in while "fighting", or gathered round while "watching".
 	fight: Fight?,
 	watches: Fight?,
+	-- When it joined the queue at a water toy (its arrival, or the end of its last turn), and its turn while "riding":
+	-- the turn and how many seconds in it is.
+	queued: number,
+	ride: { turn: ToyTrip.Turn, t: number }?,
 	-- Its spot at the kerb (Cars.KERB) once it is going home, and how long it has stood there.
 	kerb: number?,
 	waited: number,
@@ -202,7 +210,8 @@ type Fight = {
 }
 
 -- Anything the walk stepper moves: its body's root part, carried `lift` above the ground along a walk while `moving`.
-type Walker = { model: Model, root: BasePart, lift: number, moving: boolean }
+-- `striding` is whether its walk plays.
+type Walker = { model: Model, root: BasePart, lift: number, moving: boolean, striding: boolean }
 
 -- A walker that can hold a standing spot (setOff).
 type Stander = Walker & { spot: Spots.Spot?, spotSite: string? }
@@ -214,6 +223,7 @@ type Counselor = {
 	root: BasePart,
 	lift: number,
 	moving: boolean,
+	striding: boolean,
 	at: string,
 	step: number,
 	standLeft: number,
@@ -242,6 +252,8 @@ type Camp = {
 	-- By index, counselor 1 first: kept across structure rebuilds, outside the Dynamic folder.
 	counselors: { Counselor },
 	fights: { Fight },
+	-- By site: when the next rider may stand at the foot of its water toy (ToyTrip.clears), and the turns taken there.
+	toys: { [string]: { clear: number, turns: number } },
 	-- The block of the day (CampDay) at the last tick.
 	block: string,
 }
@@ -492,8 +504,9 @@ local function setStatus(camper: Camper, status: string)
 end
 
 -- A walk in progress: body-centre points on the ground (WALK_STEP apart along each Routes leg), the point it last
--- passed and how far past it, in studs over the ground plan, and the level direction it turns to on arrival.
-type Walk = { points: { Vector3 }, leg: number, along: number, face: Vector3? }
+-- passed and how far past it, in studs over the ground plan, and the level direction it turns to on arrival. `swims`
+-- marks the points where its feet are under water.
+type Walk = { points: { Vector3 }, swims: { [number]: boolean }, leg: number, along: number, face: Vector3? }
 -- A raised floor a leg's points stand on where it reaches (Spots.floor of one site): nil off it, on the terrain.
 type Floor = (x: number, z: number) -> number?
 local walks: { [Walker]: Walk } = {}
@@ -502,11 +515,14 @@ local function flatDistance(a: Vector3, b: Vector3): number
 	return math.sqrt((b.X - a.X) ^ 2 + (b.Z - a.Z) ^ 2)
 end
 
--- The one place `moving` changes: the body plays its walk while it moves and stands still once it stops.
-local function setMoving(walker: Walker, moving: boolean)
-	if walker.moving ~= moving then
-		walker.moving = moving
-		Rigs.walking(walker.model, moving)
+-- The one place `moving` and `striding` change: the body plays its walk while it moves on foot, and holds its standing
+-- pose once it stops, swims or rides a water toy.
+local function setMoving(walker: Walker, moving: boolean, onFoot: boolean?)
+	walker.moving = moving
+	local striding = moving and onFoot ~= false
+	if walker.striding ~= striding then
+		walker.striding = striding
+		Rigs.walking(walker.model, striding)
 	end
 end
 
@@ -532,6 +548,7 @@ local function walkAlong(walker: Walker, route: { Point }, raise: { [number]: Fl
 	walks[walker] = nil
 	local turn = if face then Vector3.new(face.x, 0, face.z) else nil
 	local points = { walker.root.Position }
+	local swims: { [number]: boolean } = {}
 	for i = 2, #route do
 		local a, b = route[i - 1], route[i]
 		local floor = if raise then raise[i - 1] else nil
@@ -541,6 +558,10 @@ local function walkAlong(walker: Walker, route: { Point }, raise: { [number]: Fl
 			local x, z = a.x + (b.x - a.x) * t, a.z + (b.z - a.z) * t
 			local y = if floor then floor(x, z) else nil
 			table.insert(points, if y then Vector3.new(x, y + walker.lift, z) else standAt(x, z, walker.lift).Position)
+			local water = if y then Heightmap.water(x, z) else nil
+			if y and water and y < water then
+				swims[#points] = true
+			end
 		end
 	end
 	if #points < 2 then
@@ -550,8 +571,8 @@ local function walkAlong(walker: Walker, route: { Point }, raise: { [number]: Fl
 		end
 		return
 	end
-	walks[walker] = { points = points, leg = 1, along = 0, face = turn }
-	setMoving(walker, true)
+	walks[walker] = { points = points, swims = swims, leg = 1, along = 0, face = turn }
+	setMoving(walker, true, not swims[2])
 end
 
 -- Walks the walker along the path network (Routes.path) to `target`, through the stop of `siteId` when the
@@ -587,6 +608,36 @@ local function stepWalks(dt: number)
 			w.along += left
 			local at = a:Lerp(b, w.along / span)
 			walker.root.CFrame = CFrame.lookAt(at, at + Vector3.new(b.X - a.X, 0, b.Z - a.Z))
+			setMoving(walker, true, not w.swims[w.leg + 1])
+		end
+	end
+end
+
+-- Moves every camper on a water toy `dt` along its turn (ToyTrip.at), facing the way it goes; a finished one is back at
+-- its waiting spot and joins the queue again.
+local function stepRides(dt: number)
+	local camp = running
+	if not camp then
+		return
+	end
+	for _, camper in camp.campers do
+		local ride = camper.ride
+		if ride then
+			ride.t += dt
+			local feet, on = ToyTrip.at(ride.turn, ride.t)
+			local at = Vector3.new(feet.x, feet.y + camper.lift, feet.z)
+			local heading = at - camper.root.Position
+			local level = Vector3.new(heading.X, 0, heading.Z)
+			camper.root.CFrame = if level.Magnitude > 1e-3
+				then CFrame.lookAt(at, at + level)
+				else CFrame.new(at) * camper.root.CFrame.Rotation
+			setMoving(camper, true, on == "foot")
+			if ride.t >= ride.turn.seconds then
+				camper.ride = nil
+				camper.state = "activity"
+				camper.queued = os.clock()
+				stopWalking(camper)
+			end
 		end
 	end
 end
@@ -839,6 +890,7 @@ local function spawnCamper(camp: Camp, bed: number)
 		needs = Needs.full(),
 		state = "arriving",
 		moving = false,
+		striding = false,
 		activityId = nil,
 		activityLeft = 0,
 		stayLeft = camp.rng:NextNumber(STAY_SECONDS[1], STAY_SECONDS[2]),
@@ -857,6 +909,7 @@ local function spawnCamper(camp: Camp, bed: number)
 		watches = nil,
 		kerb = nil,
 		waited = 0,
+		queued = 0,
 	}
 	model:SetAttribute("Missing", false)
 	model:SetAttribute("Mood", camper.mood)
@@ -905,6 +958,7 @@ local function removeCamper(camp: Camp, camper: Camper)
 	leaveFight(camp, camper)
 	getUp(camper)
 	stopWalking(camper)
+	camper.ride = nil
 	camper.spot, camper.spotSite = nil, nil
 	camper.model:Destroy()
 	local index = table.find(camp.campers, camper)
@@ -915,10 +969,10 @@ end
 
 -- What the owned activities offer a camper now, itself not counted among their heads.
 local function places(camp: Camp, camper: Camper): { Timetable.Place }
-	local visitable = Seasons.visitable(ownedActivities(camp.profile))
+	local owned = ownedActivities(camp.profile)
 	local out: { Timetable.Place } = {}
 	for _, activity in Economy.ACTIVITIES do
-		if visitable[activity.id] then
+		if owned[activity.id] then
 			local heads = 0
 			for _, other in camp.campers do
 				if other ~= camper and other.activityId == activity.id then
@@ -938,7 +992,7 @@ end
 
 -- Sends the camper where the block of the day has it go (Timetable.goal): from its bunk once it is up, from an
 -- activity when its time there is over, from anywhere at the bell. One already at or on its way to the place for the
--- whole block (breakfast, from wake-up on) carries on.
+-- whole block (breakfast, from wake-up on) carries on, and one queueing at a water toy that is to go there again stays.
 local function nextStop(camp: Camp, camper: Camper)
 	getUp(camper)
 	camper.bell = nil
@@ -947,8 +1001,10 @@ local function nextStop(camp: Camp, camper: Camper)
 	if
 		goal.id
 		and goal.id == camper.activityId
-		and stay == math.huge
-		and (camper.state == "walking" or camper.state == "activity")
+		and (
+			(stay == math.huge and (camper.state == "walking" or camper.state == "activity"))
+			or (camper.state == "activity" and ToyMotion.BY_SITE[ACTIVITY_SITES[goal.id].id] ~= nil)
+		)
 	then
 		camper.activityLeft = stay
 		return
@@ -975,6 +1031,33 @@ local function nextStop(camp: Camp, camper: Camper)
 		camper.state = "idle"
 		setStatus(camper, goal.why or "")
 		setOff(camper, network(randomIdle(camp)))
+	end
+end
+
+-- Sends the next rider up each water toy that has room at the foot of its climb: of the campers waiting there, the one
+-- that has queued longest. Riders take a site's boards in turn.
+local function boardToys(camp: Camp)
+	for siteId, motions in ToyMotion.BY_SITE do
+		local first: Camper? = nil
+		for _, camper in camp.campers do
+			local spot = camper.spot
+			if camper.state == "activity" and camper.spotSite == siteId and spot and ToyTrip.queues(siteId, spot.x) then
+				if not first or camper.queued < first.queued then
+					first = camper
+				end
+			end
+		end
+		if first then
+			local toy = camp.toys[siteId] or { clear = 0, turns = 0 }
+			local spot = first.spot :: Spots.Spot
+			local turn = ToyTrip.turn(siteId, spot, toy.turns % #motions + 1, WALK_SPEED)
+			local now = os.clock()
+			if now + turn.foot >= toy.clear then
+				camp.toys[siteId] = { clear = now + ToyTrip.clears(turn), turns = toy.turns + 1 }
+				first.state = "riding"
+				first.ride = { turn = turn, t = 0 }
+			end
+		end
 	end
 end
 
@@ -1181,8 +1264,8 @@ local function gather(camp: Camp, fight: Fight)
 	end
 	local near: { { camper: Camper, d: number } } = {}
 	for _, camper in camp.campers do
-		if Fights.canWatch(camper.state) and not camper.watches then
-			local p = camper.root.Position
+		local p = camper.root.Position
+		if Fights.canWatch(camper.state) and not camper.watches and not ToyTrip.onLane(p.X, p.Z) then
 			local d = (p.X - fight.x) ^ 2 + (p.Z - fight.z) ^ 2
 			if d <= Fights.WATCH_RADIUS ^ 2 then
 				table.insert(near, { camper = camper, d = d })
@@ -1325,10 +1408,9 @@ local function pairUp(camp: Camp)
 	local byId: { [string]: Camper } = {}
 	for _, camper in camp.campers do
 		local p = camper.root.Position
-		table.insert(
-			records,
-			{ id = camper.id, x = p.X, z = p.Z, mood = camper.mood, busy = not Fights.canFight(camper.state) }
-		)
+		-- Nobody fights on the swim out to a toy.
+		local busy = not Fights.canFight(camper.state) or ToyTrip.onLane(p.X, p.Z)
+		table.insert(records, { id = camper.id, x = p.X, z = p.Z, mood = camper.mood, busy = busy })
 		byId[camper.id] = camper
 	end
 	local idA, idB = Fights.pair(records, #camp.fights)
@@ -1594,6 +1676,7 @@ local function makeCounselor(index: number, outfit: string): Counselor
 		root = root,
 		lift = lift,
 		moving = false,
+		striding = false,
 		at = GREEN.id,
 		step = 0,
 		standLeft = 0,
@@ -2166,7 +2249,7 @@ local function tickCamp(camp: Camp, dt: number)
 		table.insert(centres, { x = fight.x, z = fight.z })
 	end
 
-	local offered = Fights.offered(Seasons.visitable(ownedActivities(camp.profile)), Economy.ACTIVITIES)
+	local offered = Fights.offered(ownedActivities(camp.profile), Economy.ACTIVITIES)
 
 	local present, missing, happiness = 0, 0, 0
 	for i = #camp.campers, 1, -1 do
@@ -2213,8 +2296,10 @@ local function tickCamp(camp: Camp, dt: number)
 			end
 		else
 			local supervised = watched[camper.id] == true
+			-- A turn on a water toy is part of the visit, and nothing takes a camper off it before it is back out.
+			local riding = camper.state == "riding"
 			-- The need where it is fills: a sleeper's is rest.
-			local activity = if camper.state == "activity" and camper.activityId
+			local activity = if (camper.state == "activity" or riding) and camper.activityId
 				then Economy.activity(camper.activityId)
 				else nil
 			local need: Needs.NeedName? = if camper.state == "asleep"
@@ -2241,7 +2326,7 @@ local function tickCamp(camp: Camp, dt: number)
 			if returning and not camper.moving then
 				camper.state = "idle"
 			end
-			local reason = if returning
+			local reason = if returning or riding
 				then nil
 				else MissingRules.check({
 					depleted = Needs.isDepleted(camper.needs),
@@ -2252,6 +2337,7 @@ local function tickCamp(camp: Camp, dt: number)
 			if
 				not reason
 				and not returning
+				and not riding
 				and MissingRules.wanders(
 					supervised,
 					dt,
@@ -2263,7 +2349,12 @@ local function tickCamp(camp: Camp, dt: number)
 				reason = "wandered"
 			end
 			-- Studio only: a camper model's DebugWander = true sends it straying on the next tick.
-			if not reason and camper.model:GetAttribute("DebugWander") == true and RunService:IsStudio() then
+			if
+				not reason
+				and not riding
+				and camper.model:GetAttribute("DebugWander") == true
+				and RunService:IsStudio()
+			then
 				camper.model:SetAttribute("DebugWander", nil)
 				reason = "wandered"
 			end
@@ -2277,7 +2368,7 @@ local function tickCamp(camp: Camp, dt: number)
 				stray(camp, camper, reason)
 				present += 1
 				happiness += Needs.happiness(camper.needs)
-			elseif Timetable.goesHome(camper.stayLeft, camp.block) then
+			elseif not riding and Timetable.goesHome(camper.stayLeft, camp.block) then
 				getUp(camper)
 				camper.state = "leaving"
 				camper.activityId = nil
@@ -2305,11 +2396,12 @@ local function tickCamp(camp: Camp, dt: number)
 						setStatus(camper, "Asleep")
 					else
 						camper.state = "activity"
+						camper.queued = os.clock()
 						setStatus(camper, `At {if bound then bound.name else "camp"}`)
 					end
-				elseif state == "activity" then
+				elseif state == "activity" or riding then
 					camper.activityLeft -= dt
-					if camper.activityLeft <= 0 then
+					if camper.activityLeft <= 0 and not riding then
 						nextStop(camp, camper)
 					end
 				end
@@ -2318,6 +2410,7 @@ local function tickCamp(camp: Camp, dt: number)
 		camper.model:SetAttribute("Feeling", Timetable.feeling(camper.needs))
 	end
 
+	boardToys(camp)
 	local penalty = tickFights(camp, dt)
 	pairUp(camp)
 
@@ -2425,6 +2518,7 @@ local function startCamp(player: Player, member: Member)
 		rng = Random.new(),
 		counselors = {},
 		fights = {},
+		toys = {},
 		block = DayClock.now().block.id,
 	}
 	running = camp
@@ -2698,6 +2792,7 @@ function CampService.start()
 
 	Players.PlayerRemoving:Connect(CampService.close)
 	RunService.Heartbeat:Connect(stepWalks)
+	RunService.Heartbeat:Connect(stepRides)
 	RunService.Heartbeat:Connect(stepCars)
 
 	task.spawn(function()
