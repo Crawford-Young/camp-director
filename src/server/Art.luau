@@ -2,6 +2,7 @@
 -- Loads WorldArt's published meshes for the world build (Furnishings' furniture, CampBuilder's props). Each id loads
 -- with InsertService:LoadAsset (yields, may fail) once per server; a caller during the load waits for it; a failed
 -- load warns once and its callers keep whatever placeholder they stood (boxes, or nothing).
+-- Art.mesh makes a single part from a mesh and a texture id instead, afresh on each call.
 
 local InsertService = game:GetService("InsertService")
 
