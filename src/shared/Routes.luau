@@ -383,26 +383,42 @@ type End = { node: number, via: { Point }, other: number?, toll: number }
 -- A stud waded counts as this many walked, so a camper goes round the water when that isn't absurdly far.
 local WADE = 8
 
+-- Whether the straight walk a -> b stays dry: no stud `wading` would count. Every eighth stud first, so a wide stretch
+-- of water shows at once.
+local function dry(a: Point, b: Point): boolean
+	local n = math.ceil(dist(a.x, a.z, b.x, b.z))
+	for first = 8, 1, -1 do
+		for k = first, n - 1, 8 do
+			if Heightmap.water(a.x + (b.x - a.x) * k / n, a.z + (b.z - a.z) * k / n) then
+				return false
+			end
+		end
+	end
+	return true
+end
+
 -- The point on the network nearest (x, z) that a straight hop reaches without crossing a shell, and the leg it is on;
--- the nearest of all if none does. With `dryOnly`, one the hop also reaches dry, or nil.
+-- the nearest of all if none does. With `dryOnly`, one the hop also reaches dry, or nil. Looks from the nearest leg
+-- outward and stops at the first that will do: asking about water is the slow part.
 local function join(x: number, z: number, dryOnly: boolean): (Leg?, Point)
 	local here = point(x, z)
-	local best: Leg?, bestPoint, bestDistance = nil, here, math.huge
-	local clear: Leg?, clearPoint, clearDistance = nil, here, math.huge
-	for _, l in legs do
+	local near: { { leg: Leg, p: Point, d: number, at: number } } = {}
+	for at, l in legs do
 		local p = project(x, z, nodes[l.i], nodes[l.j])
-		local d = dist(p.x, p.z, x, z)
-		if d < bestDistance then
-			best, bestPoint, bestDistance = l, p, d
-		end
-		if d < clearDistance and not crossesShell(here, p) and (not dryOnly or wading(here, p) == 0) then
-			clear, clearPoint, clearDistance = l, p, d
+		near[at] = { leg = l, p = p, d = dist(p.x, p.z, x, z), at = at }
+	end
+	table.sort(near, function(a, b)
+		return if a.d == b.d then a.at < b.at else a.d < b.d
+	end)
+	for _, n in near do
+		if not crossesShell(here, n.p) and (not dryOnly or dry(here, n.p)) then
+			return n.leg, n.p
 		end
 	end
-	if clear or dryOnly then
-		return clear, clearPoint
+	if dryOnly then
+		return nil, here
 	end
-	return best, bestPoint
+	return near[1].leg, near[1].p
 end
 
 -- Where a camper at (x, z) can join the network: out through its door from inside a walk-in; otherwise a hop to the
