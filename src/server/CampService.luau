@@ -40,6 +40,7 @@ local ToyMotion = require(Shared:WaitForChild("ToyMotion") :: ModuleScript)
 local ToyTrip = require(Shared:WaitForChild("ToyTrip") :: ModuleScript)
 local Treads = require(Shared:WaitForChild("Treads") :: ModuleScript)
 
+local Audio = require(script.Parent:WaitForChild("Audio") :: ModuleScript)
 local CampBuilder = require(script.Parent:WaitForChild("CampBuilder") :: ModuleScript)
 local CarModels = require(script.Parent:WaitForChild("CarModels") :: ModuleScript)
 local DayClock = require(script.Parent:WaitForChild("DayClock") :: ModuleScript)
@@ -627,7 +628,11 @@ local function stepRides(dt: number)
 	for _, camper in camp.campers do
 		local ride = camper.ride
 		if ride then
+			local landing = ride.t < ride.turn.splash and ride.t + dt >= ride.turn.splash
 			ride.t += dt
+			if landing and camper.spotSite then
+				Audio.splash(camper.spotSite)
+			end
 			local feet, on = ToyTrip.at(ride.turn, ride.t)
 			local at = Vector3.new(feet.x, feet.y + camper.lift, feet.z)
 			local heading = at - camper.root.Position
@@ -2243,6 +2248,17 @@ local function publish(camp: Camp)
 	setStat(camp.player, "Stars", stars)
 end
 
+-- The activity sounds: how many campers are at each.
+local function hearCampers(camp: Camp, dt: number)
+	local here: { [string]: number } = {}
+	for _, camper in camp.campers do
+		if camper.state == "activity" and camper.activityId then
+			here[camper.activityId] = (here[camper.activityId] or 0) + 1
+		end
+	end
+	Audio.step(here, dt)
+end
+
 local function tickCamp(camp: Camp, dt: number)
 	local profile = camp.profile
 	local boost = multiplier(camp)
@@ -2439,6 +2455,7 @@ local function tickCamp(camp: Camp, dt: number)
 	boardToys(camp)
 	local penalty = tickFights(camp, dt)
 	pairUp(camp)
+	hearCampers(camp, dt)
 
 	camp.stars = Rating.stars({
 		penalty = penalty,
@@ -2560,6 +2577,7 @@ local function stopCamp(camp: Camp)
 		removeCamper(camp, camp.campers[i])
 	end
 	dismissCounselors(camp)
+	Audio.step({}, 0)
 	local dynamic = campModel:FindFirstChild("Dynamic")
 	if dynamic then
 		dynamic:ClearAllChildren()
