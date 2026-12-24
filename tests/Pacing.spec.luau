@@ -140,8 +140,8 @@ describe("Pacing.simulate", function()
 
 	it("rates the camp on the activities its season has opened, as the server does", function()
 		-- Season 1 owns all three it can within minutes: 0.75 * 3 + 2 = 4.25 stars. Rated on the whole catalog (0.75 * 3
-		-- + 3/15 * 2 = 2.65 stars) the same purchases take 42 minutes.
-		within("season 1 minutes", base.seasons[1].minutes, 33, 36)
+		-- + 3/15 * 2 = 2.65 stars) the same purchases take 40 minutes.
+		within("season 1 minutes", base.seasons[1].minutes, 31, 34)
 	end)
 
 	it("hires only the counselors the season's beds need", function()

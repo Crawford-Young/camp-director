@@ -28,7 +28,7 @@ describe("Economy.DEFAULT", function()
 		expect(config.lodgeBeds).toEqual({ 4, 8, 12, 16 })
 		expect(config.lodgeUpgradeCosts).toEqual({ 4_000, 9_000, 22_000 })
 		expect(config.cabinBeds).toBe(3)
-		expect(config.counselorBaseCost).toBe(1_600)
+		expect(config.counselorBaseCost).toBe(1_300)
 		expect(config.counselorGrowth).toBe(1.02)
 		expect(config.counselorSupervises).toBe(3)
 		expect(config.baseFee).toBe(5)
@@ -156,13 +156,13 @@ end)
 
 describe("Economy.counselorCost", function()
 	it("costs the base price for the first hire", function()
-		expect(Economy.counselorCost(config, 0, 0)).toBe(1_600)
+		expect(Economy.counselorCost(config, 0, 0)).toBe(1_300)
 	end)
 	it("grows by counselorGrowth per hire, rounded down", function()
-		-- 1600 * 1.02 = 1632
-		expect(Economy.counselorCost(config, 1, 0)).toBe(1_632)
-		-- 1600 * 1.02^2 = 1664.64
-		expect(Economy.counselorCost(config, 2, 0)).toBe(1_664)
+		-- 1300 * 1.02 = 1326
+		expect(Economy.counselorCost(config, 1, 0)).toBe(1_326)
+		-- 1300 * 1.02^2 = 1352.52
+		expect(Economy.counselorCost(config, 2, 0)).toBe(1_352)
 	end)
 	it("pays staff, rehired every season, in step with the camp: its open cabins and season bonus", function()
 		local cfg = table.clone(config) :: any
