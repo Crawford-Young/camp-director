@@ -1,7 +1,7 @@
 --!nocheck
--- What tools/look draws the camp from, held to the modules the camp is built from: a picture is only worth looking at
--- if its ground, steps, buildings and labels are where the server put them. One world, a season 3 camp at 21:30. Not
--- --!strict, like whole-camp.spec: the stand-ins take any property.
+-- Compares some of what tools/look reads out of the server with the server's own world and the modules it is built from
+-- (README, See the camp without Studio, lists what isn't compared). One world, a season 3 camp at 21:30. Not --!strict,
+-- like whole-camp.spec: the stand-ins take any property.
 
 local Decor = require("../src/shared/Decor")
 local Entrance = require("../src/shared/Entrance")
@@ -64,7 +64,7 @@ local function column(x: number, z: number): (number, number)
 end
 
 -- The server's own things, beside what was read out of them. Both run through the world in the same order.
-describe("everything tools/look reads out of the server", function()
+describe("what tools/look reads out of the server", function()
 	local bodies, blocks, boards, signs = {}, {}, {}, {}
 	local function visit(thing: any, inBody: boolean)
 		if thing.Name == "Ann" then

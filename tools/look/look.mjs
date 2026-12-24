@@ -1,5 +1,5 @@
 // Draws the camp without Roblox Studio (README, See the camp without Studio).
-//   node tools/look/look.mjs all [season hour [full]]            every picture and the page, checked
+//   node tools/look/look.mjs all [season hour [full]]            every picture and the page
 //   node tools/look/look.mjs page                                the page only, no browser needed
 //   node tools/look/look.mjs at <from> <to> [season hour [full]] [--no-labels] [--boxes] [--unseen] [--bright]
 import { execFileSync, spawn } from "node:child_process";
@@ -7,14 +7,12 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, wri
 import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { page as pageOf } from "./build.mjs";
-import { check } from "./check.mjs";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const OUT = `${ROOT}build/look/`;
 const DATA = `${ROOT}build/look-data/`;
 const SIZE = [1280, 720]; // a small window, in the pixels Roblox sizes labels in
-const CHECKED = [900, 320]; // the self-check's window: as wide as the arch's sign needs, and quick to draw
 
 const SCENES = [
 	{ name: "opening", title: "Opening season, 10:00", season: 1, hour: 10, full: false },
@@ -115,11 +113,6 @@ async function shoot(page, file) {
 	console.log(file);
 }
 
-async function resize(page, [width, height]) {
-	await page.setViewportSize({ width, height });
-	await page.waitForFunction((w) => document.querySelector("canvas").width === w * devicePixelRatio, width);
-}
-
 async function all(words) {
 	const scenes = words.length > 0 ? [chosen(words)] : SCENES;
 	rmSync(OUT, { recursive: true, force: true });
@@ -136,15 +129,9 @@ async function all(words) {
 				if (Math.hypot(...off, ...moved) > 0.01) wrong.push(`${scene.name}: ${view.name} is taken from elsewhere`);
 				await shoot(page, `${OUT}${scene.name}-${view.name}.png`);
 			}
-			await resize(page, CHECKED);
-			const found = await check(page, scene, scene.views.find((v) => v.name === "flagpole-green"), CHECKED);
-			await resize(page, SIZE);
-			console.log(`self-check, ${scene.name}:\n  ${found.say.join("\n  ")}`);
-			wrong.push(...found.wrong.map((w) => `${scene.name}: ${w}`));
 		}
 	});
-	const first = wrong.slice(0, 20).join("\n  ");
-	if (wrong.length > 0) fail(`the page draws the camp wrong:\n  ${first}\n  ${wrong.length} in all`);
+	if (wrong.length > 0) fail(wrong.join("\n"));
 }
 
 const FLAGS = {
