@@ -97,7 +97,7 @@ describe("what tools/look reads out of the server", function()
 			same(own.Name, { p.class, p.transparency }, { own.ClassName, own.Transparency })
 			same(own.Name, p.size, { own.Size.X, own.Size.Y, own.Size.Z })
 			same(own.Name, p.color, rgb(own.Color))
-			-- A car's parts ride on welds: the wheels' own test holds those.
+			-- A car's parts ride on welds, so their own CFrame isn't where they are: only the wheels are checked, below.
 			if shown.world.drawing.welds[own] and not own.Anchored then
 				expect(own.Parent.Name).toBe("Car")
 				carried += 1
