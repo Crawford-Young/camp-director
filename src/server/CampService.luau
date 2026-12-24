@@ -1667,15 +1667,15 @@ local LOCKED = "\0locked"
 local shownSites: { [string]: string } = {}
 
 -- Stands every player whose feet the ground has just come back over on top of it.
-local function liftOut(filled: (number, number) -> boolean)
-	for player in members do
+local function liftOut(filled: (Vector3) -> boolean)
+	for _, player in Players:GetPlayers() do
 		local character = player.Character
 		local root = character and character:FindFirstChild("HumanoidRootPart")
 		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
 		if character and humanoid and root and root:IsA("BasePart") then
 			local at = root.Position
 			local up = Heightmap.drawn(at.X, at.Z) + humanoid.HipHeight + root.Size.Y / 2 - at.Y
-			if up > 0 and filled(at.X, at.Z) then
+			if up > 0 and filled(at) then
 				character:PivotTo(character:GetPivot() + Vector3.new(0, up, 0))
 			end
 		end

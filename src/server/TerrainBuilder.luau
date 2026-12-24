@@ -169,69 +169,92 @@ function TerrainBuilder.clear(owner: Instance, cframe: CFrame, size: Vector3)
 end
 
 -- The columns a cut can have touched, and one more all round: i0, i1, k0, k1, writeChunk's columns i0 + 1 to i1.
-local function reach(cut: Cut): (number, number, number, number)
+type Reach = { i0: number, i1: number, k0: number, k1: number }
+local function reach(cut: Cut): Reach
 	local at, size = cut.cframe, cut.size
 	local x, y, z = at.XVector * size.X, at.YVector * size.Y, at.ZVector * size.Z
 	local hx = (math.abs(x.X) + math.abs(y.X) + math.abs(z.X)) / 2
 	local hz = (math.abs(x.Z) + math.abs(y.Z) + math.abs(z.Z)) / 2
 	local west, north = at.Position.X + Heightmap.X_HALF, at.Position.Z - Heightmap.Z_MIN
-	return math.floor((west - hx) / VOXEL) - 1,
-		math.ceil((west + hx) / VOXEL) + 1,
-		math.floor((north - hz) / VOXEL) - 1,
-		math.ceil((north + hz) / VOXEL) + 1
+	return {
+		i0 = math.max(0, math.floor((west - hx) / VOXEL) - 1),
+		i1 = math.min(2 * Heightmap.X_HALF / VOXEL, math.ceil((west + hx) / VOXEL) + 1),
+		k0 = math.max(0, math.floor((north - hz) / VOXEL) - 1),
+		k1 = math.min((Heightmap.Z_MAX - Heightmap.Z_MIN) / VOXEL, math.ceil((north + hz) / VOXEL) + 1),
+	}
 end
 
--- Whether (x, z) is over a cut's reach.
-local function over(cut: Cut, x: number, z: number): boolean
-	local i0, i1, k0, k1 = reach(cut)
-	local i, k = (x + Heightmap.X_HALF) / VOXEL, (z - Heightmap.Z_MIN) / VOXEL
-	return i >= i0 and i <= i1 and k >= k0 and k <= k1
+-- Whether `redo` holds an owner whose reach meets `r`.
+local function meets(r: Reach, reaches: { [Instance]: Reach }, redo: { [Instance]: boolean }): boolean
+	for owner in redo do
+		local o = reaches[owner]
+		if r.i0 < o.i1 and r.i1 > o.i0 and r.k0 < o.k1 and r.k1 > o.k0 then
+			return true
+		end
+	end
+	return false
 end
 
--- Puts back the ground cut for whatever no longer stands in the world, and cuts it again for what still does. Returns
--- whether the ground may have come back over a point.
-function TerrainBuilder.refill(): (number, number) -> boolean
+-- Whether `at` is over or under the block `cut` emptied.
+local function across(cut: Cut, at: Vector3): boolean
+	local off, half = cut.cframe:PointToObjectSpace(at), cut.size / 2
+	return math.abs(off.X) <= half.X and math.abs(off.Z) <= half.Z
+end
+
+-- Puts back the ground cut for whatever no longer stands in the world. A cut nearby whose owner still stands is made
+-- again, from whole ground as it was the first time. Returns whether the ground may have come back at a point.
+function TerrainBuilder.refill(): (Vector3) -> boolean
 	local columns = assert(written, "the terrain isn't built")
+	local reaches: { [Instance]: Reach } = {} -- each owner's cuts together
+	local redo: { [Instance]: boolean } = {} -- whose ground is written again
 	local kept: { Cut }, lost: { Cut } = {}, {}
-	local gone: { [Instance]: { number } } = {} -- one patch each
 	for _, cut in cuts do
+		local r = reach(cut)
+		local all = reaches[cut.owner] or r
+		reaches[cut.owner] = {
+			i0 = math.min(all.i0, r.i0),
+			i1 = math.max(all.i1, r.i1),
+			k0 = math.min(all.k0, r.k0),
+			k1 = math.max(all.k1, r.k1),
+		}
 		if cut.owner:IsDescendantOf(Workspace) then
 			table.insert(kept, cut)
 		else
 			table.insert(lost, cut)
-			local i0, i1, k0, k1 = reach(cut)
-			local patch = gone[cut.owner] or { i0, i1, k0, k1 }
-			gone[cut.owner] = {
-				math.max(0, math.min(patch[1], i0)),
-				math.min(#columns.heights, math.max(patch[2], i1)),
-				math.max(0, math.min(patch[3], k0)),
-				math.min(#columns.heights[1], math.max(patch[4], k1)),
-			}
+			redo[cut.owner] = true
+		end
+	end
+	local spread = true
+	while spread do
+		spread = false
+		for owner, r in reaches do
+			if not redo[owner] and meets(r, reaches, redo) then
+				redo[owner], spread = true, true
+			end
+		end
+	end
+	local terrain = Workspace.Terrain
+	for owner in redo do
+		local r = reaches[owner]
+		local nx, nz = r.i1 - r.i0, r.k1 - r.k0
+		writeChunk(terrain, columns.heights, columns.waters, columns.topsoils, r.i0, r.k0, nx, nz)
+	end
+	for _, cut in kept do
+		if redo[cut.owner] then
+			terrain:FillBlock(cut.cframe, cut.size, Enum.Material.Air)
 		end
 	end
 	cuts = kept
-	local terrain = Workspace.Terrain
-	for _, p in gone do
-		local nx, nz = p[2] - p[1], p[4] - p[3]
-		writeChunk(terrain, columns.heights, columns.waters, columns.topsoils, p[1], p[3], nx, nz)
-	end
-	for _, cut in kept do
-		local i0, i1, k0, k1 = reach(cut)
-		for _, p in gone do
-			if i0 < p[2] and i1 > p[1] and k0 < p[4] and k1 > p[3] then
-				terrain:FillBlock(cut.cframe, cut.size, Enum.Material.Air)
-				break
-			end
-		end
-	end
-	return function(x, z)
+	return function(at)
 		for _, cut in kept do
-			if over(cut, x, z) then
+			if across(cut, at) then
 				return false
 			end
 		end
+		local i, k = (at.X + Heightmap.X_HALF) / VOXEL, (at.Z - Heightmap.Z_MIN) / VOXEL
 		for _, cut in lost do
-			if over(cut, x, z) then
+			local r = reach(cut)
+			if i >= r.i0 and i <= r.i1 and k >= r.k0 and k <= r.k1 then
 				return true
 			end
 		end
