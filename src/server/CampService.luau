@@ -14,6 +14,7 @@ local ArrivalQueue = require(Shared:WaitForChild("ArrivalQueue") :: ModuleScript
 local Boundary = require(Shared:WaitForChild("Boundary") :: ModuleScript)
 local CamperNames = require(Shared:WaitForChild("CamperNames") :: ModuleScript)
 local Cars = require(Shared:WaitForChild("Cars") :: ModuleScript)
+local Decor = require(Shared:WaitForChild("Decor") :: ModuleScript)
 local Economy = require(Shared:WaitForChild("Economy") :: ModuleScript)
 local Fights = require(Shared:WaitForChild("Fights") :: ModuleScript)
 local Format = require(Shared:WaitForChild("Format") :: ModuleScript)
@@ -74,8 +75,10 @@ local SHELL_MARGIN = 4
 -- this far in from the site's +X and -Z edges, clear of CampBuilder's props.
 local PAD_STANDOFF = 4
 local OPEN_CORNER = { 4, 5 }
--- A water site's buy pad stands this far beside its for-sale sign on the shore, its whole 6 x 6 top on dry ground.
-local SHORE_PAD_OFFSET = 5
+-- A water site's buy pad stands at least this far beside its for-sale sign on the shore, clear of the sign whichever
+-- way it faces, its whole 6 x 6 on dry ground within SHORE_PAD_LEVEL of level.
+local SHORE_PAD_OFFSET, SHORE_PAD_REACH = 8, 20
+local SHORE_PAD_LEVEL = 0.5
 local PAD_HALF = 3
 -- A lodge's upgrade pad stands this far along its front wall from the door's middle, clear of the porch campers walk in
 -- by.
@@ -87,6 +90,8 @@ local BAND_HEIGHT = 0.7
 local BAND_LIFT = 0.55 -- the band's middle over the door's top
 local BAND_DEPTH = 0.2
 local BANNER_POLE = 10
+-- How far a banner's pole goes on under its spot, so that it reaches the ground beside a slope or a cut.
+local BANNER_ROOT = 4
 -- How long a counselor stands at each stop of its beat (Shared.Patrol).
 local COUNSELOR_STAND = { 6, 12 }
 -- Fighters stand this far either side of the fight's centre, shoved out to SHOVE_REACH and back each tick.
@@ -380,27 +385,33 @@ local function cornerOf(site: Site): Point
 	return { x = site.x + hx - OPEN_CORNER[1], z = site.z - hz + OPEN_CORNER[2] }
 end
 
--- Whether a buy pad centred at (x, z) stands wholly on dry ground.
-local function dryPad(x: number, z: number): boolean
-	for _, d in { { 0, 0 }, { -1, -1 }, { -1, 1 }, { 1, -1 }, { 1, 1 } } do
-		if Heightmap.water(x + d[1] * PAD_HALF, z + d[2] * PAD_HALF) ~= nil then
-			return false
+-- Whether a buy pad centred at (x, z) stands wholly on dry ground, level enough that none of it is buried.
+local function shorePadFits(x: number, z: number): boolean
+	local y = Heightmap.height(x, z)
+	for dx = -PAD_HALF, PAD_HALF, PAD_HALF do
+		for dz = -PAD_HALF, PAD_HALF, PAD_HALF do
+			local off = Heightmap.drawn(x + dx, z + dz) - y
+			if Heightmap.water(x + dx, z + dz) ~= nil or math.abs(off) > SHORE_PAD_LEVEL then
+				return false
+			end
 		end
 	end
 	return true
 end
 
--- A water site's buy-pad spot: beside its for-sale sign on the shore (Lots), never in the lake; the sign's own spot
--- when no side is dry.
+-- A water site's buy-pad spot: the nearest fit one beside its for-sale sign on the shore (Decor), never in the lake.
 local function shorePad(site: Site): Point
-	local sign = Lots.lot(site.id).sign
-	for _, d in { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } } do
-		local x, z = sign.x + d[1] * SHORE_PAD_OFFSET, sign.z + d[2] * SHORE_PAD_OFFSET
-		if dryPad(x, z) then
-			return { x = x, z = z }
+	local sign = Decor.forLot(site.id)
+	for reach = SHORE_PAD_OFFSET, SHORE_PAD_REACH, 0.5 do
+		for turn = 0, 15 do
+			local angle = turn * math.pi / 8
+			local x, z = sign.x + reach * math.cos(angle), sign.z + reach * math.sin(angle)
+			if shorePadFits(x, z) then
+				return { x = x, z = z }
+			end
 		end
 	end
-	return { x = sign.x, z = sign.z }
+	error(`{site.id}'s buy pad has no level dry ground near its sign`)
 end
 
 -- Where an owned open-air activity's banner stands: its corner, or for a water site the shore spot its for-sale
@@ -1575,8 +1586,8 @@ local function openBanner(folder: Instance, site: Site, color: Color3, lit: bool
 	local corner = bannerSpot(site)
 	local foot = CampBuilder.ground(corner)
 	CampBuilder.part({
-		size = Vector3.new(0.4, BANNER_POLE, 0.4),
-		cframe = CFrame.new(foot + Vector3.new(0, BANNER_POLE / 2, 0)),
+		size = Vector3.new(0.4, BANNER_POLE + BANNER_ROOT, 0.4),
+		cframe = CFrame.new(foot + Vector3.new(0, (BANNER_POLE - BANNER_ROOT) / 2, 0)),
 		color = Color3.fromRGB(120, 81, 45),
 		material = Enum.Material.Wood,
 		collide = false,

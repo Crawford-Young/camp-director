@@ -1,11 +1,11 @@
 --!strict
 -- Which sites are bought and what an unbought one shows. A camp starts as its fixed camp (roads, paths, bridges,
 -- the green, the office, the washhouse) plus empty lots: every activity site (Sites.ACTIVITIES: the fields, courts and
--- the waterfront's four included), every lodge and small cabin (Sites.CABINS). A lot is a low outline of the building's
--- pad and a for-sale sign standing off the trail: beside a walk-in's door approach point near the lot's level, outside
--- an open-air site's outline where that comes nearest its stop on the trails, or on the shore by a water site's gangway
--- or stair foot (Waterfront.landing), else the dry shore nearest its pad. A water lot draws no outline (`outline`
--- false): its pad lies in the lake.
+-- the waterfront's four included), every lodge and small cabin (Sites.CABINS). A lot is a low outline just inside the
+-- building's pad and a for-sale sign standing off the trail: beside a walk-in's door approach point near the lot's
+-- level, outside an open-air site's pad where that comes nearest its stop on the trails, or on the shore by a water
+-- site's gangway or stair foot (Waterfront.landing), else the dry shore nearest its pad. A water lot draws no outline
+-- (`outline` false): its pad lies in the lake.
 
 local Boundary = require("./Boundary")
 local Format = require("./Format")
@@ -21,7 +21,7 @@ export type Lot = {
 	x: number,
 	z: number,
 	y: number,
-	hx: number, -- the outline's half extents along x and z
+	hx: number, -- the pad's half extents along x and z; its outline is drawn just inside
 	hz: number,
 	outline: boolean, -- whether the outline is drawn: false for a water lot, whose pad lies in the lake
 	sign: Sites.Point,

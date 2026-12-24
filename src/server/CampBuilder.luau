@@ -78,10 +78,12 @@ local FENCE_SPAN = 20
 local FENCE_HEIGHT = 3
 local CARVE_HEIGHT = 12 -- terrain headroom cleared above every stairs tread and landing
 
--- An empty lot: its pad outlined by a line LOT_LINE.X wide and .Y thick just above the pad, and a sign post
+-- An empty lot: its pad outlined by a line LOT_LINE.X wide and .Y thick just above the pad, LOT_LINE_IN inside its
+-- edge (the drawn ground already slopes off within a terrain column of the edge, Heightmap.drawn), and a sign post
 -- SIGN_HEIGHT tall.
 local LOT_LINE = Vector2.new(0.5, 0.1)
 local LOT_LINE_LIFT = 0.1
+local LOT_LINE_IN = Heightmap.GRID
 local SIGN_HEIGHT = 5
 
 -- A lamp post's lantern light this far under the top of its 12-tall mesh, and how far it reaches.
@@ -144,6 +146,9 @@ function CampBuilder.label(
 	textLabel.Parent = gui
 	return textLabel
 end
+
+-- How far over a floor campers walk on its name hangs: clear of its rails and of the campers' own names.
+local NAME_OVER_FLOOR = 10
 
 -- `site`'s name over `parent`.
 local function nameLabel(site: Site, parent: BasePart, offset: number)
@@ -239,6 +244,13 @@ local function slab(
 ): Part
 	local top = Heightmap.height(x, z) + lift
 	return block(parent, name, Vector3.new(sx, 0.2, sz), CFrame.new(x, top - 0.1, z), color, material, false)
+end
+
+-- A court or pitch `site` big: a slab over the ground, with no bank over its edges.
+local function court(site: Site, parent: Instance, name: string, color: Color3, material: Enum.Material): Part
+	local part = slab(parent, name, site.x, site.z, site.w, site.d, 0.12, color, material)
+	TerrainBuilder.level(site.x, site.z, site.w, site.d, part.Position.Y + part.Size.Y / 2, CARVE_HEIGHT)
+	return part
 end
 
 -- A thin bar between two points, its centreline on them.
@@ -346,6 +358,9 @@ local function building(
 		origin * CFrame.new(0, (spec.ceiling - FLOOR_CUT) / 2, 0),
 		Vector3.new(spec.width, spec.ceiling + FLOOR_CUT, spec.depth)
 	)
+	if spec.open then -- no walls to hide a bank over the floor's edge
+		TerrainBuilder.level(x, z, if turned then footD else footW, if turned then footW else footD, high, CARVE_HEIGHT)
+	end
 	local parts = place(parent, boxes, origin)
 	local labelOver = 4
 	if not spec.open then
@@ -772,7 +787,7 @@ local function bridgeDeck(site: Site, parent: Instance)
 	local d = Treads.DECKS[site.id]
 	local from, to = Vector3.new(d.from.x, d.from.y, d.from.z), Vector3.new(d.to.x, d.to.y, d.to.z)
 	local deck = footbridge(parent, from, to, d.width)
-	nameLabel(site, deck, 5)
+	nameLabel(site, deck, NAME_OVER_FLOOR)
 end
 
 -- The flagpole and its flag on the green's west side, clear of main street (x = 0) and the spawn (east); the bell post
@@ -836,8 +851,7 @@ end
 -- The pitch at size along x, a halfway line and a low goal at each end.
 local function soccerPitch(site: Site, parent: Instance)
 	local y = Heightmap.height(site.x, site.z)
-	local pitch =
-		slab(parent, "Pitch", site.x, site.z, site.w, site.d, 0.12, Color3.fromRGB(80, 160, 70), Enum.Material.Grass)
+	local pitch = court(site, parent, "Pitch", Color3.fromRGB(80, 160, 70), Enum.Material.Grass)
 	slab(parent, "HalfwayLine", site.x, site.z, 0.6, site.d, 0.14, PAINT, Enum.Material.SmoothPlastic)
 	for _, side in { -1, 1 } do
 		local gx = site.x + side * (site.w / 2 - 3)
@@ -853,23 +867,13 @@ local function soccerPitch(site: Site, parent: Instance)
 			Enum.Material.Metal
 		)
 	end
-	nameLabel(site, pitch, 6)
+	nameLabel(site, pitch, NAME_OVER_FLOOR)
 end
 
 -- The court at size along z with a low net across the middle.
 local function tennisCourt(site: Site, parent: Instance)
 	local y = Heightmap.height(site.x, site.z)
-	local court = slab(
-		parent,
-		"Court",
-		site.x,
-		site.z,
-		site.w,
-		site.d,
-		0.12,
-		Color3.fromRGB(60, 120, 110),
-		Enum.Material.Concrete
-	)
+	local floor = court(site, parent, "Court", Color3.fromRGB(60, 120, 110), Enum.Material.Concrete)
 	block(
 		parent,
 		"Net",
@@ -878,10 +882,10 @@ local function tennisCourt(site: Site, parent: Instance)
 		Color3.fromRGB(40, 40, 40),
 		Enum.Material.Fabric
 	)
-	nameLabel(site, court, 6)
+	nameLabel(site, floor, NAME_OVER_FLOOR)
 end
 
--- The open pavilion (Scale's 54 x 84) with a hoop at each end.
+-- The open pavilion (Scale's 54 x 84) with a hoop at each end: the rim on the board, the board on its pole.
 local function basketballPavilion(site: Site, parent: Instance)
 	building(parent, site.name, Scale.BUILDINGS.pavilion, site.x, site.z, 0)
 	local y = Heightmap.height(site.x, site.z)
@@ -892,7 +896,7 @@ local function basketballPavilion(site: Site, parent: Instance)
 			parent,
 			"Backboard",
 			Vector3.new(6, 4, 0.3),
-			CFrame.new(site.x, y + 11.5, edge - side * 0.8),
+			CFrame.new(site.x, y + 11.5, edge - side * 0.65),
 			PAINT,
 			Enum.Material.SmoothPlastic
 		)
@@ -900,7 +904,7 @@ local function basketballPavilion(site: Site, parent: Instance)
 			parent,
 			"Rim",
 			Vector3.new(1.5, 0.2, 1.5),
-			CFrame.new(site.x, y + 10, edge - side * 1.8),
+			CFrame.new(site.x, y + 10, edge - side * 1.55),
 			Color3.fromRGB(230, 90, 30),
 			Enum.Material.Metal,
 			false
@@ -934,6 +938,7 @@ local SLIDE = Color3.fromRGB(60, 140, 200)
 -- on both sides, with a level square at each turn (Waterfront.CHUTE).
 local function waterfront(site: Site, parent: Instance)
 	local labelled: BasePart? = nil
+	local foot = Waterfront.landing(site.id)
 	for _, q in Waterfront.partsOf(site.id) do
 		if q.name == "Chute" then
 			continue
@@ -966,6 +971,11 @@ local function waterfront(site: Site, parent: Instance)
 				)
 			end
 		end
+		if foot and q.deck and q.cx == foot.x and q.cz == foot.z then
+			-- The landing at the foot of the waterslide's stair (the lowest, first): the bank would bury it.
+			TerrainBuilder.level(q.cx, q.cz, q.sx, q.sz, q.cy + q.sy / 2, CARVE_HEIGHT)
+			foot = nil
+		end
 		if q.deck and (labelled == nil or q.cy > labelled.Position.Y) then
 			labelled = part
 		end
@@ -976,7 +986,7 @@ local function waterfront(site: Site, parent: Instance)
 			bar(parent, q.name, a, b, q.width, q.height, SLIDE, Enum.Material.SmoothPlastic, true)
 		end
 	end
-	nameLabel(site, labelled :: BasePart, 5)
+	nameLabel(site, labelled :: BasePart, NAME_OVER_FLOOR)
 end
 
 -- A shooting line on the west side, targets facing it and an earth berm behind them on the east edge: shoots +X.
@@ -1007,7 +1017,7 @@ local function archery(site: Site, parent: Instance)
 		Color3.fromRGB(110, 86, 60),
 		Enum.Material.Ground
 	)
-	nameLabel(site, line, 6)
+	nameLabel(site, line, NAME_OVER_FLOOR)
 end
 
 local function hammockGrove(site: Site, parent: Instance)
@@ -1101,7 +1111,7 @@ local function stargazing(site: Site, parent: Instance)
 		CFrame.new(site.x, top + 3.6, site.z - 8) * CFrame.Angles(0, math.pi / 2, 0) * CFrame.Angles(0, 0, math.rad(30)),
 		STONE
 	)
-	nameLabel(site, deck, 6)
+	nameLabel(site, deck, NAME_OVER_FLOOR)
 end
 
 -- Every non-building dataset site with something to stand on or look at, by id. The stair sites are Paths'
@@ -1173,13 +1183,14 @@ function CampBuilder.lot(lot: Lots.Lot, parent: Instance): Model
 	local model = Instance.new("Model")
 	model.Name = lot.id
 	local y = lot.y + LOT_LINE_LIFT
+	local hx, hz = lot.hx - LOT_LINE_IN, lot.hz - LOT_LINE_IN
 	-- A water lot's pad lies in the lake: no outline, only the sign on the shore.
 	for _, side in if lot.outline then { -1, 1 } else {} do
 		block(
 			model,
 			"LotLine",
-			Vector3.new(2 * lot.hx, LOT_LINE.Y, LOT_LINE.X),
-			CFrame.new(lot.x, y, lot.z + side * lot.hz),
+			Vector3.new(2 * hx, LOT_LINE.Y, LOT_LINE.X),
+			CFrame.new(lot.x, y, lot.z + side * hz),
 			PAINT,
 			Enum.Material.SmoothPlastic,
 			false
@@ -1187,8 +1198,8 @@ function CampBuilder.lot(lot: Lots.Lot, parent: Instance): Model
 		block(
 			model,
 			"LotLine",
-			Vector3.new(LOT_LINE.X, LOT_LINE.Y, 2 * lot.hz),
-			CFrame.new(lot.x + side * lot.hx, y, lot.z),
+			Vector3.new(LOT_LINE.X, LOT_LINE.Y, 2 * hz),
+			CFrame.new(lot.x + side * hx, y, lot.z),
 			PAINT,
 			Enum.Material.SmoothPlastic,
 			false
