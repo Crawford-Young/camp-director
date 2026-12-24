@@ -24,6 +24,7 @@ local Lots = require(Shared:WaitForChild("Lots") :: ModuleScript)
 local MissingRules = require(Shared:WaitForChild("MissingRules") :: ModuleScript)
 local Needs = require(Shared:WaitForChild("Needs") :: ModuleScript)
 local Outfits = require(Shared:WaitForChild("Outfits") :: ModuleScript)
+local Paths = require(Shared:WaitForChild("Paths") :: ModuleScript)
 local Patrol = require(Shared:WaitForChild("Patrol") :: ModuleScript)
 local Products = require(Shared:WaitForChild("Products") :: ModuleScript)
 local Rating = require(Shared:WaitForChild("Rating") :: ModuleScript)
@@ -385,13 +386,26 @@ local function cornerOf(site: Site): Point
 	return { x = site.x + hx - OPEN_CORNER[1], z = site.z - hz + OPEN_CORNER[2] }
 end
 
--- Whether a buy pad centred at (x, z) stands wholly on dry ground, level enough that none of it is buried.
+-- Whether a buy pad centred at (x, z) stands wholly on dry ground, level enough that none of it is buried, and off
+-- every path and every other site's pad.
 local function shorePadFits(x: number, z: number): boolean
+	for _, site in Sites.all() do
+		local hx, hz = Sites.halves(site)
+		if
+			site.w > 0
+			and not site.water
+			and math.abs(x - site.x) < hx + PAD_HALF
+			and math.abs(z - site.z) < hz + PAD_HALF
+		then
+			return false
+		end
+	end
 	local y = Heightmap.height(x, z)
 	for dx = -PAD_HALF, PAD_HALF, PAD_HALF do
 		for dz = -PAD_HALF, PAD_HALF, PAD_HALF do
 			local off = Heightmap.drawn(x + dx, z + dz) - y
-			if Heightmap.water(x + dx, z + dz) ~= nil or math.abs(off) > SHORE_PAD_LEVEL then
+			local wet, trodden = Heightmap.water(x + dx, z + dz) ~= nil, Paths.surface(x + dx, z + dz) ~= nil
+			if wet or trodden or math.abs(off) > SHORE_PAD_LEVEL then
 				return false
 			end
 		end

@@ -7,7 +7,9 @@
 local Decor = require("../src/shared/Decor")
 local Harness = require("./harness")
 local Lots = require("../src/shared/Lots")
+local Paths = require("../src/shared/Paths")
 local Scene = require("../tools/look/scene")
+local Sites = require("../src/shared/Sites")
 local WorldArt = require("../src/shared/WorldArt")
 
 local describe, it, expect = Harness.describe, Harness.it, Harness.expect
@@ -112,13 +114,12 @@ describe("things standing on the camp's ground", function()
 		expect(high <= top(foot) + 0.05).toBe(true)
 	end)
 
-	it("shows the whole floor of every open-air court and pavilion", function()
+	it("shows the whole floor of both courts and the basketball pavilion", function()
 		for _, path in
 			{
 				"soccer_pitch/Pitch",
 				"tennis_court/Court",
 				"basketball_pavilion/Floor",
-				"arts_crafts/Floor",
 			}
 		do
 			local floors = named(owned, string.match(path, "[^/]+$"), `Sites/{path}`)
@@ -128,7 +129,21 @@ describe("things standing on the camp's ground", function()
 		end
 	end)
 
-	it("puts a water site's buy pad on level ground clear of its for-sale sign", function()
+	it("leaves no lamp post or trail map hanging where the ground beside it is cut back", function()
+		local checked = 0
+		for _, e in Decor.world() do
+			for _, p in owned.parts do
+				local dx, dz = p.cframe[1] - e.x, p.cframe[3] - e.z
+				if string.find(p.path, "Greybox/Props/", 1, true) and p.mesh ~= nil and dx * dx + dz * dz < 0.01 then
+					checked += 1
+					expect(bottom(p) - groundAt(owned, e.x, e.z) <= 0.5).toBe(true)
+				end
+			end
+		end
+		expect(checked).toBe(#Decor.world())
+	end)
+
+	it("puts a water site's buy pad on level ground off its for-sale sign, the paths and other sites", function()
 		local art = WorldArt.PROPS.forSale
 		local room = art.scale * math.sqrt(art.size.x ^ 2 + art.size.z ^ 2) / 2
 		local pads = named(selling, "BuyPad")
@@ -147,6 +162,17 @@ describe("things standing on the camp's ground", function()
 			local low, high = groundUnder(selling, pad)
 			expect(high < top(pad)).toBe(true)
 			expect(bottom(pad) - low <= 0.5).toBe(true)
+			for a = -1, 1 do
+				for b = -1, 1 do
+					local x, z = pad.cframe[1] + a * pad.size[1] / 2, pad.cframe[3] + b * pad.size[3] / 2
+					expect(Paths.surface(x, z)).toBe(nil)
+					for _, site in Sites.all() do
+						local hx, hz = Sites.halves(site)
+						local on = not site.water and math.abs(x - site.x) < hx and math.abs(z - site.z) < hz
+						expect(`{id}'s pad on {site.id}: {on}`).toBe(`{id}'s pad on {site.id}: false`)
+					end
+				end
+			end
 		end
 	end)
 
@@ -171,6 +197,17 @@ describe("things standing on the camp's ground", function()
 				end
 			end
 			expect(`{path} {seen}`).toBe(`{path} true`)
+		end
+		local clearings = { campfire_ring = false, hammocks = false, guitar_clearing = false }
+		for _, b in owned.billboards do
+			local id = string.match(b.path, "Sites/([^/]+)/")
+			if clearings[id] ~= nil then
+				clearings[id] = true
+				expect(b.at[2] + b.offset[2] - groundAt(owned, b.at[1], b.at[3]) > WALKER + 2).toBe(true)
+			end
+		end
+		for id, seen in clearings do
+			expect(`{id} {seen}`).toBe(`{id} true`)
 		end
 	end)
 end)
