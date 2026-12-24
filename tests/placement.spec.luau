@@ -6,6 +6,7 @@
 
 local Decor = require("../src/shared/Decor")
 local Harness = require("./harness")
+local Heightmap = require("../src/shared/Heightmap")
 local Lots = require("../src/shared/Lots")
 local Paths = require("../src/shared/Paths")
 local Scene = require("../tools/look/scene")
@@ -213,35 +214,65 @@ describe("things standing on the camp's ground", function()
 	end)
 
 	it("stands a site that is a lot again on the ground as it was, and whoever is there on top of it", function()
-		-- Where a building's cut goes deepest, for the director to be standing at the New Season.
-		local deepest, where = 0, nil
-		for _, floor in named(owned, "Floor", "Sites/") do
-			local id = string.match(floor.path, "Sites/([^/]+)/")
-			for a = -2, 2 do
-				for b = -2, 2 do
-					local x, z = floor.cframe[1] + a * floor.size[1] / 5, floor.cframe[3] + b * floor.size[3] / 5
-					local cut = groundAt(selling, x, z) - top(floor)
-					if Lots.isLot(id) and cut > deepest then
-						deepest, where = cut, { x = x, y = top(floor), z = z }
-					end
+		-- Where people stand at the New Season: on each floor that is cut into its bank, at the buried spot nearest
+		-- a stair that stays (its cut mustn't stop the lift), and on each stair whose top is under the uncut ground.
+		local steps, spots, lots = {}, {}, {}
+		for _, line in named(selling, "LotLine") do
+			lots[string.match(line.path, "Sites/([^/]+)")] = true
+		end
+		for _, p in owned.parts do
+			if string.find(p.path, "/Stairs%d+/") then
+				table.insert(steps, p)
+				if Heightmap.drawn(p.cframe[1], p.cframe[3]) > top(p) + 0.05 then
+					table.insert(spots, { x = p.cframe[1], y = top(p), z = p.cframe[3], stays = true })
 				end
 			end
 		end
-		assert(where, "no floor is cut into its bank")
-		local feet
+		expect(#spots > 0).toBe(true)
+		for _, floor in named(owned, "Floor", "Sites/") do
+			local nearest, spot = math.huge, nil
+			for a = 1, math.floor(floor.size[1]) - 1 do
+				for b = 1, math.floor(floor.size[3]) - 1 do
+					local x = floor.cframe[1] - floor.size[1] / 2 + a
+					local z = floor.cframe[3] - floor.size[3] / 2 + b
+					if groundAt(selling, x, z) > top(floor) + 0.25 then
+						for _, step in steps do
+							local away = math.sqrt((x - step.cframe[1]) ^ 2 + (z - step.cframe[3]) ^ 2)
+							if away < nearest then
+								nearest, spot = away, { x = x, y = top(floor), z = z }
+							end
+						end
+					end
+				end
+			end
+			if spot and lots[string.match(floor.path, "Sites/([^/]+)/")] then
+				table.insert(spots, spot)
+			end
+		end
 		local reborn = Scene.capture({
 			season = 4, -- so the New Season starts season 5, as `selling`
 			hour = 12,
 			full = true,
 			act = function(world, ann)
-				local root, humanoid = ann.Character.HumanoidRootPart, ann.Character.Humanoid
-				local lift = humanoid.HipHeight + root.Size.Y / 2
-				local at = lune.CFrame.new(where.x, where.y + lift, where.z)
-				ann.Character:PivotTo(at)
+				for n, spot in spots do
+					local character = world.join(`Camper{n}`, 100 + n).Character
+					local root = character.HumanoidRootPart
+					spot.lift = character.Humanoid.HipHeight + root.Size.Y / 2
+					character:PivotTo(lune.CFrame.new(spot.x, spot.y + spot.lift, spot.z))
+					spot.root = root
+				end
 				world.ask(ann, "rebirth")
-				feet = root.Position.Y - lift
+				for _, spot in spots do
+					spot.feet = spot.root.Position.Y - spot.lift
+				end
 			end,
 		})
+		local lifted = 0
+		for _, spot in spots do
+			expect(spot.feet).toBeCloseTo(if spot.stays then spot.y else groundAt(reborn, spot.x, spot.z), 1e-3)
+			lifted += if spot.feet > spot.y + 0.2 then 1 else 0
+		end
+		expect(lifted > 1).toBe(true)
 		expect(#named(reborn, "LotLine")).toBe(#named(selling, "LotLine"))
 		local off = 0
 		for column, ground in selling.terrain.ground do
@@ -251,7 +282,5 @@ describe("things standing on the camp's ground", function()
 			off += if same then 0 else 1
 		end
 		expect(off).toBe(0)
-		expect(feet).toBeCloseTo(groundAt(reborn, where.x, where.z), 1e-3)
-		expect(feet > where.y).toBe(true)
 	end)
 end)
