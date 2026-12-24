@@ -358,9 +358,6 @@ local function building(
 		origin * CFrame.new(0, (spec.ceiling - FLOOR_CUT) / 2, 0),
 		Vector3.new(spec.width, spec.ceiling + FLOOR_CUT, spec.depth)
 	)
-	if spec.open then -- no walls to hide a bank over the floor's edge
-		TerrainBuilder.level(x, z, if turned then footD else footW, if turned then footW else footD, high, CARVE_HEIGHT)
-	end
 	local parts = place(parent, boxes, origin)
 	local labelOver = 4
 	if not spec.open then
@@ -845,7 +842,7 @@ local function campfireRing(site: Site, parent: Instance)
 	light.Brightness = 2.6
 	light.Shadows = false
 	light.Parent = glow
-	nameLabel(site, glow, 3)
+	nameLabel(site, glow, NAME_OVER_FLOOR - 3)
 end
 
 -- The pitch at size along x, a halfway line and a low goal at each end.
@@ -887,7 +884,11 @@ end
 
 -- The open pavilion (Scale's 54 x 84) with a hoop at each end: the rim on the board, the board on its pole.
 local function basketballPavilion(site: Site, parent: Instance)
-	building(parent, site.name, Scale.BUILDINGS.pavilion, site.x, site.z, 0)
+	local shell = Scale.BUILDINGS.pavilion
+	building(parent, site.name, shell, site.x, site.z, 0)
+	-- Clear of the bank: it has no walls to hide one.
+	local _, floor = groundUnder(site.x, site.z, shell.width / 2, shell.depth / 2)
+	TerrainBuilder.level(site.x, site.z, shell.width, shell.depth, floor, CARVE_HEIGHT)
 	local y = Heightmap.height(site.x, site.z)
 	for _, side in { -1, 1 } do
 		local edge = site.z + side * (Scale.BUILDINGS.pavilion.depth / 2 - 3)
@@ -1037,7 +1038,7 @@ local function hammockGrove(site: Site, parent: Instance)
 			false
 		)
 	end
-	nameLabel(site, marker :: Part, 5)
+	nameLabel(site, marker :: Part, NAME_OVER_FLOOR - 2)
 end
 
 -- Stump seats in a ring around an open middle.
@@ -1063,7 +1064,7 @@ local function guitarClearing(site: Site, parent: Instance)
 		false
 	)
 	centre.Transparency = 1
-	nameLabel(site, centre, 5)
+	nameLabel(site, centre, NAME_OVER_FLOOR - 1)
 end
 
 -- The summit deck: planks over the pad, a rail on the headwall (-Z) and west sides, the stairs arriving from the
