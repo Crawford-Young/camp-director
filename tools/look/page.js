@@ -634,50 +634,7 @@ function frame(time) {
 	requestAnimationFrame(frame);
 }
 
-// What the self-check (check.mjs) and the pictures ask of the page -----------------------------------------
-
-// Every mesh in the scene that is up.
-function things() {
-	const all = [];
-	now.scene.traverse((o) => o.isMesh && all.push(o));
-	return all;
-}
-function shows(object) {
-	return object.visible && (!object.parent || shows(object.parent));
-}
-
-// The canvas pixels in a box of it (left, top, width, height), RGBA in base64, when all there is to see is the thing at
-// `n`, or one instance of it, under an even `light`; with a `wall`, right behind one that hides what isn't on top.
-function alone(n, instance, [x, y, w, h], light = 1, wall = false) {
-	const thing = things()[n];
-	const one = instance === null ? thing.clone() : new THREE.InstancedMesh(thing.geometry, thing.material, 1);
-	if (instance !== null) {
-		one.instanceMatrix.array.set(thing.instanceMatrix.array.slice(instance * 16, instance * 16 + 16));
-		const tint = thing.instanceColor?.array.slice(instance * 3, instance * 3 + 3);
-		if (tint) one.setColorAt(0, new THREE.Color(...tint));
-	}
-	one.matrixAutoUpdate = false;
-	one.matrix.copy(thing.matrixWorld);
-	one.visible = true;
-	const scene = new THREE.Scene().add(one, new THREE.AmbientLight(0xffffff, light * Math.PI));
-	scene.background = new THREE.Color(0x000000);
-	if (wall) {
-		const black = new THREE.Mesh(FLAT, new THREE.MeshBasicMaterial({ color: 0x000000 }));
-		black.position.copy(camera.position).add(camera.getWorldDirection(near).multiplyScalar(0.3));
-		black.quaternion.copy(camera.quaternion);
-		scene.add(black);
-	}
-	const gl = renderer.getContext();
-	renderer.setScissorTest(true); // drawing the rest would only take time
-	renderer.setScissor(new THREE.Vector4(x, gl.drawingBufferHeight - y - h, w, h).divideScalar(devicePixelRatio));
-	renderer.render(scene, camera);
-	renderer.setScissorTest(false);
-	const pixels = new Uint8Array(w * h * 4);
-	gl.readPixels(x, gl.drawingBufferHeight - y - h, w, h, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
-	// WebGL's rows come from the bottom up.
-	const rows = Array.from({ length: h }, (_, n) => pixels.subarray((h - 1 - n) * w * 4, (h - n) * w * 4));
-	return btoa(rows.map((row) => String.fromCharCode(...row)).join(""));
-}
+// What the pictures (look.mjs) ask of the page ----------------------------------------------------------
 
 window.look = {
 	scenes: data.scenes.map((s) => ({ name: s.name, views: s.views, eye: s.eye })),
@@ -694,30 +651,6 @@ window.look = {
 		$(id).checked = on;
 	},
 	groundAt: (x, z) => groundAt(now.ground, x, z),
-	// Puts the camera there: which things show?
-	aim(from, to) {
-		look(from, to, "self-check");
-		settle();
-		return things().map(shows);
-	},
-	// What three.js is given to draw each thing from, as JSON.
-	things: () =>
-		JSON.stringify(
-			things().map((o) => ({
-				what: o.userData.what,
-				label: !!o.userData.label,
-				paths: o.userData.parts?.map((p) => p.path),
-				positions: [...o.geometry.getAttribute("position").array],
-				index: o.geometry.index && [...o.geometry.index.array],
-				matrix: o.matrixWorld.elements,
-				colors: o.geometry.getAttribute("color") && [...o.geometry.getAttribute("color").array],
-				instances: o.isInstancedMesh && [...o.instanceMatrix.array.slice(0, o.count * 16)],
-				tints: o.instanceColor && [...o.instanceColor.array],
-				color: o.material.color?.toArray(),
-				opacity: o.material.transparent ? o.material.opacity : 1,
-			})),
-		),
-	alone,
 };
 
 await document.fonts.load(`20px ${FACE}`);
