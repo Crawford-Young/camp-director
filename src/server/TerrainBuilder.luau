@@ -18,6 +18,8 @@ local VOXEL = 4 -- WriteVoxelChannels' only resolution, and the Heightmap grid
 -- The engine draws solid ground half a voxel above the height its occupancy fills to (measured in Studio: a column
 -- filled to y stands at y + 2; water stands where it is filled to), so solid is written this much lower.
 local SOLID_RISE = VOXEL / 2
+local LEVEL_UNDER = 0.25 -- how far under a floor `level` leaves the ground, so none of it shows through
+local EPS = 1e-6
 local CHUNK = 30 -- columns per chunk side: 130 x 180 columns make 5 x 6 chunks
 local FLOOR = -8 -- bottom of every column in studs, three voxels under the lake bed
 local TOPSOIL = 12 -- studs of band material at the top of a column; rock below
@@ -155,6 +157,24 @@ end
 -- Empties the terrain inside an oriented block (headroom over a stairs flight the ground would bury).
 function TerrainBuilder.clear(cframe: CFrame, size: Vector3)
 	Workspace.Terrain:FillBlock(cframe, size, Enum.Material.Air)
+end
+
+-- Cuts the ground over the level rectangle `sx` by `sz` about (cx, cz) to a hair under `top`, where it stands higher:
+-- whole columns, every one the ground over it is drawn between, `height` studs up.
+function TerrainBuilder.level(cx: number, cz: number, sx: number, sz: number, top: number, height: number)
+	local half = VOXEL / 2
+	local function first(low: number): number
+		return VOXEL * math.floor((low - half) / VOXEL) + half
+	end
+	local bottom = top - SOLID_RISE - LEVEL_UNDER
+	for x = first(cx - sx / 2), cx + sx / 2 + VOXEL - EPS, VOXEL do
+		for z = first(cz - sz / 2), cz + sz / 2 + VOXEL - EPS, VOXEL do
+			if Heightmap.height(x, z) > top then
+				local size = Vector3.new(VOXEL, height, VOXEL)
+				TerrainBuilder.clear(CFrame.new(x, bottom + height / 2, z), size)
+			end
+		end
+	end
 end
 
 return TerrainBuilder
