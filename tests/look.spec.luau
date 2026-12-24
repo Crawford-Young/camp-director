@@ -1,7 +1,7 @@
 --!nocheck
--- Compares some of what tools/look reads out of the server with the server's own world and the modules it is built from
--- (README, See the camp without Studio, lists what isn't compared). One world, a season 3 camp at 21:30. Not --!strict,
--- like whole-camp.spec: the stand-ins take any property.
+-- Compares some of what tools/look reads out of the server with the server's own world and the modules it is built
+-- from, not all of it. One world, a season 3 camp at 21:30 with no counselor hired. Not --!strict, like
+-- whole-camp.spec: the stand-ins take any property.
 
 local Decor = require("../src/shared/Decor")
 local Entrance = require("../src/shared/Entrance")
@@ -89,7 +89,7 @@ describe("what tools/look reads out of the server", function()
 		return { math.round(c.R * 255), math.round(c.G * 255), math.round(c.B * 255) }
 	end
 
-	it("has every part's place, turn, size, colour and see-through", function()
+	it("has parts' size, colour and see-through, and the place and turn of those not on a car's welds", function()
 		expect(#shown.parts).toBe(#blocks)
 		local carried = 0
 		for i, p in shown.parts do
@@ -108,7 +108,7 @@ describe("what tools/look reads out of the server", function()
 		expect(carried < #blocks / 10).toBe(true)
 	end)
 
-	it("has every camper's and counselor's place and colours", function()
+	it("has campers' place and colours", function()
 		expect(#shown.figures > 0).toBe(true)
 		expect(#shown.figures).toBe(#bodies)
 		for i, f in shown.figures do
@@ -198,7 +198,7 @@ describe("the ground tools/look draws", function()
 		end
 	end)
 
-	it("lies under the floor of every building that stands", function()
+	it("lies under the floors of the office, the washhouse and the first lodge", function()
 		for _, path in { "Camp/Greybox/camp_office/Floor", "Camp/Greybox/washhouse/Floor", "Camp/Sites/lodge_1/Floor" } do
 			local floor = only(path)
 			local at = column(floor.cframe[1], floor.cframe[3])
@@ -207,7 +207,7 @@ describe("the ground tools/look draws", function()
 		end
 	end)
 
-	it("has the lake at its height and dry land without water", function()
+	it("has water at the lake's height at one spot on it, and none at the spawn", function()
 		expect(ground.water[column(-120, -60)]).toBeCloseTo(Heightmap.LAKE_WATER_Y, EPS)
 		expect(ground.water[column(Sites.SPAWN.x, Sites.SPAWN.z)]).toBe(false)
 	end)
@@ -284,7 +284,7 @@ describe("the ground's cuts", function()
 end)
 
 describe("the parts tools/look draws", function()
-	it("stand at their sites", function()
+	it("put the office, the washhouse and the flagpole at their sites", function()
 		for _, id in { "camp_office", "washhouse" } do
 			local floor = only(`Camp/Greybox/{id}/Floor`)
 			expect(floor.cframe[1]).toBeCloseTo(sites[id].x, EPS)
@@ -316,7 +316,7 @@ describe("the parts tools/look draws", function()
 		expect(seen.Block and seen.Cylinder and seen.Wedge and seen.Ball).toBe(true)
 	end)
 
-	it("keep their colours, and which can be seen through", function()
+	it("keep the island's colours, and tree trunks unseen", function()
 		local island = "Camp/Greybox/entrance_arch/DropOffIsland"
 		expect(only(`{island}/IslandMulch`).color).toEqual({ 112, 84, 58 })
 		expect(only(`{island}/IslandShrub1`).color).toEqual({ 64, 112, 56 })
@@ -407,7 +407,7 @@ describe("the parts tools/look draws", function()
 		expect(plaques).toBe(4)
 	end)
 
-	it("draw a mesh in its real box, and say it is one", function()
+	it("draw a lamp post in its real box, and say it stands in for a mesh", function()
 		local art = WorldArt.PROPS.lampPost
 		local lamps = {}
 		for _, e in Decor.world() do
@@ -479,7 +479,7 @@ describe("the parts tools/look draws", function()
 end)
 
 describe("the labels tools/look draws", function()
-	it("keep their size in pixels, their lift and how far off they show", function()
+	it("keep the flagpole's and the dock's size in pixels and how far off they show", function()
 		local name = billboard("Flagpole Green")
 		local pole = only("Camp/Greybox/flagpole_green/Flagpole")
 		expect(name.size[2]).toBe(220)
@@ -530,7 +530,7 @@ describe("the light and the views", function()
 		expect(lamps > 14).toBe(true)
 	end)
 
-	it("look from where a player's camera can be, over the ground and at the thing", function()
+	it("look from over the ground", function()
 		local names = {}
 		for _, v in Views.all() do
 			names[v.name] = v
