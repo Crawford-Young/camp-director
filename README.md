@@ -96,14 +96,14 @@ Two settings live in the place, not the code: **Lighting → Technology** is `Fu
 - `just look-at "24,34,318" "0,24,280"` takes one picture, from the first point towards the second (keep the quotes: PowerShell splits bare commas). `x,z` means a player's eye over the ground there. A season, an hour and `full` can follow, and `--no-labels`, `--boxes` (labels' edges), `--unseen` (invisible parts) and `--bright`. The page shows the command for the view you have flown to.
 - `just look-page` builds the page alone, with no browser.
 
-A picture is a lead to follow, not proof. Before you change the camp because of one, look at the thing's own numbers: click it on the page, or read them where the server builds it. `tests/look.spec.luau` compares some of what the tool reads out of the server with the server's own world:
+A picture is a lead to follow, not proof. Before you change the camp because of one, look at the thing's own numbers: click a part on the page, or read them where the server builds it. `tests/look.spec.luau` compares some of what the tool reads out of the server with the server's own world:
 
-- **Parts:** size, colour, see-through, place and turn. For a car's parts, place is compared only for the wheels, and only roughly.
+- **Parts:** size, colour and see-through; place and turn too, but not for most of a car's parts.
 - **Ground:** height and stuff at every column nothing cuts into, and that a cut never raises it.
 - **Campers and counselors:** place and colours.
 - **Labels:** words, colour, size and range.
 
-It leaves out a lot. For example, it doesn't compare most parts' shape or any part's material, which parts are marked as stand-ins (but for lamp posts and the number of trees), where a floating label hangs (but for the flagpole's and campers' names), water heights (but for one spot on the lake), or how big a camper is. Nothing checks that the page then draws what was read, only that it opens without an error and that each picture is taken from its viewpoint.
+Treat anything else as unchecked: where labels float, water heights, shapes, part materials, which parts are stand-ins and how big a camper is, among others. Nothing checks that the page then draws what was read, only that it opens without an error and that each picture is taken from its viewpoint.
 
 A picture is a 1280x720 window, so a label is as large in it as on a player's screen of that size.
 
