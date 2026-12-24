@@ -96,14 +96,7 @@ Two settings live in the place, not the code: **Lighting → Technology** is `Fu
 - `just look-at "24,34,318" "0,24,280"` takes one picture, from the first point towards the second (keep the quotes: PowerShell splits bare commas). `x,z` means a player's eye over the ground there. A season, an hour and `full` can follow, and `--no-labels`, `--boxes` (labels' edges), `--unseen` (invisible parts) and `--bright`. The page shows the command for the view you have flown to.
 - `just look-page` builds the page alone, with no browser.
 
-A picture is a lead to follow, not proof. Before you change the camp because of one, look at the thing's own numbers: click a part on the page, or read them where the server builds it. `tests/look.spec.luau` compares some of what the tool reads out of the server with the server's own world:
-
-- **Parts:** size, colour and see-through; place and turn too, but not for most of a car's parts.
-- **Ground:** height and stuff at every column nothing cuts into, and that a cut never raises it.
-- **Campers and counselors:** place and colours.
-- **Labels:** words, colour, size and range.
-
-Treat anything else as unchecked: where labels float, water heights, shapes, part materials, which parts are stand-ins and how big a camper is, among others. Nothing checks that the page then draws what was read, only that it opens without an error and that each picture is taken from its viewpoint.
+A picture is a lead to follow, not proof. Before you change the camp because of one, look at the thing's own numbers: click a part on the page, or read them where the server builds it. `tests/look.spec.luau` compares some of what the tool reads out of the server with the server's own world, not all of it. `just look` stops if the page errors or a picture isn't taken from its viewpoint; nothing checks that the page draws what was read.
 
 A picture is a 1280x720 window, so a label is as large in it as on a player's screen of that size.
 
