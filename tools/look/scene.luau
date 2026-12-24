@@ -16,7 +16,8 @@ local Scene = {}
 local FRAME = 1 / 4
 local SETTLE = 120 -- seconds the camp runs with its director in it: meshes stand, campers arrive and walk about
 
-export type Options = { season: number, hour: number, full: boolean }
+-- `act` is what the director does before the camp is read.
+export type Options = { season: number, hour: number, full: boolean, act: ((any, any) -> ())? }
 
 -- The published assets whose size is known, and which meshes are trees and rocks.
 local SIZES, STANDS = {}, {}
@@ -132,6 +133,10 @@ end
 
 function Scene.capture(options: Options): any
 	local world, ann = open(options)
+	if options.act then
+		options.act(world, ann)
+		assert(#world.errors == 0, world.errors[1])
+	end
 	local root = world.workspace
 	local welds = world.drawing.welds
 	local out = {

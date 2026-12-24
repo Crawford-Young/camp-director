@@ -45,6 +45,7 @@ local Treads = require(Shared:WaitForChild("Treads") :: ModuleScript)
 
 local Audio = require(script.Parent:WaitForChild("Audio") :: ModuleScript)
 local CampBuilder = require(script.Parent:WaitForChild("CampBuilder") :: ModuleScript)
+local TerrainBuilder = require(script.Parent:WaitForChild("TerrainBuilder") :: ModuleScript)
 local CarModels = require(script.Parent:WaitForChild("CarModels") :: ModuleScript)
 local DayClock = require(script.Parent:WaitForChild("DayClock") :: ModuleScript)
 local Furnishings = require(script.Parent:WaitForChild("Furnishings") :: ModuleScript)
@@ -1665,6 +1666,22 @@ local BUILT = "\0built"
 local LOCKED = "\0locked"
 local shownSites: { [string]: string } = {}
 
+-- Stands every player whose feet the ground has just come back over on top of it.
+local function liftOut(filled: (number, number) -> boolean)
+	for player in members do
+		local character = player.Character
+		local root = character and character:FindFirstChild("HumanoidRootPart")
+		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+		if character and humanoid and root and root:IsA("BasePart") then
+			local at = root.Position
+			local up = Heightmap.drawn(at.X, at.Z) + humanoid.HipHeight + root.Size.Y / 2 - at.Y
+			if up > 0 and filled(at.X, at.Z) then
+				character:PivotTo(character:GetPivot() + Vector3.new(0, up, 0))
+			end
+		end
+	end
+end
+
 -- The one code path for every purchasable site (Lots.PURCHASABLE): owned by `profile` -> its shell, pavilion or
 -- props, built the moment it changes hands; unowned in a tier the season has not opened -> nothing at all (no
 -- outline, no sign); otherwise its lot, priced where it can be bought now. Load, purchase, New Season and a director
@@ -1714,6 +1731,7 @@ local function showSites(profile: Profile?)
 			shownSites[id] = want
 		end
 	end
+	liftOut(TerrainBuilder.refill())
 end
 
 -- Counselors ------------------------------------------------------------------------------------------------------

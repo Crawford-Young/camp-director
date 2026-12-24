@@ -249,7 +249,7 @@ end
 -- A court or pitch `site` big: a slab over the ground, with no bank over its edges.
 local function court(site: Site, parent: Instance, name: string, color: Color3, material: Enum.Material): Part
 	local part = slab(parent, name, site.x, site.z, site.w, site.d, 0.12, color, material)
-	TerrainBuilder.level(site.x, site.z, site.w, site.d, part.Position.Y + part.Size.Y / 2, CARVE_HEIGHT)
+	TerrainBuilder.level(parent, site.x, site.z, site.w, site.d, part.Position.Y + part.Size.Y / 2, CARVE_HEIGHT)
 	return part
 end
 
@@ -355,6 +355,7 @@ local function building(
 	-- No ground pokes up through the floor or into the room.
 	-- Terrain voxels are 4 studs: start the cut FLOOR_CUT under the floor top or grass shows through the planks.
 	TerrainBuilder.clear(
+		parent,
 		origin * CFrame.new(0, (spec.ceiling - FLOOR_CUT) / 2, 0),
 		Vector3.new(spec.width, spec.ceiling + FLOOR_CUT, spec.depth)
 	)
@@ -888,7 +889,7 @@ local function basketballPavilion(site: Site, parent: Instance)
 	building(parent, site.name, shell, site.x, site.z, 0)
 	-- Clear of the bank: it has no walls to hide one.
 	local _, floor = groundUnder(site.x, site.z, shell.width / 2, shell.depth / 2)
-	TerrainBuilder.level(site.x, site.z, shell.width, shell.depth, floor, CARVE_HEIGHT)
+	TerrainBuilder.level(parent, site.x, site.z, shell.width, shell.depth, floor, CARVE_HEIGHT)
 	local y = Heightmap.height(site.x, site.z)
 	for _, side in { -1, 1 } do
 		local edge = site.z + side * (Scale.BUILDINGS.pavilion.depth / 2 - 3)
@@ -974,7 +975,7 @@ local function waterfront(site: Site, parent: Instance)
 		end
 		if foot and q.deck and q.cx == foot.x and q.cz == foot.z then
 			-- The landing at the foot of the waterslide's stair (the lowest, first): the bank would bury it.
-			TerrainBuilder.level(q.cx, q.cz, q.sx, q.sz, q.cy + q.sy / 2, CARVE_HEIGHT)
+			TerrainBuilder.level(parent, q.cx, q.cz, q.sx, q.sz, q.cy + q.sy / 2, CARVE_HEIGHT)
 			foot = nil
 		end
 		if q.deck and (labelled == nil or q.cy > labelled.Position.Y) then
@@ -1270,6 +1271,7 @@ local function flight(parent: Instance, f: Treads.Flight)
 			Enum.Material.WoodPlanks
 		)
 		TerrainBuilder.clear(
+			model,
 			origin.Rotation + Vector3.new(at.X, top + CARVE_HEIGHT / 2, at.Z),
 			Vector3.new(f.width, CARVE_HEIGHT, t.sz)
 		)
