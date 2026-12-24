@@ -253,6 +253,7 @@ local function cut(y0: number, y1: number): any
 		cframe = lune.CFrame.new(6, (y0 + y1) / 2, 6),
 		size = lune.Vector3.new(4, y1 - y0, 4),
 		material = lune.Enum.Material.Air,
+		after = 1,
 	}
 end
 

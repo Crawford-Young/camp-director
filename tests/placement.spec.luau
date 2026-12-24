@@ -11,6 +11,7 @@ local Paths = require("../src/shared/Paths")
 local Scene = require("../tools/look/scene")
 local Sites = require("../src/shared/Sites")
 local WorldArt = require("../src/shared/WorldArt")
+local lune = require("@lune/roblox")
 
 local describe, it, expect = Harness.describe, Harness.it, Harness.expect
 
@@ -209,5 +210,48 @@ describe("things standing on the camp's ground", function()
 		for id, seen in clearings do
 			expect(`{id} {seen}`).toBe(`{id} true`)
 		end
+	end)
+
+	it("stands a site that is a lot again on the ground as it was, and whoever is there on top of it", function()
+		-- Where a building's cut goes deepest, for the director to be standing at the New Season.
+		local deepest, where = 0, nil
+		for _, floor in named(owned, "Floor", "Sites/") do
+			local id = string.match(floor.path, "Sites/([^/]+)/")
+			for a = -2, 2 do
+				for b = -2, 2 do
+					local x, z = floor.cframe[1] + a * floor.size[1] / 5, floor.cframe[3] + b * floor.size[3] / 5
+					local cut = groundAt(selling, x, z) - top(floor)
+					if Lots.isLot(id) and cut > deepest then
+						deepest, where = cut, { x = x, y = top(floor), z = z }
+					end
+				end
+			end
+		end
+		assert(where, "no floor is cut into its bank")
+		local feet
+		local reborn = Scene.capture({
+			season = 4, -- so the New Season starts season 5, as `selling`
+			hour = 12,
+			full = true,
+			act = function(world, ann)
+				local root, humanoid = ann.Character.HumanoidRootPart, ann.Character.Humanoid
+				local lift = humanoid.HipHeight + root.Size.Y / 2
+				local at = lune.CFrame.new(where.x, where.y + lift, where.z)
+				ann.Character:PivotTo(at)
+				world.ask(ann, "rebirth")
+				feet = root.Position.Y - lift
+			end,
+		})
+		expect(#named(reborn, "LotLine")).toBe(#named(selling, "LotLine"))
+		local off = 0
+		for column, ground in selling.terrain.ground do
+			local same = math.abs(reborn.terrain.ground[column] - ground) < 1e-6
+				and reborn.terrain.water[column] == selling.terrain.water[column]
+				and reborn.terrain.materials[column] == selling.terrain.materials[column]
+			off += if same then 0 else 1
+		end
+		expect(off).toBe(0)
+		expect(feet).toBeCloseTo(groundAt(reborn, where.x, where.z), 1e-3)
+		expect(feet > where.y).toBe(true)
 	end)
 end)

@@ -79,6 +79,7 @@ local CLASS = {
 	GetInstanceAddedSignal = "CollectionService",
 	GetPlayerByUserId = "Players",
 	GetPlayers = "Players",
+	GetPivot = "Model",
 	GetPropertyChangedSignal = "Instance",
 	GetTagged = "CollectionService",
 	IsStudio = "RunService",
@@ -388,10 +389,12 @@ function Roblox.new(seed: number, store: { [string]: any }?, swaps: { [string]: 
 	end
 
 	-- A model pivots on its primary part, else on its WorldPivot.
-	function METHODS:PivotTo(to)
+	function METHODS:GetPivot()
 		local primary = self.PrimaryPart
-		local from = if primary then primary.CFrame else self.WorldPivot or lune.CFrame.new()
-		local move = to * from:Inverse()
+		return if primary then primary.CFrame else self.WorldPivot or lune.CFrame.new()
+	end
+	function METHODS:PivotTo(to)
+		local move = to * self:GetPivot():Inverse()
 		for _, descendant in self[REAL]:GetDescendants() do
 			if descendant:IsA("BasePart") then
 				descendant.CFrame = move * descendant.CFrame
@@ -458,7 +461,12 @@ function Roblox.new(seed: number, store: { [string]: any }?, swaps: { [string]: 
 	end
 	function METHODS:FillBlock(cframe: any, size: any, material: any)
 		if world.drawing then
-			table.insert(world.drawing.fills, { cframe = cframe, size = size, material = material })
+			table.insert(world.drawing.fills, {
+				cframe = cframe,
+				size = size,
+				material = material,
+				after = #world.drawing.writes, -- a later write covers it
+			})
 		end
 	end
 	function METHODS:WriteVoxelChannels(region: any, resolution: number, channels: any)

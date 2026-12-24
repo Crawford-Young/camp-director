@@ -39,7 +39,8 @@ function Terrain.columns(drawing: any): any
 	end
 	local nx, ny, nz = (high.X - low.X) // voxel, (high.Y - low.Y) // voxel, (high.Z - low.Z) // voxel
 	local solid, liquid, material = {}, {}, {}
-	for _, write in drawing.writes do
+	local cut = table.create(nx * nz, false)
+	local function lay(write: any)
 		local corner = (write.region.CFrame.Position - write.region.Size / 2 - low) / voxel
 		local i0, j0, k0 = math.round(corner.X), math.round(corner.Y), math.round(corner.Z)
 		for i, sheet in write.channels.SolidOccupancy do
@@ -47,14 +48,13 @@ function Terrain.columns(drawing: any): any
 				local wet, kinds = write.channels.LiquidOccupancy[i][j], write.channels.SolidMaterial[i][j]
 				for k, filled in row do
 					local at = ((i0 + i - 1) * nz + k0 + k - 1) * ny + j0 + j
+					cut[((i0 + i - 1) * nz + k0 + k - 1) + 1] = false
 					solid[at], liquid[at], material[at] = filled, wet[k], kinds[k]
 				end
 			end
 		end
 	end
-
-	local cut = table.create(nx * nz, false)
-	for _, fill in drawing.fills do
+	local function dig(fill: any)
 		assert(fill.material.Name == "Air", `the ground is filled with {fill.material.Name}: only cuts are drawn`)
 		local inverse, half = fill.cframe:Inverse(), fill.size / 2
 		local reach = fill.size.Magnitude / 2 + voxel
@@ -76,6 +76,15 @@ function Terrain.columns(drawing: any): any
 						end
 					end
 				end
+			end
+		end
+	end
+	-- In the order the server made them: the ground it puts back covers an old cut.
+	for n, write in drawing.writes do
+		lay(write)
+		for _, fill in drawing.fills do
+			if fill.after == n then
+				dig(fill)
 			end
 		end
 	end
