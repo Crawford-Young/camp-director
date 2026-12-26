@@ -432,6 +432,7 @@ function Roblox.new(seed: number, store: { [string]: any }?, swaps: { [string]: 
 	local RunService = game:GetService("RunService")
 	create("Terrain", "Terrain", Workspace)
 	world.game, world.workspace, world.ReplicatedStorage = game, Workspace, ReplicatedStorage
+	world.create = create
 
 	game.JobId = "test-server"
 	local closing: { () -> () } = {}

@@ -770,4 +770,12 @@ describe("a whole camp", function()
 		expect(saved(BEN).rebirths).toBe(1)
 		expect(saved(BEN).trailShoes).toBe(true)
 	end)
+	it("keeps every save under its own player's key, with none for the team", function()
+		local keys = {}
+		for key in world.store do
+			table.insert(keys, key)
+		end
+		table.sort(keys)
+		expect(keys).toEqual({ `player_{ANN}`, `player_{BEN}` })
+	end)
 end)
