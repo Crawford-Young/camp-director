@@ -4,6 +4,8 @@
 -- that has had the player's save. What the engine itself lets a client do (move its own character, press a prompt from
 -- afar) isn't shown here.
 
+local CFrame = require("@lune/roblox").CFrame
+
 local Economy = require("../src/shared/Economy")
 local Harness = require("./harness")
 local Outfits = require("../src/shared/Outfits")
@@ -316,6 +318,37 @@ describe("what a client asks the server to buy", function()
 		expect(at.owned()).toBe(before)
 		expect(at.world.store[`player_{ANN}`].cash).toBe(cash)
 		expect(at.world.errors).toEqual({})
+	end)
+end)
+
+describe("a client that says its character is nowhere", function()
+	it("stops nobody's building, and not the next director when this one leaves", function()
+		for _, far in { 0 / 0, math.huge, -math.huge } do
+			local at = open()
+			local function pads(title: string?): { any }
+				local list = {}
+				for _, found in at.world.workspace.Camp.Dynamic:GetDescendants() do
+					if found.ClassName == "ProximityPrompt" and found.ActionText == "Build" then
+						if title == nil or found.ObjectText == title then
+							table.insert(list, found)
+						end
+					end
+				end
+				return list
+			end
+			local cat = at.world.join("Cat", 33)
+			at.run(2)
+			cat.Character.HumanoidRootPart.CFrame = CFrame.new(far, 5, far)
+			local bought = pads()[1]
+			local title = bought.ObjectText
+			at.world.press(at.ann, bought)
+			at.run(1)
+			expect(#pads(title)).toBe(0) -- built: it isn't for sale any more
+			at.world.leave(at.ann)
+			at.run(1)
+			expect(at.state:GetAttribute("Director")).toBe("Ben")
+			expect(at.world.errors).toEqual({})
+		end
 	end)
 end)
 

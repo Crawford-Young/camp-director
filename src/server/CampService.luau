@@ -1673,10 +1673,13 @@ local function liftOut(filled: (Vector3) -> boolean)
 		local root = character and character:FindFirstChild("HumanoidRootPart")
 		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
 		if character and humanoid and root and root:IsA("BasePart") then
+			-- `filled` first: a client says where its character is, and there is no ground at NaN or infinity to read.
 			local at = root.Position
-			local up = Heightmap.drawn(at.X, at.Z) + humanoid.HipHeight + root.Size.Y / 2 - at.Y
-			if up > 0 and filled(at) then
-				character:PivotTo(character:GetPivot() + Vector3.new(0, up, 0))
+			if filled(at) then
+				local up = Heightmap.drawn(at.X, at.Z) + humanoid.HipHeight + root.Size.Y / 2 - at.Y
+				if up > 0 then
+					character:PivotTo(character:GetPivot() + Vector3.new(0, up, 0))
+				end
 			end
 		end
 	end
