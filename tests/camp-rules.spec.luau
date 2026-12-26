@@ -2,9 +2,9 @@
 -- Rules a player would miss first, run through the real server code (src/server) on the stand-ins in tests/roblox.luau:
 -- a camp in its third season, with cash to spare. A long fight takes stars and gives them back; a counselor's outfit is
 -- the director's pick, on every counselor and the ones hired later; a bed rests the tired; 2x Cash scales the
--- director's camp and its owner's own pay, nobody else's; a camper who storms off a fight walks out of camp; the Head
--- Counselor beam goes with each player's own pass. tests/whole-camp.spec.luau plays the whole game. Not --!strict: the
--- stand-ins take any property.
+-- director's camp and its owner's own pay, nobody else's; one of two fighters storms off and
+-- walks out of camp; the Head Counselor beam goes with each player's own pass. tests/whole-camp.spec.luau plays the
+-- whole game. Not --!strict: the stand-ins take any property.
 
 local CampDay = require("../src/shared/CampDay")
 local Economy = require("../src/shared/Economy")
@@ -25,6 +25,7 @@ local config = Economy.DEFAULT
 local FRAME = 1 / 4 -- a power of two, so the camp's ticks are exactly TICK apart
 local TICK = 0.5
 local DAY = CampDay.seconds(CampDay.DEFAULT.day) + CampDay.seconds(CampDay.DEFAULT.night)
+local CAMPER_WALK = 8 -- studs a second: CampService's WALK_SPEED
 local ANN, BEN = 11, 22
 local SEASONS_DONE = 2 -- so both are in their third season
 
@@ -70,24 +71,51 @@ end)
 -- What the story saw, for the checks at the end.
 local did: { [string]: any } = {}
 
--- The first camper to storm off a fight, followed until it counts as missing or is put to something else. It is only
--- watched: nobody in the story calls it back.
-local stormer: any, stormed = nil, false
+-- The first camper to storm off a fight, followed until it counts as missing or is put to something else, and the one it
+-- fought. They are only watched: nobody in the story calls either back.
+local fighting: { any } = {} -- the campers in a fight a step ago
+local stormer: any, rival: any, stormerAt: any = nil, nil, nil
 local function followStormer()
-	if not stormed then
+	if not did.storm then
+		local storming, before = {}, fighting
+		fighting = {}
 		for _, model in camp.Campers:GetChildren() do
 			if model:GetAttribute("Status") == "Storming off" then
-				stormer, stormed = model, true
-				local at = model.PrimaryPart.Position
-				did.stormedInCamp = not MissingRules.isOutside(at.X, at.Z)
+				table.insert(storming, model)
+			elseif model:GetAttribute("FightState") == "fighting" then
+				table.insert(fighting, model)
 			end
 		end
+		if #storming > 0 then
+			stormer, stormerAt = storming[1], storming[1].PrimaryPart.Position
+			local index = table.find(before, stormer)
+			rival = before[if index == 1 then 2 else 1]
+			did.storm = {
+				fighters = #before,
+				fought = index ~= nil,
+				storming = #storming,
+				rival = rival:GetAttribute("FightState"),
+				inCamp = not MissingRules.isOutside(stormerAt.X, stormerAt.Z),
+				rivalLeft = false,
+				steps = 0,
+				shortest = math.huge,
+				longest = 0,
+			}
+		end
 	elseif stormer then
+		local storm, at = did.storm, stormer.PrimaryPart.Position
+		local moved = math.sqrt((at.X - stormerAt.X) ^ 2 + (at.Z - stormerAt.Z) ^ 2)
+		storm.longest, stormerAt = math.max(storm.longest, moved), at
+		if rival:GetAttribute("Status") == "Storming off" or rival:GetAttribute("Missing") then
+			storm.rivalLeft = true
+		end
 		local status, missing = stormer:GetAttribute("Status"), stormer:GetAttribute("Missing")
 		if missing or status ~= "Storming off" then
-			local at = stormer.PrimaryPart.Position
-			did.stormerEnd = { status = status, outside = MissingRules.isOutside(at.X, at.Z) }
+			storm.ended = { status = status, outside = MissingRules.isOutside(at.X, at.Z) }
 			stormer = nil
+		else
+			storm.steps += 1
+			storm.shortest = math.min(storm.shortest, moved)
 		end
 	end
 end
@@ -375,9 +403,19 @@ describe("camp rules on the server", function()
 			expect(math.abs(step.by)).toBeCloseTo(Fights.STAR_PENALTY, ACTIVITIES_MOVE)
 		end
 	end)
-	it("walks a camper who storms off a fight out past the camp's boundary", function()
-		expect(did.stormedInCamp).toBe(true)
-		expect(did.stormerEnd).toEqual({ status = "Missing: unhappy", outside = true })
+	it("sends only one of two fighters storming off, and the other to cool off", function()
+		expect(did.storm.fighters).toBe(2)
+		expect(did.storm.fought).toBe(true)
+		expect(did.storm.storming).toBe(1)
+		expect(did.storm.rival).toBe("coolingOff")
+		expect(did.storm.rivalLeft).toBe(false)
+	end)
+	it("walks a camper who storms off a fight out past the camp's boundary, every step of the way", function()
+		expect(did.storm.inCamp).toBe(true)
+		expect(did.storm.ended).toEqual({ status = "Missing: unhappy", outside = true })
+		expect(did.storm.steps > 0).toBe(true)
+		expect(did.storm.shortest > 0).toBe(true)
+		expect(did.storm.longest <= CAMPER_WALK * FRAME + 1e-3).toBe(true)
 	end)
 	it("dresses every counselor in the director's pick, later hires too", function()
 		expect(did.startOutfit).toBe(true)
