@@ -3,6 +3,7 @@
 -- moves with the thing it shows.
 
 local Heightmap = require("../../src/shared/Heightmap")
+local Outfits = require("../../src/shared/Outfits")
 local Paths = require("../../src/shared/Paths")
 local Sites = require("../../src/shared/Sites")
 local Treads = require("../../src/shared/Treads")
@@ -21,6 +22,8 @@ local BACK, UP = 12.5, 4 -- where Roblox's camera follows from: behind the head 
 local function floor(p: Point): number
 	return math.max(Treads.height(p.x, p.z) or Heightmap.height(p.x, p.z), Heightmap.water(p.x, p.z) or -math.huge)
 end
+
+Views.floor = floor -- what stands on a spot: a step, the ground or the water
 
 -- The camera behind a player standing at `p` (on `y`, or whatever is underfoot) who faces `look`.
 local function behind(name: string, title: string, p: Point, look: Point, lookY: number?, y: number?): View
@@ -130,6 +133,41 @@ function Views.all(): { View }
 			to = { flag.x - 20, middle, flag.z - 110 },
 		},
 	}
+end
+
+-- Where the outfit scenes (Scene.outfitRow) stand their counselors: a row on open, flat ground by the flagpole green,
+-- within reach of its lamps at night, facing +Z. `apart` is studs from one to the next.
+Views.OUTFITS = table.freeze({ x = 7, z = 138, apart = 5.5 })
+
+-- The x of figure `i` of `count` in that row.
+function Views.outfitX(i: number, count: number): number
+	return Views.OUTFITS.x + (i - (count + 1) / 2) * Views.OUTFITS.apart
+end
+
+-- The whole row head on, as near as keeps it in a 16:9 picture, and each outfit from nearer. The row is aimed at from
+-- low down, which puts it high in the picture, clear of the page's fly buttons on a phone.
+function Views.outfits(): { View }
+	local row, count = Views.OUTFITS, #Outfits.CATALOG
+	local y = floor(row)
+	local far = count * row.apart / 2 / (math.tan(math.rad(35)) * 16 / 9) * 1.1
+	local out: { View } = {
+		{
+			name = "outfits",
+			title = "Every outfit",
+			from = { row.x, y + 6, row.z + far },
+			to = { row.x, y + 0.5, row.z },
+		},
+	}
+	for i, outfit in Outfits.CATALOG do
+		local x = Views.outfitX(i, count)
+		table.insert(out, {
+			name = `outfit-{outfit.id}`,
+			title = outfit.name,
+			from = { x, y + 5, row.z + 9 },
+			to = { x, y + 3.5, row.z },
+		})
+	end
+	return out
 end
 
 return Views

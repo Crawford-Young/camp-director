@@ -1,5 +1,5 @@
 --!nocheck
--- Writes one scene for tools/look's page: lune run tools/look/export <season> <hour> <full: true|false> <file.json>.
+-- Writes one scene for tools/look's page: lune run tools/look/export <season> <hour> <full: true|false> <file.json> [outfits].
 -- Not --!strict: Scene's tables hold whatever the stand-ins gave.
 
 local Scene = require("./scene")
@@ -8,14 +8,19 @@ local fs = require("@lune/fs")
 local process = require("@lune/process")
 local serde = require("@lune/serde")
 
-local season, hour, full, file = unpack(process.args)
-assert(file, "usage: export <season> <hour> <full: true|false> <file.json>")
+-- "outfits": a counselor in every outfit, in a row.
+local season, hour, full, file, extra = unpack(process.args)
+assert(file, "usage: export <season> <hour> <full: true|false> <file.json> [outfits]")
+assert(extra == nil or extra == "outfits", `no such extra: {extra}`)
 
 local shown = Scene.capture({
 	season = assert(tonumber(season), "the season is a number"),
 	hour = assert(tonumber(hour), "the hour is a number, 0 to 24"),
 	full = full == "true",
 })
+if extra == "outfits" then
+	Scene.outfitRow(shown)
+end
 shown.world = nil
 shown.eye = Views.EYE
 

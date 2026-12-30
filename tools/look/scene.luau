@@ -5,6 +5,9 @@
 
 local CampDay = require("../../src/shared/CampDay")
 local Heightmap = require("../../src/shared/Heightmap")
+local Looks = require("../../src/shared/Looks")
+local Outfits = require("../../src/shared/Outfits")
+local Products = require("../../src/shared/Products")
 local Roblox = require("../../tests/roblox")
 local Terrain = require("./terrain")
 local Views = require("./views")
@@ -310,6 +313,108 @@ function Scene.capture(options: Options): any
 		return a.what < b.what
 	end)
 	return out
+end
+
+-- A counselor as blocks, by the R15 names Rigs paints: each part's size, and its middle's place from the feet, at a
+-- player's scale.
+local BODY = {
+	Head = { size = { 1.2, 1.2, 1.2 }, at = { 0, 4.6 } },
+	UpperTorso = { size = { 2, 1.6, 1 }, at = { 0, 3.2 } },
+	LowerTorso = { size = { 2, 0.4, 1 }, at = { 0, 2.2 } },
+}
+for side, way in { Left = -1, Right = 1 } do
+	BODY[`{side}UpperArm`] = { size = { 0.9, 1.2, 0.9 }, at = { way * 1.5, 3.4 } }
+	BODY[`{side}LowerArm`] = { size = { 0.9, 1, 0.9 }, at = { way * 1.5, 2.3 } }
+	BODY[`{side}Hand`] = { size = { 0.9, 0.3, 0.9 }, at = { way * 1.5, 1.65 } }
+	BODY[`{side}UpperLeg`] = { size = { 0.95, 1, 1 }, at = { way * 0.5, 1.5 } }
+	BODY[`{side}LowerLeg`] = { size = { 0.95, 0.7, 1 }, at = { way * 0.5, 0.65 } }
+	BODY[`{side}Foot`] = { size = { 0.95, 0.3, 1.1 }, at = { way * 0.5, 0.15 } }
+end
+
+-- The body parts of `look`, each coloured by the game's Rigs.dress.
+local function painted(rigs: any, look: any): { any }
+	local body = {}
+	for name in BODY do
+		table.insert(body, {
+			Name = name,
+			IsA = function()
+				return true
+			end,
+		})
+	end
+	rigs.dress({
+		GetChildren = function()
+			return body
+		end,
+	}, look)
+	return body
+end
+
+-- What a name in the outfit row says: a pass that isn't made yet can't be bought.
+local function outfitName(outfit: any): string
+	local how = outfit.how
+	local unsold = how.kind == "robux" and not Products.isEnabled(Products.gamePasses[how.pass])
+	return if unsold then `{outfit.name}\n(not for sale yet)` else outfit.name
+end
+
+-- The camp's night is too dim to tell dark shirts apart, and its posts stand too far off to reach their fronts: two more
+-- like its brightest lamp stand just before the row, lit when the camp's are, at half strength so they tint less.
+local function rowLamps(shown: any)
+	local lamp = shown.lights[1]
+	for _, light in shown.lights do
+		lamp = if light.brightness > lamp.brightness then light else lamp
+	end
+	local row, apart = Views.OUTFITS, Views.OUTFITS.apart
+	for _, side in { -1, 1 } do
+		local own = table.clone(lamp)
+		own.brightness = lamp.brightness / 2
+		own.at = { row.x + side * apart * 1.5, Views.floor(row) + 9, row.z + 7 }
+		table.insert(shown.lights, own)
+	end
+end
+
+-- A counselor in every catalog outfit, in shop order, in a row (Views.OUTFITS) with its name over it, added to the
+-- camp as drawn. Campers, counselors and the camp's floating names are left off, so none pass for part of the row.
+function Scene.outfitRow(shown: any)
+	local rigs = shown.world.module("Rigs")
+	shown.figures, shown.billboards = {}, {}
+	for i, outfit in Outfits.CATALOG do
+		local look = Looks.counselor(1, false, outfit.id)
+		local x, z = Views.outfitX(i, #Outfits.CATALOG), Views.OUTFITS.z
+		local feet, s = Views.floor({ x = x, z = z }), look.scale
+		for _, part in painted(rigs, look) do
+			local shape = BODY[part.Name]
+			table.insert(shown.parts, {
+				path = `Outfits/{outfit.id}/{part.Name}`,
+				class = "Part",
+				shape = "Block",
+				size = { shape.size[1] * s, shape.size[2] * s, shape.size[3] * s },
+				cframe = { x + shape.at[1] * s, feet + shape.at[2] * s, z, 1, 0, 0, 0, 1, 0, 0, 0, 1 },
+				color = rgb(part.Color),
+				material = "SmoothPlastic",
+				transparency = 0,
+			})
+		end
+		table.insert(shown.billboards, {
+			path = `Outfits/{outfit.id}`,
+			text = outfitName(outfit),
+			wrapped = true,
+			color = { 255, 255, 255 },
+			stroke = { 0, 0, 0 },
+			strokeTransparency = 0.2,
+			background = { 20, 24, 28 },
+			backgroundTransparency = 0.3,
+			padding = { 0.04, 0.08 },
+			corner = { 0.2, 0 },
+			at = { x, feet + 6.7 * s, z },
+			offset = { 0, 0, 0 },
+			size = { Views.OUTFITS.apart * 0.92, 0, 2.2, 0 },
+			range = 1e9,
+			onTop = true,
+		})
+	end
+	rowLamps(shown)
+	shown.views = Views.outfits()
 end
 
 return Scene
