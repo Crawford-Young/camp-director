@@ -178,14 +178,14 @@ function Views.lodgeCamp(): { View }
 	end
 	local y = floor(lodge)
 	return {
-		-- Past the pole, or it splits the picture.
-		behind("lodge-centre", "Lodge 1 from the flagpole", along(Sites.FLAGPOLE, lodge, 18), lodge, y + 18),
 		{
 			name = "lodge-150",
 			title = "Lodge 1 from 150 studs",
 			from = { lodge.x - 70, y + 55, lodge.z + 133 },
 			to = { lodge.x, y + 15, lodge.z },
 		},
+		-- Past the pole, or it splits the picture.
+		behind("lodge-centre", "Lodge 1 from the flagpole", along(Sites.FLAGPOLE, lodge, 18), lodge, y + 18),
 	}
 end
 

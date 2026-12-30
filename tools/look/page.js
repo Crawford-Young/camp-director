@@ -672,8 +672,12 @@ emOfLine = 100 / (font.fontBoundingBoxAscent + font.fontBoundingBoxDescent);
 
 $("scene").append(...data.scenes.map((s, i) => new Option(s.title, i)));
 $("scene").addEventListener("change", (e) => {
-	const [at, turn, was] = [camera.position.clone(), camera.rotation.clone(), view];
+	const [at, turn, was, chosen] = [camera.position.clone(), camera.rotation.clone(), view, $("viewpoint").value];
+	const first = now.s.views[0].name;
 	show(Number(e.target.value));
+	// A scene with viewpoints of its own opens at its first; the others keep the camera where it is.
+	if (now.s.views[0].name !== first) return go(now.s.views[0].name);
+	$("viewpoint").value = chosen;
 	camera.position.copy(at);
 	camera.rotation.copy(turn);
 	view = was;
