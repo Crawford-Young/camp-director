@@ -1,7 +1,8 @@
 --!strict
 -- The HUD: cash, income, rating, the camp's team, the camper list (missing campers first), a shop, notices, and the
 -- Head Counselor tracker beam. Staff also see their own pay, and buy for the camp only while the director lets them.
--- A button mutes the game's sounds for this player alone.
+-- The shop's outfits have a card with a turning counselor in the picked one. A button mutes the game's sounds for this
+-- player alone.
 -- It only displays server state (the camp's in CampState, the player's own in their attributes) and asks the server to
 -- act.
 
@@ -68,14 +69,14 @@ local function list(parent: GuiObject, spacing: number)
 	return layout
 end
 
-local function panel(name: string, parent: Instance): Frame
+local function panel(name: string, parent: Instance, padding: number?): Frame
 	local frame = Instance.new("Frame")
 	frame.Name = name
 	frame.BackgroundColor3 = CREAM
 	frame.BackgroundTransparency = 0.08
 	frame.BorderSizePixel = 0
 	round(frame, 12)
-	pad(frame, 10)
+	pad(frame, padding or 10)
 	frame.Parent = parent
 	return frame
 end
@@ -236,6 +237,8 @@ list(rows, HudLayout.ROSTER_GAP)
 
 local shop = panel("Shop", gui)
 shop.Visible = false
+shop.ZIndex = 2 -- over the camper list, which the shop's outfits can reach
+shop.BackgroundTransparency = 0 -- so nothing under it reads through
 local shopRows = Instance.new("ScrollingFrame")
 shopRows.Size = UDim2.fromScale(1, 1)
 shopRows.BackgroundTransparency = 1
@@ -245,6 +248,27 @@ shopRows.AutomaticCanvasSize = Enum.AutomaticSize.Y
 shopRows.CanvasSize = UDim2.new()
 shopRows.Parent = shop
 list(shopRows, 6)
+
+-- The picked outfit's counselor and button, pinned beside the shop's outfits (HudLayout.wardrobe).
+local card = panel("OutfitCard", gui, 0)
+card.Visible = false
+card.ZIndex = 2
+card.BackgroundTransparency = 0
+local figure = Instance.new("ViewportFrame")
+figure.Name = "Figure"
+figure.BackgroundColor3 = Color3.fromRGB(236, 226, 204)
+figure.BorderSizePixel = 0
+round(figure, 8)
+figure.Parent = card
+local function cardLine(name: string, size: number): TextLabel
+	local label = text(card, 0, size, 0)
+	label.Name = name
+	label.TextWrapped = true
+	label.TextXAlignment = Enum.TextXAlignment.Center
+	return label
+end
+local cardName = cardLine("OutfitName", 15)
+local cardHow = cardLine("How", 12) -- one line in the narrowest card
 
 local shopToggle = Instance.new("TextButton")
 shopToggle.BackgroundColor3 = GREEN
@@ -259,7 +283,7 @@ local toast = Instance.new("TextLabel")
 -- A long notice (what a new season opens) wraps and the toast grows down to fit it.
 toast.AutomaticSize = Enum.AutomaticSize.Y
 toast.TextWrapped = true
-toast.ZIndex = 2 -- over the test panel, which is at the top on a low screen
+toast.ZIndex = 3 -- over the shop, and the test panel, which is at the top on a low screen
 pad(toast, 8)
 toast.BackgroundColor3 = INK
 toast.BackgroundTransparency = 0.15
@@ -333,41 +357,8 @@ local function rgb(colour: { number }): Color3
 	return Color3.fromRGB(colour[1], colour[2], colour[3])
 end
 
--- The outfit shown on the preview rig (the hovered or tapped row; the worn one until then) and its viewport.
-local previewId: string? = nil
-local preview: ViewportFrame? = nil
 -- Robux prices by game pass id, fetched once.
 local robuxPrices: { [number]: number } = {}
-
--- Puts a clone of the server's preview rig for `id` (ReplicatedStorage.OutfitPreviews) in the viewport, facing it.
-local function showPreview(id: string)
-	previewId = id
-	local frame = preview
-	if not frame or not frame.Parent then
-		return
-	end
-	for _, child in frame:GetChildren() do
-		if child:IsA("Model") or child:IsA("Camera") then
-			child:Destroy()
-		end
-	end
-	local folder = ReplicatedStorage:FindFirstChild("OutfitPreviews")
-	local source = folder and folder:FindFirstChild(id)
-	if not (source and source:IsA("Model")) then
-		return
-	end
-	local model = source:Clone()
-	model.Parent = frame
-	local camera = Instance.new("Camera")
-	camera.FieldOfView = 30
-	local box, size = model:GetBoundingBox()
-	local root = model.PrimaryPart
-	local front = if root then root.CFrame.LookVector else -Vector3.zAxis
-	local distance = size.Y / 2 / math.tan(math.rad(camera.FieldOfView / 2)) * 1.15
-	camera.CFrame = CFrame.lookAt(box.Position + front * distance, box.Position)
-	camera.Parent = frame
-	frame.CurrentCamera = camera
-end
 
 -- Shows a game pass's price on its button once MarketplaceService answers, asking again after a failed call for as long
 -- as the button is there.
@@ -512,47 +503,234 @@ local function addOwnRows(add: Add)
 	end
 end
 
--- The counselors' wardrobe, the director's alone.
+-- The counselors' wardrobe -----------------------------------------------------------------
+
+-- Which of the shop's two pages is up: what the camp and player can buy, or the counselors' outfits.
+local shopPage: "camp" | "outfits" = "camp"
+-- The outfit tapped; the worn one shows until then.
+local picked: string? = nil
+-- A page's buy buttons do nothing just after it is turned to: a double tap on the button that turned to it lands on them.
+local OPENING = 0.4
+local armed = false
+local openings = 0
+-- Where the ordinary page was scrolled to, kept while the shop is closed or on the outfits.
+local campScroll = Vector2.new()
+-- The camp's cash on the outfits page, which covers the HUD's own on a small screen.
+local pageCash: TextLabel? = nil
+
+local function wornId(): string
+	local worn = CampState:GetAttribute("Outfit")
+	return if type(worn) == "string" then worn else Outfits.DEFAULT
+end
+
+-- The state of `outfit`'s row; nil for one the shop leaves out, a Robux one whose game pass doesn't exist yet.
+local function listed(outfit: Outfits.Outfit): string?
+	local state = Outfits.state(ownedOutfits(), wornId(), outfit.id)
+	local how = outfit.how
+	if state == "robux" and how.kind == "robux" then
+		local passIds = Products.gamePasses :: { [string]: number }
+		if not Products.isEnabled(passIds[how.pass] or 0) then
+			return nil
+		end
+	end
+	return state
+end
+
+local function howText(outfit: Outfits.Outfit, state: string): string
+	local how = outfit.how
+	if state == "wearing" then
+		return "Wearing now"
+	elseif state == "wear" then
+		return "Owned"
+	elseif how.kind == "cash" then
+		return `Costs {Format.cash(how.price)}`
+	elseif how.kind == "season" then
+		return `Earned in Season {how.season}`
+	end
+	return "Game pass (Robux)"
+end
+
+-- What an outfit's button says and does, the same in its row and on the card. `first` runs before the request.
+local function outfitButton(parent: Instance, outfit: Outfits.Outfit, state: string, first: () -> ()): TextButton
+	local how = outfit.how
+	local passId = 0
+	local offered = false
+	if how.kind == "robux" then
+		local passIds = Products.gamePasses :: { [string]: number }
+		local passAttributes = Products.passAttributes :: { [string]: string }
+		passId = passIds[how.pass] or 0
+		-- Not for sale until Roblox has said the player doesn't own it.
+		offered = Products.canOffer(passId, player:GetAttribute(passAttributes[how.pass]))
+	end
+	local label, color, request = "", MUTED, nil :: (() -> ())?
+	if state == "wearing" then
+		label = "Wearing"
+	elseif state == "wear" then
+		label, color = "Wear", GREEN
+		request = function()
+			Buy:FireServer("wear", outfit.id)
+		end
+	elseif state == "cash" and how.kind == "cash" then
+		label, color = Format.cash(how.price), GREEN
+		request = function()
+			Buy:FireServer("outfit", outfit.id)
+		end
+	elseif state == "season" and how.kind == "season" then
+		label = `Season {how.season}`
+	elseif state == "robux" and not offered then
+		label = "Checking"
+	elseif state == "robux" then
+		color = ROBUX_BLUE
+		request = function()
+			MarketplaceService:PromptGamePassPurchase(player, passId)
+		end
+	end
+	local action = button(parent, label, color, 0, function()
+		first()
+		if request and armed then
+			request()
+		end
+	end)
+	action.TextSize = 16
+	action.AutoButtonColor = color ~= MUTED
+	if state == "robux" and offered then
+		showRobuxPrice(passId, action)
+	end
+	return action
+end
+
+-- The card's counselor: a clone of the server's preview rig (ReplicatedStorage.OutfitPreviews), and the camera that
+-- goes round it once in TURN_SECONDS while the card shows.
+local TURN_SECONDS = 8
+local FIELD_OF_VIEW = 30
+local shownId: string? = nil
+local rig: Model? = nil
+local angle = 0
+local spin: RBXScriptConnection? = nil
+local action: TextButton? = nil
+
+local function dropRig()
+	for _, child in figure:GetChildren() do
+		if child:IsA("Model") or child:IsA("Camera") then
+			child:Destroy()
+		end
+	end
+	rig = nil
+end
+
+-- Looks at the rig from `angle` round its front, far enough off to fit all of it in the viewport.
+local function aim()
+	local model, camera = rig, figure.CurrentCamera
+	if not model or not camera then
+		return
+	end
+	local box, size = model:GetBoundingBox()
+	local radius = math.sqrt(size.X * size.X + size.Z * size.Z) / 2
+	local aspect = figure.Size.X.Offset / math.max(1, figure.Size.Y.Offset)
+	local half = math.tan(math.rad(FIELD_OF_VIEW / 2))
+	local distance = math.max(size.Y / 2 / half, radius / (half * math.max(0.1, aspect))) * 1.15 + radius
+	local front = (model.PrimaryPart :: BasePart).CFrame.LookVector
+	local way = CFrame.Angles(0, angle, 0):VectorToWorldSpace(front)
+	camera.CFrame = CFrame.lookAt(box.Position + way * distance, box.Position)
+end
+
+-- Puts the rig for `shownId` in the viewport, once it is there with its parts: it may still be on its way.
+local function loadRig()
+	local folder = ReplicatedStorage:FindFirstChild("OutfitPreviews")
+	local source = folder and shownId and folder:FindFirstChild(shownId)
+	if not (source and source:IsA("Model") and source.PrimaryPart) then
+		return
+	end
+	local model = source:Clone()
+	model.Parent = figure
+	rig = model
+	local camera = Instance.new("Camera")
+	camera.FieldOfView = FIELD_OF_VIEW
+	camera.Parent = figure
+	figure.CurrentCamera = camera
+	aim()
+end
+
+local function turn(on: boolean)
+	if on and not spin then
+		spin = RunService.RenderStepped:Connect(function(dt: number)
+			angle = (angle + dt * 2 * math.pi / TURN_SECONDS) % (2 * math.pi)
+			if rig then
+				aim()
+			else
+				loadRig()
+			end
+		end)
+	elseif not on and spin then
+		spin:Disconnect()
+		spin = nil
+	end
+end
+
+-- Draws the card for the picked outfit and marks its row, or puts the card away with the shop on anything else.
+local function refreshCard()
+	local up = shop.Visible and shopPage == "outfits"
+	card.Visible = up
+	turn(up)
+	if action then
+		action:Destroy()
+		action = nil
+	end
+	if not up then
+		dropRig()
+		shownId = nil
+		return
+	end
+	local id = picked or wornId()
+	local outfit = Outfits.get(id) or Outfits.get(Outfits.DEFAULT) :: Outfits.Outfit
+	local state = listed(outfit) or "robux"
+	cardName.Text = outfit.name
+	cardHow.Text = howText(outfit, state)
+	local made = outfitButton(card, outfit, state, function() end)
+	made.Name = "Action"
+	local screen = gui.AbsoluteSize
+	local at = HudLayout.wardrobe(screen.X, screen.Y).card
+	place(made, HudLayout.outfitCard(at.width, at.height).action)
+	action = made
+	for _, row in shopRows:GetChildren() do
+		if row:IsA("TextButton") and Outfits.get(row.Name) then
+			row.BackgroundTransparency = if row.Name == outfit.id then 0.85 else 1
+		end
+	end
+	if shownId ~= outfit.id or not rig then
+		dropRig()
+		shownId = outfit.id
+		loadRig()
+	end
+end
+
+local function pick(id: string)
+	picked = id
+	refreshCard()
+end
+
+-- A row per outfit, in catalog order, each a direct way to get it with its price shown. A tap or click on a row picks
+-- it for the card; nothing is bought until a button is pressed.
 local function addOutfitRows(nextOrder: () -> number)
-	-- Outfits, in catalog order, over a preview rig of the hovered (or tapped) one. Every outfit is a direct
-	-- purchase with its price shown; a Robux one is hidden until its game pass exists, and not for sale until Roblox
-	-- has said the player doesn't own it.
-	local heading = text(shopRows, 24, 20, nextOrder())
-	heading.Text = "Counselor outfits"
-	local viewport = Instance.new("ViewportFrame")
-	viewport.Size = UDim2.new(1, 0, 0, 150)
-	viewport.BackgroundColor3 = Color3.fromRGB(236, 226, 204)
-	viewport.BorderSizePixel = 0
-	viewport.LayoutOrder = nextOrder()
-	round(viewport, 8)
-	viewport.Parent = shopRows
-	preview = viewport
-	local wardrobe = ownedOutfits()
-	local wornAttribute = CampState:GetAttribute("Outfit")
-	local worn = if type(wornAttribute) == "string" then wornAttribute else Outfits.DEFAULT
-	local passIds = Products.gamePasses :: { [string]: number }
-	local passAttributes = Products.passAttributes :: { [string]: string }
 	for _, outfit in Outfits.CATALOG do
-		local how = outfit.how
-		local state = Outfits.state(wardrobe, worn, outfit.id)
-		local passId = if how.kind == "robux" then passIds[how.pass] or 0 else 0
-		local offered = how.kind == "robux" and Products.canOffer(passId, player:GetAttribute(passAttributes[how.pass]))
-		if state == nil or (state == "robux" and not Products.isEnabled(passId)) then
+		local state = listed(outfit)
+		if not state then
 			continue
 		end
 		local row = Instance.new("TextButton")
+		row.Name = outfit.id
 		row.Size = UDim2.new(1, 0, 0, 38)
+		row.BackgroundColor3 = INK
 		row.BackgroundTransparency = 1
+		row.BorderSizePixel = 0
 		row.AutoButtonColor = false
 		row.Text = ""
 		row.LayoutOrder = nextOrder()
 		row.Parent = shopRows
-		row.MouseEnter:Connect(function()
-			showPreview(outfit.id)
-		end)
-		row.Activated:Connect(function()
-			showPreview(outfit.id)
-		end)
+		local function choose()
+			pick(outfit.id)
+		end
+		row.Activated:Connect(choose)
 		for i, colour in { outfit.shirt, outfit.shorts } do
 			local swatch = Instance.new("Frame")
 			swatch.Position = UDim2.fromOffset((i - 1) * 14, 4)
@@ -561,49 +739,35 @@ local function addOutfitRows(nextOrder: () -> number)
 			swatch.BorderSizePixel = 0
 			swatch.Parent = row
 		end
-		local name = text(row, 38, 16, 0)
+		local name = text(row, 38, 15, 0)
 		name.Position = UDim2.fromOffset(34, 0)
-		name.Size = UDim2.new(1, -34 - 96, 1, 0)
-		name.TextTruncate = Enum.TextTruncate.AtEnd
+		name.Size = UDim2.new(1, -34 - 90, 1, 0)
+		name.TextWrapped = true -- the rows are narrower on a low screen
 		name.Text = outfit.name
-		local label, color, onClick = "", MUTED, function() end
-		if state == "wearing" then
-			label = "Wearing"
-		elseif state == "wear" then
-			label, color = "Wear", GREEN
-			onClick = function()
-				showPreview(outfit.id)
-				Buy:FireServer("wear", outfit.id)
-			end
-		elseif state == "cash" and how.kind == "cash" then
-			label, color = Format.cash(how.price), GREEN
-			onClick = function()
-				showPreview(outfit.id)
-				Buy:FireServer("outfit", outfit.id)
-			end
-		elseif state == "season" and how.kind == "season" then
-			label = `Season {how.season}`
-		elseif state == "robux" and not offered then
-			label = "Checking"
-		elseif state == "robux" then
-			color = ROBUX_BLUE
-			onClick = function()
-				showPreview(outfit.id)
-				MarketplaceService:PromptGamePassPurchase(player, passId)
-			end
-		end
-		local action = button(row, label, color, 0, onClick)
-		action.AnchorPoint = Vector2.new(1, 0)
-		action.Position = UDim2.fromScale(1, 0)
-		action.Size = UDim2.new(0, 92, 1, 0)
-		action.TextSize = 16
-		action.AutoButtonColor = color ~= MUTED
-		if state == "robux" and offered then
-			showRobuxPrice(passId, action)
-		end
+		local made = outfitButton(row, outfit, state, choose)
+		made.AnchorPoint = Vector2.new(1, 0)
+		made.Position = UDim2.fromScale(1, 0)
+		made.Size = UDim2.new(0, 86, 1, 0)
 	end
-	showPreview(previewId or worn)
 end
+
+-- Puts the shop, and the card beside its outfits, where HudLayout has them.
+local function placeShop()
+	local screen = gui.AbsoluteSize
+	if shopPage == "camp" then
+		place(shop, HudLayout.shop(screen.X, screen.Y, touching()))
+		return
+	end
+	local at = HudLayout.wardrobe(screen.X, screen.Y)
+	place(shop, at.shop)
+	place(card, at.card)
+	local parts = HudLayout.outfitCard(at.card.width, at.card.height)
+	place(figure, parts.figure)
+	place(cardName, parts.name)
+	place(cardHow, parts.how)
+end
+
+local turnTo: (page: "camp" | "outfits") -> ()
 
 local function rebuildShop()
 	for _, child in shopRows:GetChildren() do
@@ -612,13 +776,18 @@ local function rebuildShop()
 		end
 	end
 	packButton = nil
+	pageCash = nil
 	local order = 0
 	local function nextOrder(): number
 		order += 1
 		return order
 	end
 	local function add(label: string, color: Color3, onClick: () -> ()): TextButton
-		return button(shopRows, label, color, nextOrder(), onClick)
+		return button(shopRows, label, color, nextOrder(), function()
+			if armed then
+				onClick()
+			end
+		end)
 	end
 	local function note(line: string)
 		local label = text(shopRows, 0, 15, nextOrder())
@@ -626,6 +795,38 @@ local function rebuildShop()
 		label.TextWrapped = true
 		label.Text = line
 	end
+
+	if not isDirector() and shopPage == "outfits" then
+		shopPage = "camp" -- the outfits are the director's alone
+		task.defer(function()
+			shopRows.CanvasPosition = campScroll -- once its rows are back
+		end)
+	end
+	placeShop()
+	if shopPage == "outfits" then
+		local top = Instance.new("Frame")
+		top.Name = "Top"
+		top.Size = UDim2.new(1, 0, 0, 38)
+		top.BackgroundTransparency = 1
+		top.LayoutOrder = nextOrder()
+		top.Parent = shopRows
+		local back = button(top, "Back", INK, 0, function()
+			turnTo("camp")
+		end)
+		back.Name = "Back"
+		back.Size = UDim2.new(0, 86, 1, 0)
+		local cash = text(top, 38, 20, 0)
+		cash.Name = "Cash"
+		cash.Position = UDim2.fromOffset(94, 0)
+		cash.Size = UDim2.new(1, -94, 1, 0)
+		cash.TextXAlignment = Enum.TextXAlignment.Right
+		cash.Text = Format.cash(number(CampState, "Cash"))
+		pageCash = cash
+		addOutfitRows(nextOrder)
+		refreshCard()
+		return
+	end
+	refreshCard()
 
 	-- The season: its name, what of its tier is still unbought, what the next opens (the server's SeasonPlan).
 	local plan = CampState:GetAttribute("SeasonPlan")
@@ -636,7 +837,9 @@ local function rebuildShop()
 		addCampRows(add)
 		addSeasonRow(add)
 		addOwnRows(add)
-		addOutfitRows(nextOrder)
+		button(shopRows, "Counselor outfits", INK, nextOrder(), function()
+			turnTo("outfits")
+		end).Name = "Wardrobe"
 		return
 	end
 	if CampState:GetAttribute("StaffCanSpend") == true then
@@ -649,10 +852,32 @@ local function rebuildShop()
 	addOwnRows(add)
 end
 
+-- Shows `page` of the open shop, the outfits from their top and facing the worn outfit's front.
+function turnTo(page: "camp" | "outfits")
+	if shopPage == "camp" then
+		campScroll = shopRows.CanvasPosition
+	end
+	shopPage = page
+	picked = nil
+	angle = 0
+	armed = false
+	openings += 1
+	local opening = openings
+	task.delay(OPENING, function()
+		if opening == openings then
+			armed = true
+		end
+	end)
+	rebuildShop()
+	shopRows.CanvasPosition = if page == "camp" then campScroll else Vector2.new()
+end
+
 shopToggle.Activated:Connect(function()
 	shop.Visible = not shop.Visible
 	if shop.Visible then
-		rebuildShop()
+		turnTo("camp")
+	else
+		refreshCard()
 	end
 end)
 
@@ -758,7 +983,8 @@ local function layout()
 	local columnRect = HudLayout.column(screen.X, screen.Y)
 	column.Position = UDim2.fromOffset(columnRect.x, columnRect.y)
 	column.Size = UDim2.fromOffset(columnRect.width, 0) -- as tall as its panels
-	place(shop, HudLayout.shop(screen.X, screen.Y, touching()))
+	placeShop()
+	refreshCard() -- its button stands where the card's size puts it
 	place(shopToggle, HudLayout.shopToggle(screen.X, screen.Y, touching()))
 	place(soundToggle, HudLayout.sound(screen.X, screen.Y, touching()))
 	place(toast, HudLayout.toast(screen.X, screen.Y))
@@ -868,7 +1094,16 @@ task.delay(0, function()
 	-- Studio only: what to judge by hand, and buttons that set it up.
 	if RunService:IsStudio() then
 		local TestPanel = require(script:WaitForChild("TestPanel") :: ModuleScript)
-		TestPanel.start(gui, { panel = panel, list = list, text = text, button = button })
+		TestPanel.start(gui, {
+			panel = panel,
+			list = list,
+			text = text,
+			button = button,
+			openOutfits = function()
+				shop.Visible = true
+				turnTo("outfits")
+			end,
+		})
 	end
 end)
 
@@ -877,6 +1112,9 @@ end)
 while true do
 	local cash = number(CampState, "Cash")
 	cashLabel.Text = Format.cash(cash)
+	if pageCash then
+		pageCash.Text = Format.cash(cash)
+	end
 	incomeLabel.Text = `+{Format.cash(number(CampState, "IncomePerMinute"))} / min`
 	local stars = number(CampState, "Stars")
 	starsLabel.Text = `{starText(stars)}  {stars}`

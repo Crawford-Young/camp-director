@@ -135,9 +135,10 @@ local reserved: { Vector3 } = {}
 local SAME_BED = 1 -- studs
 
 -- Stands a player's character upright by the bunk whose mattress top is at `top`, on its standing spot (Spots.bunks):
--- clear floor at every level of a lodge, so also while the bunk goes in a rebuild.
-local function standByBunk(character: Model, top: Vector3)
-	for _, bunk in Spots.bunks(Spots.siteAt(top.X, top.Z) or "") do
+-- in the room of a lodge with `sleeps` beds and clear floor at every higher level, so also while the bunk goes in a
+-- rebuild.
+local function standByBunk(character: Model, top: Vector3, sleeps: number)
+	for _, bunk in Spots.bunks(Spots.siteAt(top.X, top.Z) or "", sleeps) do
 		if (Vector3.new(bunk.x, bunk.y, bunk.z) - top).Magnitude < SAME_BED then
 			local stand = bunk.stand
 			character:PivotTo(CFrame.new(stand.x, stand.y :: number + STAND_UP, stand.z))
@@ -170,7 +171,8 @@ function Furnishings.getUp(player: Player)
 	end
 end
 
-local function bed(parent: Instance, s: Furniture.Spot, origin: CFrame)
+-- A bunk of a room that sleeps `sleeps`.
+local function bed(parent: Instance, s: Furniture.Spot, origin: CFrame, sleeps: number)
 	local part = spotPart("Part", s, origin)
 	local prompt = spotPrompt(part, "Lie down", `{s.name} bunk`)
 	local top = (part.CFrame * CFrame.new(0, SEAT_SIZE.Y / 2, 0)).Position
@@ -193,7 +195,7 @@ local function bed(parent: Instance, s: Furniture.Spot, origin: CFrame)
 			root.Anchored = false
 			humanoid.PlatformStand = false
 			if stand then
-				standByBunk(character, top)
+				standByBunk(character, top, sleeps)
 			end
 		end
 	end
@@ -274,6 +276,12 @@ end
 -- meshes from their own thread as they load.
 function Furnishings.place(parent: Instance, origin: CFrame, pieces: { Furniture.Piece })
 	local swaps: { { piece: Furniture.Piece, group: Model, id: number } } = {}
+	local sleeps = 0
+	for _, p in pieces do
+		for _, s in p.spots or {} do
+			sleeps += if s.name == "Seat" then 0 else 1
+		end
+	end
 	for _, p in pieces do
 		local group = Instance.new("Model")
 		group.Name = p.name
@@ -285,7 +293,7 @@ function Furnishings.place(parent: Instance, origin: CFrame, pieces: { Furniture
 			if s.name == "Seat" then
 				seat(parent, s, origin)
 			else
-				bed(parent, s, origin)
+				bed(parent, s, origin, sleeps)
 			end
 		end
 		local key = MESHES[p.name]

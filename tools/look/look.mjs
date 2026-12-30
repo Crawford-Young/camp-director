@@ -19,6 +19,12 @@ const SCENES = [
 	{ name: "season3", title: "Season 3, 14:00", season: 3, hour: 14, full: false },
 	{ name: "full-day", title: "Full camp, noon", season: 3, hour: 12, full: true },
 	{ name: "full-night", title: "Full camp, 21:30", season: 3, hour: 21.5, full: true },
+	{ name: "outfits-day", title: "Counselor outfits, by day", season: 3, hour: 12, full: true, outfits: true },
+	{ name: "outfits-night", title: "Counselor outfits, at night", season: 3, hour: 21.5, full: true, outfits: true },
+	{ name: "lodges-day", title: "Lodge levels, noon", season: 5, hour: 12, full: true, lodges: "row" },
+	{ name: "lodges-night", title: "Lodge levels, 21:30", season: 5, hour: 21.5, full: true, lodges: "row" },
+	{ name: "lodge-camp-day", title: "Lodge 1 at level 4, noon", season: 4, hour: 12, full: true, lodges: "camp" },
+	{ name: "lodge-camp-night", title: "Lodge 1 at level 4, 21:30", season: 4, hour: 21.5, full: true, lodges: "camp" },
 ];
 
 function fail(message) {
@@ -54,9 +60,15 @@ function exported(scene) {
 	const file = `${DATA}${scene.name}.json`;
 	const from = ["src", "tests/roblox.luau"].map((f) => ROOT + f);
 	const readers = readdirSync(HERE).filter((f) => f.endsWith(".luau") || f === "look.mjs").map((f) => HERE + f);
-	const read = () => ({ ...scene, ...JSON.parse(readFileSync(file, "utf8")) });
+	const read = () => {
+		const out = { ...scene, ...JSON.parse(readFileSync(file, "utf8")) };
+		out.figures = Object.values(out.figures); // the server's JSON writes an empty list as {}
+		return out;
+	};
 	if (existsSync(file) && statSync(file).mtimeMs > changed([...from, ...readers])) return Promise.resolve(read());
 	const args = ["run", "tools/look/export", String(scene.season), String(scene.hour), String(scene.full), file];
+	if (scene.outfits) args.push("outfits");
+	if (scene.lodges) args.push(scene.lodges);
 	return new Promise((done, broke) => {
 		spawn("lune", args, { cwd: ROOT, stdio: "inherit" })
 			.on("error", broke)

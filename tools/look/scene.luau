@@ -4,8 +4,14 @@
 -- in `leftOut`. Not --!strict: the stand-ins take any property.
 
 local CampDay = require("../../src/shared/CampDay")
+local Economy = require("../../src/shared/Economy")
 local Heightmap = require("../../src/shared/Heightmap")
+local Looks = require("../../src/shared/Looks")
+local Outfits = require("../../src/shared/Outfits")
+local Products = require("../../src/shared/Products")
 local Roblox = require("../../tests/roblox")
+local Scale = require("../../src/shared/Scale")
+local Sites = require("../../src/shared/Sites")
 local Terrain = require("./terrain")
 local Views = require("./views")
 local WorldArt = require("../../src/shared/WorldArt")
@@ -18,6 +24,66 @@ local SETTLE = 120 -- seconds the camp runs with its director in it: meshes stan
 
 -- `act` is what the director does before the camp is read.
 export type Options = { season: number, hour: number, full: boolean, act: ((any, any) -> ())? }
+
+-- Lodge 1 to lodge 4 rebuilt at levels 1 to 4, as a purchase rebuilds them, and stood in a row on the flat ground at
+-- Views.ROW to see the levels side by side.
+function Scene.lodgeRow(world: any)
+	local sites = {}
+	for _, site in Sites.all() do
+		sites[site.id] = site
+	end
+	for level, beds in Economy.DEFAULT.lodgeBeds do
+		local id = `lodge_{level}`
+		local old = assert(world.workspace:FindFirstChild(id, true), `no {id} built`)
+		local folder = old.Parent
+		old:Destroy()
+		local model = world.module("CampBuilder").site(id, folder, beds)
+		local spot, site = Views.ROW[level], sites[id]
+		local by = lune.Vector3.new(spot.x - site.x, spot.y - site.y, spot.z - site.z)
+		for _, part in model:GetDescendants() do
+			if part:IsA("BasePart") then
+				part.CFrame += by
+			end
+		end
+	end
+end
+
+local SUNK, BLEND = 0.4, 20 -- the row's ground under its floors, and how far it takes to meet the camp's again
+
+-- Of a scene with the row in it: only the row, with nobody about to pass for part of it, on ground laid flat (the real
+-- ground pokes up through the porches), its names shown from however far.
+function Scene.rowOnly(shown: any)
+	for _, kind in { "parts", "billboards" } do
+		local kept = {}
+		for _, thing in shown[kind] do
+			if string.find(thing.path, "Sites/lodge_", 1, true) then
+				table.insert(kept, thing)
+			end
+		end
+		shown[kind] = kept
+	end
+	for _, sign in shown.billboards do
+		sign.range = 1e9
+	end
+	shown.figures = {}
+	local t = shown.terrain
+	local first, last = Views.ROW[1], Views.ROW[#Views.ROW]
+	local half = Scale.BUILDINGS.lodge.width / 2 + 6
+	local west, east, north, south = first.x - half, last.x + half, first.z - 30, first.z + 110
+	for i = 1, t.nx do
+		local x = t.x0 + (i - 0.5) * t.voxel
+		for k = 1, t.nz do
+			local z = t.z0 + (k - 0.5) * t.voxel
+			local away = math.max(west - x, x - east, north - z, z - south, 0)
+			if away < BLEND then
+				local c = (i - 1) * t.nz + k
+				local flat = first.y - SUNK
+				t.ground[c] = flat + (t.ground[c] - flat) * away / BLEND
+				t.water[c], t.materials[c] = false, "Grass"
+			end
+		end
+	end
+end
 
 -- The published assets whose size is known, and which meshes are trees and rocks.
 local SIZES, STANDS = {}, {}
@@ -310,6 +376,113 @@ function Scene.capture(options: Options): any
 		return a.what < b.what
 	end)
 	return out
+end
+
+-- A counselor as blocks, by the R15 names Rigs paints: each part's size, and its middle's place from the feet, at a
+-- player's scale.
+local BODY = {
+	Head = { size = { 1.2, 1.2, 1.2 }, at = { 0, 4.6 } },
+	UpperTorso = { size = { 2, 1.6, 1 }, at = { 0, 3.2 } },
+	LowerTorso = { size = { 2, 0.4, 1 }, at = { 0, 2.2 } },
+}
+for side, way in { Left = -1, Right = 1 } do
+	BODY[`{side}UpperArm`] = { size = { 0.9, 1.2, 0.9 }, at = { way * 1.5, 3.4 } }
+	BODY[`{side}LowerArm`] = { size = { 0.9, 1, 0.9 }, at = { way * 1.5, 2.3 } }
+	BODY[`{side}Hand`] = { size = { 0.9, 0.3, 0.9 }, at = { way * 1.5, 1.65 } }
+	BODY[`{side}UpperLeg`] = { size = { 0.95, 1, 1 }, at = { way * 0.5, 1.5 } }
+	BODY[`{side}LowerLeg`] = { size = { 0.95, 0.7, 1 }, at = { way * 0.5, 0.65 } }
+	BODY[`{side}Foot`] = { size = { 0.95, 0.3, 1.1 }, at = { way * 0.5, 0.15 } }
+end
+
+-- The body parts of `look`, each coloured by the game's Rigs.dress.
+local function painted(rigs: any, look: any): { any }
+	local body = {}
+	for name in BODY do
+		table.insert(body, {
+			Name = name,
+			IsA = function()
+				return true
+			end,
+		})
+	end
+	rigs.dress({
+		GetChildren = function()
+			return body
+		end,
+	}, look)
+	return body
+end
+
+-- What a name in the outfit row says: a pass that isn't made yet can't be bought.
+local function outfitName(outfit: any): string
+	local how = outfit.how
+	local unsold = how.kind == "robux" and not Products.isEnabled(Products.gamePasses[how.pass])
+	return if unsold then `{outfit.name}\n(not for sale yet)` else outfit.name
+end
+
+-- The camp's night is too dim to tell dark shirts apart, and its posts stand too far off to reach their fronts: once
+-- all the camp's lamps are lit, two white ones stand just before the row, so that they add light and no colour.
+local function rowLamps(shown: any)
+	for _, light in shown.lights do
+		if not light.enabled then
+			return
+		end
+	end
+	local row, apart = Views.OUTFITS, Views.OUTFITS.apart
+	for _, side in { -1, 1 } do
+		table.insert(shown.lights, {
+			kind = "PointLight",
+			at = { row.x + side * apart * 1.5, Views.floor(row) + 9, row.z + 7 },
+			range = 60,
+			brightness = 1,
+			color = { 255, 255, 255 },
+			enabled = true,
+		})
+	end
+end
+
+-- A counselor in every catalog outfit, in shop order, in a row (Views.OUTFITS) with its name over it, added to the
+-- camp as drawn. Campers, counselors and the camp's floating names are left off, so none pass for part of the row.
+function Scene.outfitRow(shown: any)
+	local rigs = shown.world.module("Rigs")
+	shown.figures, shown.billboards = {}, {}
+	for i, outfit in Outfits.CATALOG do
+		local look = Looks.counselor(1, false, outfit.id)
+		local x, z = Views.outfitX(i, #Outfits.CATALOG), Views.OUTFITS.z
+		local feet, s = Views.floor({ x = x, z = z }), look.scale
+		for _, part in painted(rigs, look) do
+			local shape = BODY[part.Name]
+			table.insert(shown.parts, {
+				path = `Outfits/{outfit.id}/{part.Name}`,
+				class = "Part",
+				shape = "Block",
+				size = { shape.size[1] * s, shape.size[2] * s, shape.size[3] * s },
+				cframe = { x + shape.at[1] * s, feet + shape.at[2] * s, z, 1, 0, 0, 0, 1, 0, 0, 0, 1 },
+				color = rgb(part.Color),
+				material = "SmoothPlastic",
+				transparency = 0,
+			})
+		end
+		table.insert(shown.billboards, {
+			path = `Outfits/{outfit.id}`,
+			text = outfitName(outfit),
+			wrapped = true,
+			color = { 255, 255, 255 },
+			stroke = { 0, 0, 0 },
+			strokeTransparency = 0.2,
+			background = { 20, 24, 28 },
+			backgroundTransparency = 0.3,
+			padding = { 0.04, 0.08 },
+			corner = { 0.2, 0 },
+			at = { x, feet + 6.7 * s, z },
+			offset = { 0, 0, 0 },
+			size = { Views.OUTFITS.apart * 0.92, 0, 2.2, 0 },
+			range = 1e9,
+			onTop = true,
+		})
+	end
+	rowLamps(shown)
+	shown.views = Views.outfits()
 end
 
 return Scene

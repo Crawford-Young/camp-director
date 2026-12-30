@@ -20,6 +20,9 @@ local WINDOW = 20 -- seconds the server's step figures look back over
 
 local TestPanel = {}
 
+-- The panel's remote, made on a Studio server alone.
+local remote: RemoteEvent? = nil
+
 local function go(player: Player, at: TestChecks.Go)
 	if at.needs and not CampService.testOwns(at.needs) then
 		CampService.testCamp("full")
@@ -56,12 +59,20 @@ function TestPanel.request(player: Player, id: unknown)
 	local action = button.action
 	if action.kind == "camp" then
 		CampService.testCamp(action.camp)
+		if action.stand then
+			go(player, action.stand)
+		end
 	elseif action.kind == "time" then
 		DayClock.skip(action.block)
 	elseif action.kind == "fight" then
 		CampService.testFight(player)
 	elseif action.kind == "stray" then
 		CampService.testStray(player)
+	elseif action.kind == "shop" then
+		CampService.testCamp(action.camp)
+		if remote then
+			remote:FireClient(player, "outfits") -- their HUD opens it
+		end
 	else
 		go(player, action)
 	end
@@ -69,7 +80,7 @@ end
 
 -- Shows the server's step on the remote, once a second over the last WINDOW: steps a second (Hz), the slowest one
 -- (WorstMs), and how many campers are walking.
-local function watchSteps(remote: RemoteEvent)
+local function watchSteps(on: RemoteEvent)
 	local seconds: { { steps: number, time: number, worst: number } } = {}
 	local now = { steps = 0, time = 0, worst = 0 }
 	RunService.Heartbeat:Connect(function(dt: number)
@@ -90,9 +101,9 @@ local function watchSteps(remote: RemoteEvent)
 			time += second.time
 			worst = math.max(worst, second.worst)
 		end
-		remote:SetAttribute("Hz", math.round(steps / time * 10) / 10)
-		remote:SetAttribute("WorstMs", math.round(worst * 1000))
-		remote:SetAttribute("Walking", CampService.testWalking())
+		on:SetAttribute("Hz", math.round(steps / time * 10) / 10)
+		on:SetAttribute("WorstMs", math.round(worst * 1000))
+		on:SetAttribute("Walking", CampService.testWalking())
 	end)
 end
 
@@ -100,11 +111,12 @@ function TestPanel.start()
 	if not RunService:IsStudio() then
 		return
 	end
-	local remote = Instance.new("RemoteEvent")
-	remote.Name = "TestPanel"
-	remote.OnServerEvent:Connect(TestPanel.request)
-	remote.Parent = ReplicatedStorage:WaitForChild("Remotes")
-	watchSteps(remote)
+	local made = Instance.new("RemoteEvent")
+	made.Name = "TestPanel"
+	made.OnServerEvent:Connect(TestPanel.request)
+	made.Parent = ReplicatedStorage:WaitForChild("Remotes")
+	remote = made
+	watchSteps(made)
 end
 
 return TestPanel

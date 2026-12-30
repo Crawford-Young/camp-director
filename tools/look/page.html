@@ -20,13 +20,22 @@ canvas { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: non
 #stamp { bottom: 8px; left: 10px; right: 10px; padding: 4px 8px; font-size: 12px; pointer-events: none; }
 #stamp i { display: inline-block; width: 22px; height: 11px; vertical-align: -1px; border: 1px solid #ddd;
   background: repeating-linear-gradient(45deg, #333 0 2px, #cfa56a 2px 6px); }
-.shot #panel { display: none; }
+#panel summary { cursor: pointer; }
+#panel > summary { font-weight: 600; padding: 4px 0; }
+#panel:not([open]) { width: auto; }
+#fly { position: fixed; right: 10px; bottom: 64px; display: none; grid-template-columns: repeat(3, 56px); gap: 6px; }
+#fly button { height: 56px; border: 0; border-radius: 8px; font: 600 13px system-ui, sans-serif; color: #fff;
+	background: rgb(20 24 28 / 0.7); touch-action: none; user-select: none; -webkit-user-select: none; }
+#fly button:active { background: rgb(41 128 185 / 0.9); }
+@media (pointer: coarse) { #fly { display: grid; } }
+.shot #panel, .shot #fly { display: none; }
 </style>
 <script type="importmap">%IMPORTS%</script>
 </head>
 <body>
 <canvas id="view"></canvas>
-<div id="panel">
+<details id="panel" open>
+<summary>Scenes and options</summary>
 <label>Scene <select id="scene"></select></label>
 <label>Viewpoint <select id="viewpoint"></select></label>
 <label><input type="checkbox" id="labels" checked> Labels</label>
@@ -34,12 +43,17 @@ canvas { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: non
 <label><input type="checkbox" id="stands" checked> Mesh stand-ins</label>
 <label><input type="checkbox" id="unseen"> Invisible parts</label>
 <label><input type="checkbox" id="bright"> Brighten</label>
-<p>Drag to look, W A S D to move, Q and E for down and up, Shift for fast. On touch, one finger looks and two move.
+<p>Drag to look, W A S D to move, Q and E for down and up, Shift for fast. On touch, drag to look and hold
+the buttons to fly.
 Click a thing to see what it is.</p>
 <p id="picked"></p>
 <p>Shoot this view:<br><code id="here"></code></p>
 <details><summary>Not drawn</summary><p id="left"></p></details>
 <details><summary>Licences</summary><pre>%LICENCES%</pre></details>
+</details>
+<div id="fly">
+<button data-key="KeyQ">Down</button><button data-key="KeyW">Ahead</button><button data-key="KeyE">Up</button>
+<button data-key="KeyA">Left</button><button data-key="KeyS">Back</button><button data-key="KeyD">Right</button>
 </div>
 <div id="stamp"></div>
 <script type="application/json" id="data">%DATA%</script>
