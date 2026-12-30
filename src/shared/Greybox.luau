@@ -511,7 +511,7 @@ function Greybox.lodge(level: Scale.LodgeLevel, furniture: { Furniture.Piece }):
 			post = if s.name == "PorchPost1" then s else post
 		end
 		local p = assert(post, "a balcony needs the porch")
-		for i, x in { -12, -6, 6, 12 } do
+		for i, x in { -13, -7.5, 7.5, 13 } do
 			table.insert(solids, solid(`PorchPost{i + 2}`, x, p.cy, p.cz, p.sx, p.sy, p.sz))
 		end
 	end

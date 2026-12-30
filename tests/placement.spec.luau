@@ -5,10 +5,13 @@
 -- Not --!strict, like whole-camp.spec: the stand-ins take any property.
 
 local Decor = require("../src/shared/Decor")
+local Economy = require("../src/shared/Economy")
+local Greybox = require("../src/shared/Greybox")
 local Harness = require("./harness")
 local Heightmap = require("../src/shared/Heightmap")
 local Lots = require("../src/shared/Lots")
 local Paths = require("../src/shared/Paths")
+local Scale = require("../src/shared/Scale")
 local Scene = require("../tools/look/scene")
 local Sites = require("../src/shared/Sites")
 local WorldArt = require("../src/shared/WorldArt")
@@ -283,4 +286,199 @@ describe("things standing on the camp's ground", function()
 		end
 		expect(off).toBe(0)
 	end)
+end)
+
+local LODGES = {}
+for _, site in Sites.all() do
+	if Sites.shellKind(site.id) == "lodge" then
+		table.insert(LODGES, site)
+	end
+end
+
+-- The full camp with all four lodges rebuilt at one level, as a purchase rebuilds them.
+local function lodgesAt(level: number): any
+	return Scene.capture({
+		season = 5,
+		hour = 12,
+		full = true,
+		act = function(world)
+			local builder = world.module("CampBuilder")
+			for _, site in LODGES do
+				local old = assert(world.workspace:FindFirstChild(site.id, true), `no {site.id} built`)
+				local folder = old.Parent
+				old:Destroy()
+				builder.site(site.id, folder, Economy.DEFAULT.lodgeBeds[level])
+			end
+		end,
+	})
+end
+
+-- A drawn part as the box round it, turned and tilted as it is.
+local function span(p: any): any
+	local c = p.cframe
+	local half = {}
+	for axis = 1, 3 do
+		local reach = 0
+		for side = 1, 3 do
+			reach += math.abs(c[3 * axis + side]) * p.size[side] / 2
+		end
+		half[axis] = reach
+	end
+	return {
+		name = string.match(p.path, "[^/]+$"),
+		x0 = c[1] - half[1],
+		x1 = c[1] + half[1],
+		y0 = c[2] - half[2],
+		y1 = c[2] + half[2],
+		z0 = c[3] - half[3],
+		z1 = c[3] + half[3],
+	}
+end
+
+local function meet(a: any, b: any, by: number): boolean
+	return a.x0 < b.x1 + by
+		and a.x1 > b.x0 - by
+		and a.y0 < b.y1 + by
+		and a.y1 > b.y0 - by
+		and a.z0 < b.z1 + by
+		and a.z1 > b.z0 - by
+end
+
+local function isRoof(s: any): boolean
+	return string.find(s.name, "Roof", 1, true) ~= nil
+end
+
+describe("a lodge at each of its levels on each of its four sites", function()
+	for level, beds in Economy.DEFAULT.lodgeBeds do
+		local camp = lodgesAt(level)
+		local shell = Scale.lodgeShell(beds)
+		local built = {}
+		for _, site in LODGES do
+			local list = {}
+			for _, p in camp.parts do
+				if string.find(p.path, `Sites/{site.id}/`, 1, true) and p.transparency < 1 then
+					table.insert(list, span(p))
+				end
+			end
+			local floor = nil
+			for _, s in list do
+				floor = if s.name == "Floor" then s else floor
+			end
+			built[site.id] = { parts = list, floor = assert(floor, `no floor in {site.id}`) }
+		end
+
+		it(`is level {level}'s size on every site`, function()
+			expect(#LODGES).toBe(4)
+			for _, site in LODGES do
+				local b = built[site.id]
+				expect(b.floor.z1 - b.floor.z0).toBeCloseTo(shell.depth + 2, 1e-3)
+				local ridge = Greybox.lodge(shell, {}).ridge
+				local high = 0
+				for _, s in b.parts do
+					high = if isRoof(s) then math.max(high, s.y1) else high
+				end
+				expect(high - b.floor.y1).toBeCloseTo(ridge, 0.5)
+			end
+		end)
+
+		it(`has nothing of level {level} floating or buried`, function()
+			for _, site in LODGES do
+				local b = built[site.id]
+				local stood, waiting = {}, {}
+				for _, s in b.parts do
+					local low = groundAt(camp, (s.x0 + s.x1) / 2, (s.z0 + s.z1) / 2)
+					table.insert(if s.y0 <= low + 0.5 then stood else waiting, s)
+				end
+				local i = 1
+				while i <= #stood do
+					for k = #waiting, 1, -1 do
+						if meet(stood[i], waiting[k], 0.06) then
+							table.insert(stood, table.remove(waiting, k))
+						end
+					end
+					i += 1
+				end
+				expect(`{site.id}: {if waiting[1] then waiting[1].name else "all held"}`).toBe(`{site.id}: all held`)
+				for _, s in b.parts do
+					if s.name == "Floor" or s.name == "PorchDeck" or s.name == "Lantern" then
+						local ground = groundAt(camp, (s.x0 + s.x1) / 2, (s.z0 + s.z1) / 2)
+						expect(s.y1 > ground - 0.05).toBe(true)
+					end
+				end
+			end
+		end)
+
+		it(`keeps level {level}'s doorway, upgrade pad, trails and props clear`, function()
+			for _, site in LODGES do
+				local b = built[site.id]
+				local floor = b.floor.y1
+				-- every lodge faces the same way (yaw pi): its front is +Z in the world, its own +X the world's -X
+				local face = site.z + Scale.BUILDINGS.lodge.depth / 2 + Scale.WALL
+				local half = Scale.DOOR_DOUBLE.width / 2 - 0.05
+				local door = {
+					x0 = site.x - half,
+					x1 = site.x + half,
+					y0 = floor + 0.05,
+					y1 = floor + Scale.DOOR_DOUBLE.height - 0.05,
+					z0 = face - 3,
+					z1 = face + 10,
+				}
+				local pad = {
+					x0 = site.x - 14,
+					x1 = site.x - 8,
+					y0 = floor,
+					y1 = floor + 8,
+					z0 = site.z + 15,
+					z1 = site.z + 21,
+				}
+				for _, s in b.parts do
+					expect(`{s.name} in the door: {meet(s, door, 0)}`).toBe(`{s.name} in the door: false`)
+					if level < 4 then
+						expect(`{s.name} on the pad: {meet(s, pad, -0.01)}`).toBe(`{s.name} on the pad: false`)
+					end
+					-- what a walker would meet: not the roofs overhead nor what lies under the floor
+					if not isRoof(s) and s.y0 < floor + 8 and s.y1 > floor + 0.05 then
+						for _, x in { s.x0, (s.x0 + s.x1) / 2, s.x1 } do
+							for _, z in { s.z0, (s.z0 + s.z1) / 2, s.z1 } do
+								if Paths.surface(x, z) then
+									error(
+										`{site.id}: {s.name} over the trail at {x - site.x}, {z - site.z}, y {s.y0 - floor}`
+									)
+								end
+							end
+						end
+						for _, e in Decor.world() do
+							local under = e.x > s.x0 - 0.5
+								and e.x < s.x1 + 0.5
+								and e.z > s.z0 - 0.5
+								and e.z < s.z1 + 0.5
+							expect(`{s.name} on a prop: {under}`).toBe(`{s.name} on a prop: false`)
+						end
+					end
+				end
+			end
+		end)
+
+		it(`keeps level {level} off its neighbours and no more than 10 lights a lodge`, function()
+			for _, site in LODGES do
+				local lit = 0
+				for _, thing in camp.world.workspace:FindFirstChild(site.id, true):GetDescendants() do
+					lit += if thing.ClassName == "PointLight" then 1 else 0
+				end
+				expect(lit).toBe(#Greybox.lodge(shell, {}).lamps + #shell.lanterns)
+				expect(lit <= 10).toBe(true)
+				for _, other in LODGES do
+					if other.id ~= site.id then
+						for _, s in built[site.id].parts do
+							for _, t in built[other.id].parts do
+								if not isRoof(s) and meet(s, t, -0.01) then
+									error(`{site.id}'s {s.name} is in {other.id}'s {t.name}`)
+								end
+							end
+						end
+					end
+				end
+			end
+		end)
+	end
 end)

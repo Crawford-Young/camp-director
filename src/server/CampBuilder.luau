@@ -277,7 +277,15 @@ local function bar(
 end
 
 local function paint(name: string): (Color3, Enum.Material)
-	if name == "Floor" then
+	if string.sub(name, 1, 7) == "Lantern" or string.sub(name, 1, 7) == "HungLam" then
+		return LAMP, Enum.Material.Neon
+	elseif
+		string.find(name, "Rail", 1, true)
+		or string.find(name, "Baluster", 1, true)
+		or string.sub(name, 1, 8) == "LampCord"
+	then
+		return WOOD, Enum.Material.Wood
+	elseif name == "Floor" then
 		return FLOOR, Enum.Material.WoodPlanks
 	elseif name == "Ceiling" then
 		return CEILING, Enum.Material.WoodPlanks
@@ -287,7 +295,7 @@ local function paint(name: string): (Color3, Enum.Material)
 		return ROOF, Enum.Material.RoofShingles
 	elseif string.sub(name, 1, 6) == "Corner" then
 		return CORNER, Enum.Material.Wood
-	elseif string.sub(name, 1, 5) == "Skirt" or name == "Chimney" then
+	elseif string.sub(name, 1, 5) == "Skirt" or string.sub(name, 1, 7) == "Chimney" then
 		return STONE, Enum.Material.Cobblestone
 	elseif string.sub(name, 1, 4) == "Post" or string.sub(name, 1, 9) == "PorchPost" then
 		return WOOD, Enum.Material.Wood
@@ -329,10 +337,23 @@ local function placeSolids(parent: Instance, solids: { Greybox.Solid }, origin: 
 	end
 end
 
+local LODGE_LANTERN_RANGE = 18
+
+-- A warm PointLight, no shadows, on `parent`.
+local function lampLight(parent: Instance, range: number, brightness: number)
+	local point = Instance.new("PointLight")
+	point.Range = range
+	point.Brightness = brightness
+	point.Color = LAMP
+	point.Shadows = false
+	point.Parent = parent
+end
+
 -- A walk-in building (or an open pavilion) centred on (x, z), its door (local -Z) turned by `yaw`, its floor top
 -- on the highest ground under it and a foundation filling down to the lowest, so no slope leaves a gap. Its furniture
 -- (Shared.Furniture, in the building's frame) stands on the floor and collides, its meshes and seats by Furnishings.
--- A walk-in one is dressed as a log building (Greybox.exterior, `extras` its chimney and porch).
+-- A walk-in one is dressed as a log building (Greybox.exterior, `extras` its chimney and porch). A lodge is built at
+-- `extras.lodge`'s size instead of `spec`'s (Greybox.lodge), its door where `spec`'s is.
 local function building(
 	parent: Instance,
 	label: string?,
@@ -341,47 +362,67 @@ local function building(
 	z: number,
 	yaw: number,
 	furniture: { Furniture.Piece }?,
-	extras: { chimney: boolean?, porch: boolean?, foundationMaterial: Enum.Material? }?
+	extras: {
+		chimney: boolean?,
+		porch: boolean?,
+		foundationMaterial: Enum.Material?,
+		lodge: Scale.LodgeLevel?,
+	}?
 )
 	local wall = Scale.WALL
 	local footW = if spec.open then spec.width else spec.width + 2 * wall
 	local footD = if spec.open then spec.depth else spec.depth + 2 * wall
 	local turned = math.abs(math.sin(yaw)) > 0.7
 	local low, high = groundUnder(x, z, (if turned then footD else footW) / 2, (if turned then footW else footD) / 2)
-	local origin = CFrame.new(x, high, z) * CFrame.Angles(0, yaw, 0)
-	local boxes: { Box } = if spec.open
-		then Greybox.pavilion(spec.width, spec.depth, spec.ceiling)
-		else Greybox.building(spec.width, spec.depth, spec.ceiling, spec.door, furniture)
+	local site = CFrame.new(x, high, z) * CFrame.Angles(0, yaw, 0)
+	local level = extras and extras.lodge
+	local lodge = if level then Greybox.lodge(level, furniture or {}) else nil
+	local depth, ceiling = spec.depth, spec.ceiling
+	if level then
+		depth, ceiling, footD = level.depth, level.ceiling, level.depth + 2 * wall
+	end
+	-- the shell's own origin: a short lodge's back wall comes forward
+	local origin = site * CFrame.new(0, 0, if lodge then lodge.z else 0)
+	local boxes: { Box } = if lodge
+		then lodge.boxes
+		elseif spec.open then Greybox.pavilion(spec.width, depth, ceiling)
+		else Greybox.building(spec.width, depth, ceiling, spec.door, furniture)
 	-- No ground pokes up through the floor or into the room.
 	-- Terrain voxels are 4 studs: start the cut FLOOR_CUT under the floor top or grass shows through the planks.
 	TerrainBuilder.clear(
 		parent,
-		origin * CFrame.new(0, (spec.ceiling - FLOOR_CUT) / 2, 0),
-		Vector3.new(spec.width, spec.ceiling + FLOOR_CUT, spec.depth)
+		origin * CFrame.new(0, (ceiling - FLOOR_CUT) / 2, 0),
+		Vector3.new(spec.width, ceiling + FLOOR_CUT, depth)
 	)
 	local parts = place(parent, boxes, origin)
 	local labelOver = 4
 	if not spec.open then
-		local outside, ridge = Greybox.exterior(spec.width, spec.depth, spec.ceiling, spec.door, extras)
+		local outside, ridge
+		if lodge then
+			outside, ridge = lodge.solids, lodge.ridge
+		else
+			outside, ridge = Greybox.exterior(spec.width, depth, ceiling, spec.door, extras)
+		end
 		placeSolids(parent, outside, origin)
 		-- The flat Roof deck is the attic floor under the gables: its edge shows between the log walls and gables.
 		parts.Roof.Color, parts.Roof.Material = WALL, Enum.Material.Wood
 		labelOver += ridge - parts.Roof.Position.Y + origin.Position.Y
 		-- Warm ceiling lights so the furniture reads at any time of day.
-		for _, l in Greybox.lights(spec.width, spec.depth, spec.ceiling) do
+		for _, l in if lodge then lodge.lamps else Greybox.lights(spec.width, depth, ceiling) do
 			local attachment = Instance.new("Attachment")
 			attachment.Name = "Lamp"
 			attachment.Position = parts.Ceiling.CFrame:PointToObjectSpace(origin * Vector3.new(l.x, l.y, l.z))
 			attachment.Parent = parts.Ceiling
-			local light = Instance.new("PointLight")
-			light.Range = Greybox.LIGHT_RANGE
-			light.Brightness = 0.35
-			light.Color = LAMP
-			light.Shadows = false
-			light.Parent = attachment
+			lampLight(attachment, Greybox.LIGHT_RANGE, 0.35)
+		end
+		-- A lodge's lanterns glow across the camp at night.
+		for _, p in outside do
+			if string.sub(p.name, 1, 7) == "Lantern" then
+				lampLight(parent:FindFirstChild(p.name) :: BasePart, LODGE_LANTERN_RANGE, 1)
+			end
 		end
 	end
-	Furnishings.place(parent, origin, furniture or {})
+	Furnishings.place(parent, site, furniture or {})
 	if high - low > 0.05 then
 		-- From a stud under the lowest ground up to the floor's underside.
 		local bottom, top = low - 1, high - wall
@@ -389,7 +430,7 @@ local function building(
 			parent,
 			"Foundation",
 			Vector3.new(footW, top - bottom, footD),
-			origin.Rotation + Vector3.new(x, (top + bottom) / 2, z),
+			origin.Rotation + Vector3.new(origin.Position.X, (top + bottom) / 2, origin.Position.Z),
 			STONE,
 			(extras and extras.foundationMaterial) or Enum.Material.Slate
 		)
@@ -1138,8 +1179,6 @@ local OPEN_SITES: { [string]: (Site, Instance) -> () } = {
 	stargazing = stargazing,
 }
 
-local CHIMNEY_LEVEL = 3 -- the first lodge level with a chimney
-
 local SITES: { [string]: Site } = {}
 for _, site in Sites.all() do
 	SITES[site.id] = site
@@ -1147,8 +1186,7 @@ end
 
 -- Builds one site's shell, pavilion or props into a Model named by its id under `parent`, or nothing when the
 -- site has none (the stairs, the spawn and the buy pads). The fixed camp at start, every purchase and every lodge
--- upgrade use it: a lodge is built for the `beds` of its level, which its sign names, with a chimney from
--- CHIMNEY_LEVEL up.
+-- upgrade use it: a lodge is built at the size of the level with `beds` beds (Scale.lodgeShell), which its sign names.
 function CampBuilder.site(id: string, parent: Instance, beds: number?): Model?
 	local site = SITES[id]
 	local kind = Sites.shellKind(id)
@@ -1159,11 +1197,11 @@ function CampBuilder.site(id: string, parent: Instance, beds: number?): Model?
 	local model = Instance.new("Model")
 	model.Name = id
 	if kind then
-		local name, extras = site.name, { chimney = kind == "messHall" }
+		local name = site.name
+		local extras = { chimney = kind == "messHall", lodge = if kind == "lodge" then Scale.lodgeShell(beds) else nil }
 		local level = if kind == "lodge" and beds then table.find(Economy.DEFAULT.lodgeBeds, beds) else nil
 		if level then
 			name = `{site.name}: level {level}, {beds} beds`
-			extras.chimney = level >= CHIMNEY_LEVEL
 		end
 		local furniture = Furniture.forSite(id, beds)
 		building(model, name, Scale.BUILDINGS[kind], site.x, site.z, site.yaw or 0, furniture, extras)
