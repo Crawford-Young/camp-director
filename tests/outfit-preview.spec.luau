@@ -328,6 +328,56 @@ describe("the outfits page", function()
 	end)
 end)
 
+describe("the ordinary shop page", function()
+	local function messHall(at: any): any
+		for _, child in at.shop():GetChildren() do
+			if child:IsA("TextButton") and string.find(child.Text, "Mess Hall", 1, true) then
+				return child
+			end
+		end
+		return nil
+	end
+
+	it("ignores its buy buttons for a moment after it is turned to, so a double tap on Back buys nothing", function()
+		local at = open()
+		at.toggle() -- a quarter of a second ago
+		at.tap(messHall(at))
+		expect(#at.world.sent).toBe(0)
+		at.run(1)
+		at.tap(at.shop():FindFirstChild("Wardrobe"))
+		at.tap(at.back())
+		at.tap(messHall(at))
+		expect(#at.world.sent).toBe(0)
+		at.run(1)
+		at.tap(messHall(at))
+		expect(#at.world.sent).toBe(1)
+	end)
+
+	it("stays where it was scrolled to, past the outfits and a closed shop", function()
+		local at = open()
+		at.toggle()
+		local function scroll(): number
+			return at.shop().CanvasPosition.Y
+		end
+		at.shop().CanvasPosition = lune.Vector2.new(0, 120)
+		at.tap(at.shop():FindFirstChild("Wardrobe"))
+		expect(scroll()).toBe(0)
+		at.tap(at.back())
+		expect(scroll()).toBe(120)
+		at.toggle()
+		at.toggle()
+		expect(scroll()).toBe(120)
+		at.tap(at.shop():FindFirstChild("Wardrobe"))
+		at.toggle() -- closed on the outfits page
+		at.toggle()
+		expect(scroll()).toBe(120)
+		at.tap(at.shop():FindFirstChild("Wardrobe"))
+		at.player:SetAttribute("Role", "Staff")
+		at.run(FRAME)
+		expect(scroll()).toBe(120)
+	end)
+end)
+
 describe("staff's shop", function()
 	it("has no outfits to open", function()
 		local at = open(568, 262, true)

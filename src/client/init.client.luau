@@ -509,10 +509,12 @@ end
 local shopPage: "camp" | "outfits" = "camp"
 -- The outfit tapped; the worn one shows until then.
 local picked: string? = nil
--- The outfit buttons do nothing just after the page opens: a double tap on the button that opens it lands on them.
+-- A page's buy buttons do nothing just after it is turned to: a double tap on the button that turned to it lands on them.
 local OPENING = 0.4
 local armed = false
 local openings = 0
+-- Where the ordinary page was scrolled to, kept while the shop is closed or on the outfits.
+local campScroll = Vector2.new()
 -- The camp's cash on the outfits page, which covers the HUD's own on a small screen.
 local pageCash: TextLabel? = nil
 
@@ -781,7 +783,11 @@ local function rebuildShop()
 		return order
 	end
 	local function add(label: string, color: Color3, onClick: () -> ()): TextButton
-		return button(shopRows, label, color, nextOrder(), onClick)
+		return button(shopRows, label, color, nextOrder(), function()
+			if armed then
+				onClick()
+			end
+		end)
 	end
 	local function note(line: string)
 		local label = text(shopRows, 0, 15, nextOrder())
@@ -790,8 +796,11 @@ local function rebuildShop()
 		label.Text = line
 	end
 
-	if not isDirector() then
+	if not isDirector() and shopPage == "outfits" then
 		shopPage = "camp" -- the outfits are the director's alone
+		task.defer(function()
+			shopRows.CanvasPosition = campScroll -- once its rows are back
+		end)
 	end
 	placeShop()
 	if shopPage == "outfits" then
@@ -828,7 +837,7 @@ local function rebuildShop()
 		addCampRows(add)
 		addSeasonRow(add)
 		addOwnRows(add)
-		add("Counselor outfits", INK, function()
+		button(shopRows, "Counselor outfits", INK, nextOrder(), function()
 			turnTo("outfits")
 		end).Name = "Wardrobe"
 		return
@@ -843,19 +852,24 @@ local function rebuildShop()
 	addOwnRows(add)
 end
 
--- Shows `page` of the open shop from its top, facing the worn outfit's front.
+-- Shows `page` of the open shop, the outfits from their top and facing the worn outfit's front.
 function turnTo(page: "camp" | "outfits")
+	if shopPage == "camp" then
+		campScroll = shopRows.CanvasPosition
+	end
 	shopPage = page
 	picked = nil
 	angle = 0
-	shopRows.CanvasPosition = Vector2.new()
 	armed = false
 	openings += 1
 	local opening = openings
 	task.delay(OPENING, function()
-		armed = opening == openings
+		if opening == openings then
+			armed = true
+		end
 	end)
 	rebuildShop()
+	shopRows.CanvasPosition = if page == "camp" then campScroll else Vector2.new()
 end
 
 shopToggle.Activated:Connect(function()
