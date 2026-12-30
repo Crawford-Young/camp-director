@@ -144,6 +144,15 @@ describe("TestChecks", function()
 		expect(TestChecks.profile(save, "unwatched").counselors).toBe(0)
 	end)
 
+	it("starts the shopping camp with only the default outfit, so there is one to buy", function()
+		local dressed = TestChecks.copy(save)
+		dressed.outfits, dressed.outfit = { "lifeguard", "trailGuide" }, "trailGuide"
+		local camp = TestChecks.profile(dressed, "shopping")
+		expect(camp.outfits).toEqual({})
+		expect(camp.outfit).toBe("classicGreen")
+		expect(dressed.outfit).toBe("trailGuide")
+	end)
+
 	it("leaves the car camp a lodge to buy and one to upgrade", function()
 		local cars = TestChecks.profile(save, "cars")
 		expect(#cars.cabinLevels < Seasons.maxCabins(cars.rebirths)).toBe(true)
@@ -281,6 +290,24 @@ describe("the test panel in Studio", function()
 		expect(string.find(shown(world, "Activities"), "waterBlob", 1, true) ~= nil).toBe(true)
 	end)
 
+	it("sets up a camp with cash and opens the shop at the outfits", function()
+		world.client(ann, 568, 262)
+		run(world, 2)
+		local hud = ann.PlayerGui.CampHud
+		for _, found in hud.TestPanel:GetDescendants() do
+			if found:IsA("TextButton") and found.Text == "Try the outfits shop" then
+				world.tap(found)
+			end
+		end
+		run(world, 3)
+		expect(hud.Shop.Visible).toBe(true)
+		expect(hud.OutfitCard.Visible).toBe(true)
+		expect(shown(world, "Cash") >= 1e8).toBe(true)
+		expect(shown(world, "Rebirths")).toBe(0)
+		expect(shown(world, "Counselors") > 0).toBe(true)
+		expect(ann:GetAttribute("Saving")).toBe(false)
+	end)
+
 	it("runs every button without a script error, one after another", function()
 		for _, button in buttons do
 			press(button.id)
@@ -363,6 +390,8 @@ describe("the test panel on a live server", function()
 		local world, ann = open(true)
 		local remote = world.ReplicatedStorage.Remotes.TestPanel
 		local clock = world.module("DayClock")
+		world.client(ann, 568, 262) -- hers, to see that nothing is sent to it
+		world.step(1 / 64)
 		world.studio = false
 		local at, profile = ann.Character.PrimaryPart.CFrame, world.module("DataService").get(ann).profile
 		for _, button in buttons do
@@ -384,6 +413,7 @@ describe("the test panel on a live server", function()
 				error(`{button.id} did something`)
 			end
 		end
+		expect(ann.PlayerGui.CampHud.Shop.Visible).toBe(false)
 	end)
 
 	it("refuses the server's own hooks too, whoever calls them", function()

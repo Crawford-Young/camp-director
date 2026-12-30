@@ -3,10 +3,11 @@
 -- on a clock the test moves. Instances, datatypes and enums are Lune's own (@lune/roblox), so a misspelt property, a
 -- wrong type or a class that doesn't exist still errors. Added here: what only the engine does, that is signals, the
 -- task scheduler, players and characters, remotes, prompts, DataStores and passes. Not here: physics, pathfinding,
--- rendering, replication, the client. `drawing` (below) keeps what tools/look draws the camp from. A method, signal or
--- property that neither Lune nor CLASS below has for that class errors, so a gap can't pass unseen, but the arguments
--- of the methods that do nothing here (terrain, Emit) aren't checked. Not --!strict, unlike the rest of tests/: no
--- type describes a stand-in that takes any property.
+-- rendering, replication. `world.client` runs src/client for one player in the same world, so it sees at once what the
+-- server sets; nothing is laid out or drawn, so its pieces have only the places and sizes it gives them. `drawing`
+-- (below) keeps what tools/look draws the camp from. A method, signal or property that neither Lune nor CLASS below has
+-- for that class errors, so a gap can't pass unseen, but the arguments of the methods that do nothing here (terrain,
+-- Emit) aren't checked. Not --!strict, unlike the rest of tests/: no type describes a stand-in that takes any property.
 
 local fs = require("@lune/fs")
 local luau = require("@lune/luau")
@@ -14,6 +15,7 @@ local lune = require("@lune/roblox")
 
 local SERVER = "src/server"
 local SHARED = "src/shared"
+local CLIENT = "src/client"
 
 export type World = any
 
@@ -34,6 +36,14 @@ for _, file in fs.readDir(SERVER) do
 	end
 end
 
+local clientSources: { [string]: string } = {}
+for _, file in fs.readDir(CLIENT) do
+	local name = string.match(file, "^([%w%.]+)%.luau$")
+	if name then
+		clientSources[name] = fs.readFile(`{CLIENT}/{file}`)
+	end
+end
+
 local Roblox = {}
 
 local REAL = newproxy() -- the key of a stand-in instance's Lune instance
@@ -41,21 +51,30 @@ local REAL = newproxy() -- the key of a stand-in instance's Lune instance
 -- What the stand-ins add to Lune's instances, by the class that has it in Roblox: signals, properties Lune doesn't have
 -- or only reads from a file, and methods.
 local SIGNALS = {
+	Activated = "GuiButton",
 	CharacterAdded = "Player",
 	ChildAdded = "Instance",
 	Destroying = "Instance",
 	Died = "Humanoid",
+	DescendantAdded = "Instance",
 	Heartbeat = "RunService",
+	MouseEnter = "GuiObject",
+	OnClientEvent = "RemoteEvent",
 	OnServerEvent = "RemoteEvent",
 	PlayerAdded = "Players",
 	PlayerRemoving = "Players",
 	PromptGamePassPurchaseFinished = "MarketplaceService",
+	RenderStepped = "RunService",
 	Triggered = "ProximityPrompt",
 }
 local EXTRA = {
+	AbsoluteSize = "GuiBase2d",
 	AssemblyLinearVelocity = "BasePart",
+	CurrentCamera = "ViewportFrame",
 	JobId = "DataModel",
+	LocalPlayer = "Players",
 	Occupant = "Seat",
+	PreferredInput = "UserInputService",
 	ProcessReceipt = "MarketplaceService",
 	TextureID = "MeshPart",
 	WorldPivot = "Model",
@@ -72,6 +91,7 @@ local CLASS = {
 	Emit = "ParticleEmitter",
 	FillBlock = "Terrain",
 	FireClient = "RemoteEvent",
+	FireServer = "RemoteEvent",
 	GenerateGUID = "HttpService",
 	GetAttributeChangedSignal = "Instance",
 	GetBoundingBox = "Model",
@@ -80,6 +100,7 @@ local CLASS = {
 	GetPlayerByUserId = "Players",
 	GetPlayers = "Players",
 	GetPivot = "Model",
+	GetProductInfo = "MarketplaceService",
 	GetPropertyChangedSignal = "Instance",
 	GetTagged = "CollectionService",
 	IsStudio = "RunService",
@@ -88,6 +109,8 @@ local CLASS = {
 	LoadAsset = "InsertService",
 	PivotTo = "Model",
 	Play = "Sound",
+	PromptGamePassPurchase = "MarketplaceService",
+	PromptProductPurchase = "MarketplaceService",
 	RequestStreamAroundAsync = "Player",
 	ScaleTo = "Model",
 	SetAttribute = "Instance",
@@ -147,6 +170,11 @@ function Roblox.new(seed: number, store: { [string]: any }?, swaps: { [string]: 
 		-- order ({ writes = {}, fills = {}, colours = {} }), where each welded part sits on its other part
 		-- (welds = {}), and `meshSize`, which gives an asset id's real size or nil for one that fails to load.
 		drawing = nil :: any,
+		-- The player whose client runs (world.client), what it sent the server and what it asked Roblox to sell.
+		localPlayer = nil :: any,
+		screen = nil :: any,
+		sent = {} :: { { any } },
+		prompted = {} :: { number },
 	}
 
 	-- The task scheduler ------------------------------------------------------------------------
@@ -173,6 +201,13 @@ function Roblox.new(seed: number, store: { [string]: any }?, swaps: { [string]: 
 		local thread = asThread(f)
 		table.insert(deferred, { thread = thread, args = table.pack(...) })
 		return thread
+	end
+	function task.delay(seconds: number, f, ...)
+		local args = table.pack(...)
+		return task.spawn(function()
+			task.wait(seconds)
+			f(table.unpack(args, 1, args.n))
+		end)
 	end
 	function task.wait(seconds: number?): number
 		table.insert(sleeping, {
@@ -281,7 +316,9 @@ function Roblox.new(seed: number, store: { [string]: any }?, swaps: { [string]: 
 		elseif SIGNALS[key] and real:IsA(SIGNALS[key]) then
 			return signal(self, key)
 		elseif EXTRA[key] and real:IsA(EXTRA[key]) then
-			return extra[self] and extra[self][key]
+			local set = extra[self] and extra[self][key]
+			-- The engine measures a gui; here every one is the screen's size until world.resize.
+			return if set == nil and key == "AbsoluteSize" then world.screen else set
 		end
 		if key == "Position" and real:IsA("BasePart") then
 			return real.CFrame.Position
@@ -613,6 +650,12 @@ function Roblox.new(seed: number, store: { [string]: any }?, swaps: { [string]: 
 	end
 	function METHODS:Emit() end
 	function METHODS:FireClient(player, text: string, velocity: any)
+		if player == world.localPlayer then
+			fire(self, "OnClientEvent", text, velocity)
+		end
+		if self.Name == "TestPanel" then
+			return
+		end
 		if self.Name == "BlobLaunch" then
 			table.insert(world.launched, { player = player, action = text, velocity = velocity })
 			return
@@ -620,6 +663,40 @@ function Roblox.new(seed: number, store: { [string]: any }?, swaps: { [string]: 
 		assert(self.Name == "Notify", `nothing listens to {self} here`)
 		world.told[player] = world.told[player] or {}
 		table.insert(world.told[player], text)
+	end
+
+	function METHODS:FireServer(...)
+		table.insert(world.sent, { self.Name, ... })
+		fire(self, "OnServerEvent", world.localPlayer, ...)
+	end
+	function METHODS:PromptGamePassPurchase(_, passId: number)
+		table.insert(world.prompted, passId)
+	end
+	function METHODS:PromptProductPurchase(_, productId: number)
+		table.insert(world.prompted, productId)
+	end
+	function METHODS:GetProductInfo()
+		return { PriceInRobux = 99 }
+	end
+
+	-- How many handlers listen to `owner`'s signal `name`.
+	function world.listening(owner: any, name: string): number
+		local found = signals[owner] and signals[owner][name]
+		return if found then #found.handlers else 0
+	end
+	-- A tap or click on a button, and a mouse moving on to a gui.
+	function world.tap(button: any)
+		fire(button, "Activated")
+	end
+	function world.hover(gui: any)
+		fire(gui, "MouseEnter")
+	end
+	function world.resize(width: number, height: number)
+		local screen = lune.Vector2.new(width, height)
+		for _, gui in world.localPlayer.PlayerGui:GetChildren() do
+			gui.AbsoluteSize = screen
+		end
+		world.screen = screen
 	end
 
 	-- A player joins and their character spawns.
@@ -670,11 +747,15 @@ function Roblox.new(seed: number, store: { [string]: any }?, swaps: { [string]: 
 	local environment
 
 	local function run(script: any): any
-		local name = if script.Name == "Server" then "init.server" else script.Name
+		local client = script.ClassName == "LocalScript" or script.Parent.ClassName == "LocalScript"
+		local name = if script.Name == "Server"
+			then "init.server"
+			elseif script.ClassName == "LocalScript" then "init.client"
+			else script.Name
 		local globals = table.clone(environment)
 		globals.script = script
-		return luau.load(sources[name], {
-			debugName = `{SERVER}/{name}.luau`,
+		return luau.load((if client then clientSources else sources)[name], {
+			debugName = `{if client then CLIENT else SERVER}/{name}.luau`,
 			environment = globals,
 			codegenEnabled = true,
 		})()
@@ -752,9 +833,32 @@ function Roblox.new(seed: number, store: { [string]: any }?, swaps: { [string]: 
 		runDeferred()
 	end
 
+	-- Runs src/client as `player`'s, on a `width` by `height` screen under the top bar, played by touch. BlobClient,
+	-- which only flies the player off the water blob, is left out.
+	function world.client(player: any, width: number, height: number)
+		assert(not world.localPlayer, "one client a world")
+		world.localPlayer = player
+		world.screen = lune.Vector2.new(width, height)
+		Players.LocalPlayer = player
+		create("Folder", "PlayerGui", player)
+		game:GetService("UserInputService").PreferredInput = lune.Enum.PreferredInput.Touch
+		local script = create("LocalScript", "Client")
+		for name in clientSources do
+			if name ~= "init.client" then
+				local module = create("ModuleScript", name, script)
+				if name == "BlobClient" then
+					loaded[module] = { start = function() end }
+				end
+			end
+		end
+		task.spawn(run, script)
+		runDeferred()
+	end
+
 	-- Moves the clock `dt` seconds on: one frame.
 	function world.step(dt: number)
 		world.now += dt
+		fire(RunService, "RenderStepped", dt)
 		fire(RunService, "Heartbeat", dt)
 		local due = {}
 		for i = #sleeping, 1, -1 do

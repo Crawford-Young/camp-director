@@ -25,6 +25,15 @@ local SOUND_WIDTH, SOUND_LEAST = 110, 80 -- the least its words fit in
 local PANEL_WIDTH, PANEL_FOLDED = 300, 48 -- folded: high enough for the title alone
 -- With less than this under the camper list, the test panel has more room at the top.
 local PANEL_LEAST = 200
+-- The shop's outfit card: how wide beside the rows, and how tall over them on a screen too narrow for that.
+local CARD_LEAST, CARD_MOST, CARD_TALL = 140, 220, 170
+local CARD_GAP, CARD_PAD = 8, 8
+-- On a screen too low to stack them: the card's width, and the narrowest rows that still read.
+local CARD_NARROW, ROWS_NARROW = 132, 200
+-- The lowest stacked rows worth having: the Back row, one outfit and the panel's padding.
+local ROWS_LEAST = 2 * 38 + 6 + 2 * 10
+-- A card this wide has its words beside the figure.
+local CARD_WIDE = 280
 
 local function rect(x: number, y: number, width: number, height: number): Rect
 	return { x = x, y = y, width = math.max(0, width), height = math.max(0, height) }
@@ -124,6 +133,65 @@ function HudLayout.testPanel(width: number, height: number, open: boolean): Rect
 	end
 	local tall = if open then height - EDGE - SHOP_RISE else PANEL_FOLDED
 	return rect(width - EDGE - ROSTER_WIDTH - JUMP_CLEAR - PANEL_WIDTH, EDGE, PANEL_WIDTH, tall)
+end
+
+-- The shop on its outfits, and the card that shows the picked one, clear of the Shop and jump buttons. The card stands
+-- to the right of the rows, the shop moving left only as far as that needs; on a phone held upright it goes over them.
+function HudLayout.wardrobe(width: number, height: number): { shop: Rect, card: Rect }
+	local jump = HudLayout.jumpButton(width, height)
+	local shop = HudLayout.shop(width, height, false)
+	local right = math.min(width - EDGE, jump.x - JUMP_CLEAR)
+	local room = right - EDGE - SHOP_WIDTH - CARD_GAP
+	if room >= CARD_LEAST then
+		local card = math.min(CARD_MOST, room)
+		local x = math.max(EDGE, math.min(shop.x, right - SHOP_WIDTH - CARD_GAP - card))
+		return {
+			shop = rect(x, shop.y, SHOP_WIDTH, shop.height),
+			card = rect(x + SHOP_WIDTH + CARD_GAP, shop.y, card, shop.height),
+		}
+	end
+	local bottom = height - SHOP_RISE
+	if jump.x < shop.x + SHOP_WIDTH then
+		bottom = math.min(bottom, jump.y - JUMP_CLEAR)
+	end
+	local tall = math.max(0, math.min(SHOP_HEIGHT, bottom - EDGE))
+	local under = CARD_TALL + CARD_GAP
+	local narrow = math.min(SHOP_WIDTH, right - EDGE - CARD_GAP - CARD_NARROW)
+	if tall - under < ROWS_LEAST and narrow >= ROWS_NARROW then
+		return {
+			shop = rect(EDGE, shop.y, narrow, shop.height),
+			card = rect(EDGE + narrow + CARD_GAP, shop.y, CARD_NARROW, shop.height),
+		}
+	end
+	return {
+		card = rect(shop.x, bottom - tall, SHOP_WIDTH, math.min(CARD_TALL, tall)),
+		shop = rect(shop.x, bottom - tall + under, SHOP_WIDTH, tall - under),
+	}
+end
+
+-- Where the outfit card's pieces stand in it: the figure beside the words in a wide card, over them in a tall one.
+function HudLayout.outfitCard(width: number, height: number): { figure: Rect, name: Rect, how: Rect, action: Rect }
+	local inner = width - 2 * CARD_PAD
+	if width >= CARD_WIDE then
+		local figure = rect(CARD_PAD, CARD_PAD, 120, height - 2 * CARD_PAD)
+		local x = figure.x + figure.width + CARD_GAP
+		local words = width - CARD_PAD - x
+		return {
+			figure = figure,
+			name = rect(x, CARD_PAD, words, 40),
+			how = rect(x, CARD_PAD + 44, words, 20),
+			action = rect(x, height - CARD_PAD - 38, words, 38),
+		}
+	end
+	local action = rect(CARD_PAD, height - CARD_PAD - 32, inner, 32)
+	local how = rect(CARD_PAD, action.y - 18, inner, 16)
+	local name = rect(CARD_PAD, how.y - 34, inner, 32)
+	return {
+		figure = rect(CARD_PAD, CARD_PAD, inner, name.y - 4 - CARD_PAD),
+		name = name,
+		how = how,
+		action = action,
+	}
 end
 
 -- A long notice wraps and grows down from this height.

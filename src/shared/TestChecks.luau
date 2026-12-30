@@ -3,6 +3,7 @@
 -- the server's TestPanel acts on a button, and only in Studio.
 
 local Economy = require("./Economy")
+local Outfits = require("./Outfits")
 local SaveData = require("./SaveData")
 local Seasons = require("./Seasons")
 local Sites = require("./Sites")
@@ -10,7 +11,7 @@ local Sites = require("./Sites")
 type Profile = SaveData.Profile
 export type Point = { x: number, z: number }
 -- A camp that starts over for a check: on a copy of the director's save, its beds filled at once.
-export type Camp = "full" | "unwatched" | "watched" | "cars" | "new"
+export type Camp = "full" | "unwatched" | "watched" | "cars" | "new" | "shopping"
 export type Go = {
 	kind: "go",
 	x: number,
@@ -24,6 +25,7 @@ export type Action =
 	| { kind: "time", block: string? } -- on to the start of this block of the day, or to the next bell
 	| { kind: "fight" }
 	| { kind: "stray" }
+	| { kind: "shop", camp: Camp } -- start that camp, then open the player's shop at the outfits
 	| Go
 export type Button = { id: string, label: string, action: Action }
 export type Check = { title: string, judge: string, buttons: { Button } }
@@ -123,6 +125,14 @@ TestChecks.LIST = {
 			go("slide", "Go to the waterslide", -92, -154, { x = -124, z = -129 }, "waterslide", 17.5),
 		},
 	},
+	{
+		title = "Outfits before you buy",
+		judge = "Tap each outfit. Is the turning counselor in view with the row on your screen, the right colours, and "
+			.. "neither too fast nor too slow? Buy one: do your counselors wear it?",
+		buttons = {
+			{ id = "outfits", label = "Try the outfits shop", action = { kind = "shop", camp = "shopping" } },
+		},
+	},
 } :: { Check }
 
 local byId: { [string]: Button } = {}
@@ -177,6 +187,7 @@ local SMALL: { [string]: { season: number, cabins: number, watched: boolean } } 
 	unwatched = { season = 3, cabins = 3, watched = false },
 	watched = { season = 3, cabins = 3, watched = true },
 	cars = { season = 3, cabins = 2, watched = true }, -- lodges 3 and 4 for sale, 1 and 2 ready to upgrade
+	shopping = { season = 1, cabins = 1, watched = true }, -- cash for either outfit, the season one still to earn
 }
 
 -- The profile a check's camp runs on, made from a copy of the director's.
@@ -187,6 +198,9 @@ function TestChecks.profile(profile: Profile, which: Camp): Profile
 	end
 	local copy = TestChecks.copy(profile)
 	SaveData.applyRebirth(copy, config.startingCabins, config.startingCash)
+	if which == "shopping" then
+		copy.outfits, copy.outfit = {}, Outfits.DEFAULT -- so there is always one to buy
+	end
 	local small = SMALL[which]
 	copy.rebirths = if small then small.season - 1 else 0
 	if small then
