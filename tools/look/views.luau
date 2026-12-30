@@ -132,4 +132,30 @@ function Views.all(): { View }
 	}
 end
 
+-- Where the scenes that show a lodge at each level (Scene.lodgeRow) stand lodge 1 to lodge 4: in a row on flat ground,
+-- their doors to +Z.
+Views.ROW = table.freeze({
+	{ x = -171, y = 18.5, z = 118 },
+	{ x = -127, y = 18.5, z = 118 },
+	{ x = -83, y = 18.5, z = 118 },
+	{ x = -39, y = 18.5, z = 118 },
+})
+
+-- The row from about 150 studs, head on and from one side, and each lodge from nearer.
+function Views.lodges(): { View }
+	local out: { View } = {
+		{ name = "levels", title = "Lodge levels 1 to 4", from = { -105, 42, 258 }, to = { -105, 36, 118 } },
+		{ name = "levels-angle", title = "The levels from one side", from = { -210, 62, 230 }, to = { -80, 30, 118 } },
+	}
+	for level, spot in Views.ROW do
+		table.insert(out, {
+			name = `level-{level}`,
+			title = `Lodge level {level}`,
+			from = { spot.x - 34, spot.y + 24, spot.z + 64 },
+			to = { spot.x, spot.y + 15, spot.z },
+		})
+	end
+	return out
+end
+
 return Views

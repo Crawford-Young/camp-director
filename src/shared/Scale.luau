@@ -126,7 +126,7 @@ local function lantern(x: number, y: number, out: number)
 end
 
 -- On the wall either side of the door.
-local BY_DOOR = { lantern(-6, 7.5, 0.4), lantern(6, 7.5, 0.4) }
+local BY_DOOR = { lantern(-6, 7.5, 0.5), lantern(6, 7.5, 0.5) }
 
 Scale.LODGE_LEVELS = table.freeze({
 	{
@@ -167,7 +167,7 @@ Scale.LODGE_LEVELS = table.freeze({
 		front = { { -14.5, -9.5, 9.5, 14.5 }, { -14.5, -9.5, 9.5, 14.5 } },
 		chimneys = { 15 },
 		gable = { width = 12, rise = 7 },
-		lanterns = { BY_DOOR[1], BY_DOOR[2], lantern(-17.25, 7.5, 0.4), lantern(17.25, 7.5, 0.4) },
+		lanterns = { BY_DOOR[1], BY_DOOR[2], lantern(-17.25, 7.5, 0.5), lantern(17.25, 7.5, 0.5) },
 	},
 	{
 		beds = 16,
@@ -182,7 +182,7 @@ Scale.LODGE_LEVELS = table.freeze({
 		chimneys = { -15, 15 },
 		gable = { width = 18, rise = 13 },
 		-- by the door, on the balcony's end posts and high in the gable
-		lanterns = { BY_DOOR[1], BY_DOOR[2], lantern(-17.1, 14.5, 4.5), lantern(17.1, 14.5, 4.5), lantern(0, 31, 0.4) },
+		lanterns = { BY_DOOR[1], BY_DOOR[2], lantern(-17, 14.5, 4.5), lantern(17, 14.5, 4.5), lantern(0, 31, 0.5) },
 	},
 }) :: { LodgeLevel }
 

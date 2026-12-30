@@ -408,6 +408,26 @@ describe("a lodge at each of its levels on each of its four sites", function()
 			end
 		end)
 
+		it(`paints every piece of level {level}'s front wall as its back wall`, function()
+			local id = LODGES[1].id
+			local wood = {}
+			local checked = 0
+			for _, p in camp.parts do
+				local name = string.match(p.path, "[^/]+$")
+				if string.find(p.path, `Sites/{id}/`, 1, true) then
+					wood = if name == "WallBack" then p.color else wood
+				end
+			end
+			for _, p in camp.parts do
+				local name = string.match(p.path, "[^/]+$")
+				if string.find(p.path, `Sites/{id}/`, 1, true) and string.sub(name, 1, 6) == "Lintel" then
+					checked += 1
+					expect(p.color).toEqual(wood)
+				end
+			end
+			expect(checked > 0).toBe(true)
+		end)
+
 		it(`keeps level {level}'s doorway, upgrade pad, trails and props clear`, function()
 			for _, site in LODGES do
 				local b = built[site.id]

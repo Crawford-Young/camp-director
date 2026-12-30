@@ -497,8 +497,8 @@ function Greybox.lodge(level: Scale.LodgeLevel, furniture: { Furniture.Piece }):
 	local half = depth / 2 + Scale.WALL
 	local face = -half
 	for i, x in level.chimneys do
-		local high = ridge + CHIMNEY_OVER - 1
-		table.insert(solids, solid(`Chimney{i}`, x, (top + high) / 2, half * 0.4, 3, high - top, 3))
+		local high = ridge + CHIMNEY_OVER + 1
+		table.insert(solids, solid(`Chimney{i}`, x, (top + high) / 2, half / 4, CHIMNEY, high - top, CHIMNEY))
 	end
 	local gable = level.gable
 	if gable then
@@ -526,7 +526,7 @@ function Greybox.lodge(level: Scale.LodgeLevel, furniture: { Furniture.Piece }):
 	end
 	local lanterns = {}
 	for i, l in level.lanterns do
-		table.insert(solids, solid(`Lantern{i}`, l.x, l.y, face - l.out, 0.8, 1.2, 0.8))
+		table.insert(solids, solid(`Lantern{i}`, l.x, l.y, face - l.out, 1, 1.5, 1))
 		table.insert(lanterns, { x = l.x, y = l.y, z = face - l.out })
 	end
 	return { z = z, boxes = boxes, solids = solids, ridge = ridge, lamps = lamps, lanterns = lanterns }

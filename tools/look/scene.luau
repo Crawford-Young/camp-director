@@ -4,8 +4,10 @@
 -- in `leftOut`. Not --!strict: the stand-ins take any property.
 
 local CampDay = require("../../src/shared/CampDay")
+local Economy = require("../../src/shared/Economy")
 local Heightmap = require("../../src/shared/Heightmap")
 local Roblox = require("../../tests/roblox")
+local Sites = require("../../src/shared/Sites")
 local Terrain = require("./terrain")
 local Views = require("./views")
 local WorldArt = require("../../src/shared/WorldArt")
@@ -18,6 +20,29 @@ local SETTLE = 120 -- seconds the camp runs with its director in it: meshes stan
 
 -- `act` is what the director does before the camp is read.
 export type Options = { season: number, hour: number, full: boolean, act: ((any, any) -> ())? }
+
+-- Lodge 1 to lodge 4 rebuilt at levels 1 to 4, as a purchase rebuilds them, and stood in a row on the flat ground at
+-- Views.ROW to see the levels side by side.
+function Scene.lodgeRow(world: any)
+	local sites = {}
+	for _, site in Sites.all() do
+		sites[site.id] = site
+	end
+	for level, beds in Economy.DEFAULT.lodgeBeds do
+		local id = `lodge_{level}`
+		local old = assert(world.workspace:FindFirstChild(id, true), `no {id} built`)
+		local folder = old.Parent
+		old:Destroy()
+		local model = world.module("CampBuilder").site(id, folder, beds)
+		local spot, site = Views.ROW[level], sites[id]
+		local by = lune.Vector3.new(spot.x - site.x, spot.y - site.y, spot.z - site.z)
+		for _, part in model:GetDescendants() do
+			if part:IsA("BasePart") then
+				part.CFrame += by
+			end
+		end
+	end
+end
 
 -- The published assets whose size is known, and which meshes are trees and rocks.
 local SIZES, STANDS = {}, {}

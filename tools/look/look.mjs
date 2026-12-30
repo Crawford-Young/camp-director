@@ -19,6 +19,8 @@ const SCENES = [
 	{ name: "season3", title: "Season 3, 14:00", season: 3, hour: 14, full: false },
 	{ name: "full-day", title: "Full camp, noon", season: 3, hour: 12, full: true },
 	{ name: "full-night", title: "Full camp, 21:30", season: 3, hour: 21.5, full: true },
+	{ name: "lodges-day", title: "Lodge levels, noon", season: 5, hour: 12, full: true, lodges: true },
+	{ name: "lodges-night", title: "Lodge levels, 21:30", season: 5, hour: 21.5, full: true, lodges: true },
 ];
 
 function fail(message) {
@@ -57,6 +59,7 @@ function exported(scene) {
 	const read = () => ({ ...scene, ...JSON.parse(readFileSync(file, "utf8")) });
 	if (existsSync(file) && statSync(file).mtimeMs > changed([...from, ...readers])) return Promise.resolve(read());
 	const args = ["run", "tools/look/export", String(scene.season), String(scene.hour), String(scene.full), file];
+	if (scene.lodges) args.push("lodges");
 	return new Promise((done, broke) => {
 		spawn("lune", args, { cwd: ROOT, stdio: "inherit" })
 			.on("error", broke)

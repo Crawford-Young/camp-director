@@ -289,7 +289,11 @@ local function paint(name: string): (Color3, Enum.Material)
 		return FLOOR, Enum.Material.WoodPlanks
 	elseif name == "Ceiling" then
 		return CEILING, Enum.Material.WoodPlanks
-	elseif string.sub(name, 1, 4) == "Wall" or name == "Lintel" or string.sub(name, 1, 5) == "Gable" then
+	elseif
+		string.sub(name, 1, 4) == "Wall"
+		or string.sub(name, 1, 6) == "Lintel"
+		or string.sub(name, 1, 5) == "Gable"
+	then
 		return WALL, Enum.Material.Wood
 	elseif string.find(name, "Roof", 1, true) then
 		return ROOF, Enum.Material.RoofShingles
