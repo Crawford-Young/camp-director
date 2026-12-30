@@ -85,21 +85,21 @@ describe("tools/look's row of outfits", function()
 		end
 	end)
 
-	it("has a lamp like the camp's before each half of the row, at half strength so it tints less", function()
-		local lamp = shown.lights[1]
-		for _, l in shown.lights do
-			lamp = if l.brightness > lamp.brightness then l else lamp
-		end
-		local added = { shown.lights[#shown.lights - 1], shown.lights[#shown.lights] }
-		expect(#shown.lights).toBe(lights + 2)
-		for i, l in added do
-			expect(l.brightness).toBeCloseTo(lamp.brightness / 2, 1e-6)
-			for _, field in { "kind", "range", "enabled" } do
-				expect(l[field]).toBe(lamp[field])
-			end
-			expect(l.color).toEqual(lamp.color)
-			expect((l.at[1] - Views.OUTFITS.x) * (if i == 1 then -1 else 1) > 0).toBe(true)
-			expect(l.at[3] > Views.OUTFITS.z).toBe(true)
+	it("adds no lamp by day", function()
+		expect(#shown.lights).toBe(lights)
+	end)
+
+	it("has a white lamp before each half of the row at night, so the shirts keep their colours", function()
+		local night = Scene.capture({ season = 3, hour = 21.5, full = true })
+		local camp = #night.lights
+		Scene.outfitRow(night)
+		expect(#night.lights).toBe(camp + 2)
+		for i, side in { -1, 1 } do
+			local lamp = night.lights[camp + i]
+			expect(lamp.color).toEqual({ 255, 255, 255 })
+			expect(lamp.enabled).toBe(true)
+			expect((lamp.at[1] - Views.OUTFITS.x) * side > 0).toBe(true)
+			expect(lamp.at[3] > Views.OUTFITS.z).toBe(true)
 		end
 	end)
 

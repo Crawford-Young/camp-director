@@ -557,7 +557,7 @@ function show(id) {
 	$("viewpoint").replaceChildren(...now.s.views.map((v) => new Option(v.title, v.name)));
 	$("left").textContent = now.s.leftOut.map((l) => `${l.what} (${l.count})`).join("; ");
 	// On a sideways phone the open panel would cover the end of the outfit row.
-	if (now.s.outfits && innerHeight < 500) $("panel").open = false;
+	if (now.s.outfits && innerHeight < 500 && matchMedia("(pointer: coarse)").matches) $("panel").open = false;
 }
 function look(from, to, title) {
 	camera.position.set(...from);
