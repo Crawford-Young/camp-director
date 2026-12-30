@@ -16,6 +16,7 @@ local Seasons = require("../src/shared/Seasons")
 local Sites = require("../src/shared/Sites")
 local TestChecks = require("../src/shared/TestChecks")
 local Treads = require("../src/shared/Treads")
+local Views = require("../tools/look/views")
 local Waterfront = require("../src/shared/Waterfront")
 
 local describe, it, expect = Harness.describe, Harness.it, Harness.expect
@@ -23,6 +24,7 @@ local config = Economy.DEFAULT
 
 local FRAME = 1 / 4
 local ANN = 11
+local LODGES = { "lodge1", "lodge2", "lodge3", "lodge4" }
 
 local buttons = {}
 for _, check in TestChecks.LIST do
@@ -122,7 +124,7 @@ describe("TestChecks", function()
 
 	it("makes each camp on a copy, never the save", function()
 		local before = TestChecks.copy(save)
-		for _, which in { "full", "unwatched", "watched", "cars", "new" } do
+		for _, which in { "full", "unwatched", "watched", "cars", "new", table.unpack(LODGES) } do
 			local camp = TestChecks.profile(save, which)
 			camp.cabinLevels[1] = 99
 			table.insert(camp.activities, "x")
@@ -148,6 +150,20 @@ describe("TestChecks", function()
 		local cars = TestChecks.profile(save, "cars")
 		expect(#cars.cabinLevels < Seasons.maxCabins(cars.rebirths)).toBe(true)
 		expect(cars.cabinLevels[1] < cars.rebirths + 1).toBe(true)
+	end)
+
+	-- A level opens in the season of its number, so level 4 can't be judged in an earlier one.
+	it("has Lodge 1 alone at each level, in the season that opens it", function()
+		expect(Seasons.CABIN_SLOTS[1]).toBe("lodge_1")
+		for level, which in LODGES do
+			local camp = TestChecks.profile(save, which)
+			expect(#camp.cabinLevels).toBe(1)
+			expect(camp.cabinLevels[1]).toBe(level)
+			expect(Seasons.season(camp.rebirths)).toBe(level)
+			expect(camp.counselors * config.counselorSupervises >= config.lodgeBeds[level]).toBe(true)
+			-- A built activity would stand between the player and the lodge: the arts pavilion is right in front of it.
+			expect(#camp.activities).toBe(0)
+		end
 	end)
 end)
 
@@ -279,6 +295,70 @@ describe("the test panel in Studio", function()
 		press("blob")
 		run(world, 5)
 		expect(string.find(shown(world, "Activities"), "waterBlob", 1, true) ~= nil).toBe(true)
+	end)
+
+	it("stands the player before all of Lodge 1 at each level", function()
+		local top = 0
+		for level, which in LODGES do
+			local button = TestChecks.button(which) :: any
+			expect(button.label).toBe(`Lodge level {level}`)
+			press(which)
+			run(world, 2)
+			expect(shown(world, "Capacity")).toBe(config.lodgeBeds[level])
+			local to = button.action.stand
+			local at = ann.Character.PrimaryPart.Position
+			expect(math.abs(at.X - to.x) + math.abs(at.Z - to.z) < 0.01).toBe(true)
+
+			local lodge = world.workspace.Camp.Sites.lodge_1
+			local high, front, left, right = 0, -math.huge, math.huge, -math.huge
+			for _, part in lodge:GetDescendants() do
+				if part:IsA("BasePart") then
+					high = math.max(high, part.Position.Y + part.Size.Y / 2)
+					front = math.max(front, part.Position.Z)
+					left, right = math.min(left, part.Position.X), math.max(right, part.Position.X)
+				end
+			end
+			expect(high > top + 3).toBe(true)
+			top = high
+			-- Far enough back for the camera to take it in, square enough to it to see the front.
+			local site = Sites.CABINS[1]
+			expect(at.Z - front > 45).toBe(true)
+			expect(at.X > left and at.X < right).toBe(true)
+			expect(to.look.x == site.x and to.look.z == site.z).toBe(true)
+
+			-- Nothing but a lamp post between their eyes and the front, from the door step to over the eaves.
+			local others = {}
+			for _, part in world.workspace:GetDescendants() do
+				local path = part:GetFullName()
+				if
+					part:IsA("BasePart")
+					and part.ClassName ~= "Terrain"
+					and part.Transparency < 0.5
+					and not part:IsDescendantOf(lodge)
+					and not part:IsDescendantOf(ann.Character)
+					and not string.find(path, "LampPost", 1, true)
+				then
+					table.insert(others, {
+						path = path,
+						size = { part.Size.X, part.Size.Y, part.Size.Z },
+						cframe = { part.CFrame:GetComponents() },
+						transparency = part.Transparency,
+					})
+				end
+			end
+			local eye = { at.X, at.Y + 1.5, at.Z }
+			local floor = world.module("CampBuilder").ground(site).Y
+			for _, x in { left + 1, site.x, right - 1 } do
+				for _, y in { floor + 3, floor + (high - floor) / 2, high - 6 } do
+					for _, other in others do
+						local seen = { name = "", title = "", head = { x, y, front }, from = eye, to = eye }
+						if Views.clear(seen, { other }).from ~= eye then
+							error(`{which}: {other.path} is in the way`)
+						end
+					end
+				end
+			end
+		end
 	end)
 
 	it("runs every button without a script error, one after another", function()
