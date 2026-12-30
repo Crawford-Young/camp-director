@@ -808,6 +808,7 @@ describe("A lodge's spots at each of its levels", function()
 					local top = all[i]
 					expect({ bunk.x, bunk.y, bunk.z }).toEqual({ top.x, top.y, top.z })
 					expect(bunk.head).toEqual(top.head)
+					expect(bunk.stand == top.stand).toBe(true) -- kept through an upgrade
 					expect(table.find(stands, bunk.stand) ~= nil).toBe(true)
 					expect(taken[bunk.stand]).toBe(nil)
 					taken[bunk.stand] = true
