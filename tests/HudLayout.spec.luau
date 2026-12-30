@@ -22,8 +22,8 @@ local function pieces(width: number, height: number, touch: boolean): { [string]
 	return {
 		column = HudLayout.column(width, height),
 		roster = HudLayout.roster(width, height, touch, MANY),
-		shop = HudLayout.shop(width, height),
-		shopToggle = HudLayout.shopToggle(width, height),
+		shop = HudLayout.shop(width, height, touch),
+		shopToggle = HudLayout.shopToggle(width, height, touch),
 		sound = HudLayout.sound(width, height, touch),
 		toast = HudLayout.toast(width, height),
 	}
@@ -61,7 +61,7 @@ describe("HudLayout on touch devices", function()
 			end)
 		end
 		it(`keeps the open shop on screen on {device.name}`, function()
-			local shop = HudLayout.shop(width, height)
+			local shop = HudLayout.shop(width, height, true)
 			expect(shop.y >= 0).toBe(true)
 			expect(shop.y + shop.height <= height).toBe(true)
 		end)
@@ -80,7 +80,7 @@ describe("HudLayout on touch devices", function()
 		expect(HudLayout.roster(1180, 762, true, MANY).height).toBe(300)
 	end)
 	it("shortens the shop to what a small phone has over its button", function()
-		expect(HudLayout.shop(667, 317)).toEqual({ x = 183, y = 12, width = 300, height = 241 })
+		expect(HudLayout.shop(667, 317, true)).toEqual({ x = 183, y = 12, width = 300, height = 241 })
 	end)
 end)
 
@@ -118,7 +118,7 @@ describe("HudLayout.testPanel", function()
 				expect(covers(panel, HudLayout.roster(width, height, true, MANY))).toBe(false)
 				if not HudLayout.testPanelFits(height) then
 					expect(covers(panel, HudLayout.jumpButton(width, height))).toBe(false)
-					expect(covers(panel, HudLayout.shopToggle(width, height))).toBe(false)
+					expect(covers(panel, HudLayout.shopToggle(width, height, true))).toBe(false)
 				end
 				expect(panel.x >= 0 and panel.y >= 0).toBe(true)
 			end
@@ -151,5 +151,66 @@ describe("HudLayout on a desktop", function()
 		for _, rect in pieces(0, 0, true) do
 			expect(rect.width >= 0 and rect.height >= 0).toBe(true)
 		end
+	end)
+end)
+
+-- Phones both ways up, with Roblox's top bar off the height and without.
+local PHONES = {
+	{ 320, 568 },
+	{ 360, 640 },
+	{ 390, 844 },
+	{ 430, 932 },
+	{ 480, 320 },
+	{ 568, 320 },
+	{ 640, 360 },
+	{ 844, 390 },
+	{ 932, 430 },
+}
+-- The least width the Sound button's words fit in, and the shop's three 38 px rows, their gaps and its padding.
+local SOUND_LEAST, SHOP_LEAST = 80, 3 * 38 + 2 * 6 + 2 * 10
+
+describe("HudLayout on a phone with touch", function()
+	for _, phone in PHONES do
+		for _, bar in { 0, TOP_BAR } do
+			local width, height = phone[1], phone[2] - bar
+			local rects = {
+				shop = HudLayout.shop(width, height, true),
+				shopToggle = HudLayout.shopToggle(width, height, true),
+				sound = HudLayout.sound(width, height, true),
+				jump = HudLayout.jumpButton(width, height),
+			}
+			it(`keeps the shop and buttons apart and on a {width}x{height} screen`, function()
+				for name, a in rects do
+					expect(a.x >= 0 and a.y >= 0).toBe(true)
+					expect(a.x + a.width <= width and a.y + a.height <= height).toBe(true)
+					for other, b in rects do
+						expect(`{name} on {other}: {name ~= other and covers(a, b)}`).toBe(`{name} on {other}: false`)
+					end
+				end
+				expect(rects.sound.width >= SOUND_LEAST).toBe(true)
+				expect(rects.shop.height >= SHOP_LEAST).toBe(true)
+				expect(covers(rects.sound, HudLayout.roster(width, height, true, MANY))).toBe(false)
+			end)
+		end
+	end
+	it("stands Sound above the Shop button, and ends the shop above both, on a phone held upright", function()
+		expect(HudLayout.shopToggle(390, 786, true)).toEqual({ x = 115, y = 730, width = 160, height = 44 })
+		expect(HudLayout.sound(390, 786, true)).toEqual({ x = 140, y = 690, width = 110, height = 32 })
+		expect(HudLayout.shop(390, 786, true)).toEqual({ x = 45, y = 342, width = 300, height = 340 })
+	end)
+	it("moves the Shop button off the jump button on the narrowest phone", function()
+		expect(HudLayout.shopToggle(320, 510, true)).toEqual({ x = 57, y = 454, width = 160, height = 44 })
+		expect(HudLayout.sound(320, 510, true)).toEqual({ x = 82, y = 414, width = 110, height = 32 })
+	end)
+	it("stands Sound right of the left column where a sideways phone has the room", function()
+		local column = HudLayout.column(480, 262)
+		expect(HudLayout.sound(480, 262, true)).toEqual({ x = 270, y = 166, width = 107, height = 32 })
+		expect(covers(column, HudLayout.sound(480, 262, true))).toBe(false)
+		expect(HudLayout.shop(480, 262, true)).toEqual({ x = 90, y = 12, width = 300, height = 146 })
+	end)
+	it("moves nothing without touch", function()
+		expect(HudLayout.shop(390, 786, false)).toEqual({ x = 45, y = 342, width = 300, height = 380 })
+		expect(HudLayout.shopToggle(320, 510, false)).toEqual({ x = 80, y = 454, width = 160, height = 44 })
+		expect(HudLayout.sound(390, 786, false)).toEqual({ x = 283, y = 742, width = 110, height = 32 })
 	end)
 end)
