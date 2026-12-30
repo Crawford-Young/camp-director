@@ -153,3 +153,89 @@ describe("HudLayout on a desktop", function()
 		end
 	end)
 end)
+
+-- The phones held upright too, and the screens above.
+local SHOPPING = {
+	{ name = "the smallest phone upright", width = 320, height = 568 },
+	{ name = "a small phone upright", width = 375, height = 667 },
+	{ name = "a desktop", width = 1920, height = 1080 },
+}
+for _, device in DEVICES do
+	table.insert(SHOPPING, device)
+end
+
+local function inside(rect: HudLayout.Rect, width: number, height: number): boolean
+	return rect.x >= 0 and rect.y >= 0 and rect.x + rect.width <= width and rect.y + rect.height <= height
+end
+
+-- A shop row is 38 px high with 6 between rows, and the panel pads 10 all round: the Back row and two outfits.
+local ROWS = 3 * 38 + 2 * 6 + 2 * 10
+
+describe("HudLayout.wardrobe", function()
+	for _, device in SHOPPING do
+		local width, height = area(device.width, device.height)
+		local layout = HudLayout.wardrobe(width, height)
+		it(`has the card and the rows on screen, apart, on {device.name}`, function()
+			expect(inside(layout.card, width, height)).toBe(true)
+			expect(inside(layout.shop, width, height)).toBe(true)
+			expect(covers(layout.card, layout.shop)).toBe(false)
+		end)
+		it(`keeps both off the jump and Shop buttons on {device.name}`, function()
+			for _, rect in { layout.card, layout.shop } do
+				expect(covers(rect, HudLayout.jumpButton(width, height))).toBe(false)
+				expect(covers(rect, HudLayout.shopToggle(width, height))).toBe(false)
+			end
+		end)
+		it(`leaves room for two outfit rows and a card to see on {device.name}`, function()
+			expect(layout.shop.height >= ROWS).toBe(true)
+			expect(layout.shop.width).toBe(300)
+			expect(layout.card.width >= 140 and layout.card.height >= 150).toBe(true)
+		end)
+	end
+	it("stands the card to the right of the shop where there's room", function()
+		local layout = HudLayout.wardrobe(568, 262)
+		expect(layout.shop).toEqual({ x = 12, y = 12, width = 300, height = 186 })
+		expect(layout.card).toEqual({ x = 320, y = 12, width = 145, height = 186 })
+	end)
+	it("leaves a desktop's shop where it was", function()
+		local layout = HudLayout.wardrobe(1920, 1022)
+		expect(layout.shop).toEqual(HudLayout.shop(1920, 1022))
+		expect(layout.card).toEqual({ x = 1118, y = 578, width = 220, height = 380 })
+	end)
+	it("stacks the card over the rows on a phone held upright, above the jump button", function()
+		local layout = HudLayout.wardrobe(320, 510)
+		expect(layout.card).toEqual({ x = 10, y = 32, width = 300, height = 170 })
+		expect(layout.shop).toEqual({ x = 10, y = 210, width = 300, height = 202 })
+	end)
+	it("never has a negative size before the screen is measured", function()
+		local layout = HudLayout.wardrobe(0, 0)
+		for _, rect in { layout.card, layout.shop } do
+			expect(rect.width >= 0 and rect.height >= 0).toBe(true)
+		end
+	end)
+end)
+
+describe("HudLayout.outfitCard", function()
+	for _, device in SHOPPING do
+		local width, height = area(device.width, device.height)
+		local card = HudLayout.wardrobe(width, height).card
+		it(`fits the figure, name, how and button in the card on {device.name}`, function()
+			local parts = HudLayout.outfitCard(card.width, card.height)
+			local all = { parts.figure, parts.name, parts.how, parts.action }
+			for i, a in all do
+				expect(inside(a, card.width, card.height)).toBe(true)
+				for j, b in all do
+					expect(i ~= j and covers(a, b)).toBe(false)
+				end
+			end
+			expect(parts.figure.height >= 75 and parts.figure.width >= 75).toBe(true)
+			expect(parts.action.height >= 30 and parts.action.width >= 92).toBe(true)
+			expect(parts.name.height >= 32 and parts.how.height >= 16).toBe(true)
+		end)
+	end
+	it("puts the figure beside the words in a wide card, over them in a tall one", function()
+		local wide, tall = HudLayout.outfitCard(300, 170), HudLayout.outfitCard(145, 186)
+		expect(wide.name.x >= wide.figure.x + wide.figure.width).toBe(true)
+		expect(tall.name.y >= tall.figure.y + tall.figure.height).toBe(true)
+	end)
+end)
