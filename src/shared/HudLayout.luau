@@ -1,6 +1,7 @@
 --!strict
 -- Where each piece of the HUD stands, from the size of the ScreenGui's area (the screen under Roblox's top bar, which
--- the HUD and Roblox's touch controls share). With touch on, the camper list ends above Roblox's jump button.
+-- the HUD and Roblox's touch controls share). With touch on, the camper list, the shop and its two buttons stay off
+-- Roblox's jump button.
 
 export type Rect = { x: number, y: number, width: number, height: number }
 
@@ -63,22 +64,60 @@ function HudLayout.roster(width: number, height: number, touch: boolean, count: 
 	return rect(width - EDGE - ROSTER_WIDTH, EDGE, ROSTER_WIDTH, math.min(room, content))
 end
 
-function HudLayout.shop(width: number, height: number): Rect
-	local tall = math.max(0, math.min(SHOP_HEIGHT, height - SHOP_RISE - EDGE))
-	return rect(width // 2 - SHOP_WIDTH / 2, height - SHOP_RISE - tall, SHOP_WIDTH, tall)
+local function covers(a: Rect, b: Rect): boolean
+	return math.min(a.x + a.width, b.x + b.width) > math.max(a.x, b.x)
+		and math.min(a.y + a.height, b.y + b.height) > math.max(a.y, b.y)
 end
 
-function HudLayout.shopToggle(width: number, height: number): Rect
-	return rect(width // 2 - 80, height - EDGE - 44, 160, 44)
+-- With touch, it ends above the jump button and the Sound button wherever it would reach them. Its top stays put, so
+-- it never reaches anything more than it would at full height.
+function HudLayout.shop(width: number, height: number, touch: boolean): Rect
+	local tall = math.max(0, math.min(SHOP_HEIGHT, height - SHOP_RISE - EDGE))
+	local shop = rect(width // 2 - SHOP_WIDTH / 2, height - SHOP_RISE - tall, SHOP_WIDTH, tall)
+	if touch then
+		local bottom = shop.y + shop.height
+		for _, button in { HudLayout.jumpButton(width, height), HudLayout.sound(width, height, touch) } do
+			if covers(shop, button) then
+				bottom = math.min(bottom, button.y - JUMP_CLEAR)
+			end
+		end
+		shop.height = math.max(0, bottom - shop.y)
+	end
+	return shop
+end
+
+-- Centred, moved left only on a screen so narrow that it would reach the jump button.
+function HudLayout.shopToggle(width: number, height: number, touch: boolean): Rect
+	local toggle = rect(width // 2 - 80, height - EDGE - 44, 160, 44)
+	local jump = HudLayout.jumpButton(width, height)
+	if touch and covers(toggle, jump) then
+		toggle.x = jump.x - JUMP_CLEAR - toggle.width
+	end
+	return toggle
 end
 
 -- Beside the Shop button: the left column can be as tall as a phone, and the bottom corners are for the thumbs.
--- Narrower where the jump button is close, on the smallest phones. Upright, a phone has no room beside it at all, and
--- the button keeps its width there.
+-- Narrower where the jump button is close, on the smallest phones. Where it would run off the screen or over the jump
+-- button, as on a phone held upright, it stands above the Shop button: right of the left column if there is room there,
+-- else centred on the button.
 function HudLayout.sound(width: number, height: number, touch: boolean): Rect
 	local x = width // 2 + 88
-	local wide = if touch then HudLayout.jumpButton(width, height).x - JUMP_CLEAR - x else SOUND_WIDTH
-	return rect(x, height - EDGE - 32, if wide < SOUND_LEAST then SOUND_WIDTH else math.min(SOUND_WIDTH, wide), 32)
+	local jump = HudLayout.jumpButton(width, height)
+	local wide = if touch then jump.x - JUMP_CLEAR - x else SOUND_WIDTH
+	local usual =
+		rect(x, height - EDGE - 32, if wide < SOUND_LEAST then SOUND_WIDTH else math.min(SOUND_WIDTH, wide), 32)
+	if not touch or (usual.x + usual.width <= width and not covers(usual, jump)) then
+		return usual
+	end
+	local toggle = HudLayout.shopToggle(width, height, touch)
+	local y = toggle.y - JUMP_CLEAR - 32
+	local column = HudLayout.column(width, height)
+	local clear = column.x + column.width + JUMP_CLEAR
+	local room = jump.x - JUMP_CLEAR - clear
+	if room >= SOUND_LEAST then
+		return rect(clear, y, math.min(SOUND_WIDTH, room), 32)
+	end
+	return rect(toggle.x + (toggle.width - SOUND_WIDTH) / 2, y, SOUND_WIDTH, 32)
 end
 
 -- Whether the test panel (Studio only) fits in the corner under the camper list at its longest.
@@ -100,7 +139,7 @@ end
 -- to the right of the rows, the shop moving left only as far as that needs; on a phone held upright it goes over them.
 function HudLayout.wardrobe(width: number, height: number): { shop: Rect, card: Rect }
 	local jump = HudLayout.jumpButton(width, height)
-	local shop = HudLayout.shop(width, height)
+	local shop = HudLayout.shop(width, height, false)
 	local right = math.min(width - EDGE, jump.x - JUMP_CLEAR)
 	local room = right - EDGE - SHOP_WIDTH - CARD_GAP
 	if room >= CARD_LEAST then
