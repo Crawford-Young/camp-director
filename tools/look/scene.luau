@@ -420,19 +420,24 @@ local function outfitName(outfit: any): string
 	return if unsold then `{outfit.name}\n(not for sale yet)` else outfit.name
 end
 
--- The camp's night is too dim to tell dark shirts apart, and its posts stand too far off to reach their fronts: two more
--- like its brightest lamp stand just before the row, lit when the camp's are, at half strength so they tint less.
+-- The camp's night is too dim to tell dark shirts apart, and its posts stand too far off to reach their fronts: once
+-- all the camp's lamps are lit, two white ones stand just before the row, so that they add light and no colour.
 local function rowLamps(shown: any)
-	local lamp = shown.lights[1]
 	for _, light in shown.lights do
-		lamp = if light.brightness > lamp.brightness then light else lamp
+		if not light.enabled then
+			return
+		end
 	end
 	local row, apart = Views.OUTFITS, Views.OUTFITS.apart
 	for _, side in { -1, 1 } do
-		local own = table.clone(lamp)
-		own.brightness = lamp.brightness / 2
-		own.at = { row.x + side * apart * 1.5, Views.floor(row) + 9, row.z + 7 }
-		table.insert(shown.lights, own)
+		table.insert(shown.lights, {
+			kind = "PointLight",
+			at = { row.x + side * apart * 1.5, Views.floor(row) + 9, row.z + 7 },
+			range = 60,
+			brightness = 1,
+			color = { 255, 255, 255 },
+			enabled = true,
+		})
 	end
 end
 
