@@ -577,6 +577,18 @@ let moved = 0;
 addEventListener("keydown", (e) => e.target.tagName !== "SELECT" && held.add(e.code));
 addEventListener("keyup", (e) => held.delete(e.code));
 addEventListener("blur", () => held.clear());
+// The buttons on a touch screen hold the same keys down.
+for (const button of document.querySelectorAll("#fly button")) {
+	button.addEventListener("pointerdown", (e) => {
+		button.setPointerCapture(e.pointerId);
+		held.add(button.dataset.key);
+	});
+	for (const end of ["pointerup", "pointercancel"]) {
+		button.addEventListener(end, () => held.delete(button.dataset.key));
+	}
+	button.addEventListener("contextmenu", (e) => e.preventDefault());
+}
+$("panel").open = innerWidth > 700; // folded on a phone, where it would cover the camp
 $("view").addEventListener("pointerdown", (e) => {
 	document.activeElement?.blur();
 	$("view").setPointerCapture(e.pointerId);
