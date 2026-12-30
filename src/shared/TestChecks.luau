@@ -10,7 +10,7 @@ local Sites = require("./Sites")
 type Profile = SaveData.Profile
 export type Point = { x: number, z: number }
 -- A camp that starts over for a check: on a copy of the director's save, its beds filled at once.
-export type Camp = "full" | "unwatched" | "watched" | "cars" | "new"
+export type Camp = "full" | "unwatched" | "watched" | "cars" | "new" | "lodge1" | "lodge2" | "lodge3" | "lodge4"
 export type Go = {
 	kind: "go",
 	x: number,
@@ -20,7 +20,7 @@ export type Go = {
 	needs: string?, -- the activity that must be built there: without it the full camp starts first
 }
 export type Action =
-	{ kind: "camp", camp: Camp }
+	{ kind: "camp", camp: Camp, stand: Go? } -- `stand`: where the player is put once the camp is up
 	| { kind: "time", block: string? } -- on to the start of this block of the day, or to the next bell
 	| { kind: "fight" }
 	| { kind: "stray" }
@@ -35,6 +35,13 @@ local function go(id: string, label: string, x: number, z: number, look: Point, 
 end
 local function camp(id: string, label: string, which: Camp): Button
 	return { id = id, label = label, action = { kind = "camp", camp = which } }
+end
+-- Lodge 1 alone at a level, seen from main street: far enough back for all of the top level, past the arts pavilion's
+-- lot.
+local function lodge(level: number): Button
+	local stand: Go = { kind = "go", x = 70, z = 122, look = { x = 70, z = 42 } }
+	local which = `lodge{level}` :: any
+	return { id = which, label = `Lodge level {level}`, action = { kind = "camp", camp = which, stand = stand } }
 end
 local function time(id: string, label: string, block: string?): Button
 	return { id = id, label = label, action = { kind = "time", block = block } }
@@ -123,6 +130,12 @@ TestChecks.LIST = {
 			go("slide", "Go to the waterslide", -92, -154, { x = -124, z = -129 }, "waterslide", 17.5),
 		},
 	},
+	{
+		title = "Lodges that grow",
+		judge = "Press each in turn. Is every level plainly bigger than the one before, and level 4 massive? Look again "
+			.. "from across the camp, by day and after lights out.",
+		buttons = { lodge(1), lodge(2), lodge(3), lodge(4) },
+	},
 } :: { Check }
 
 local byId: { [string]: Button } = {}
@@ -171,13 +184,18 @@ function TestChecks.fullCamp(profile: Profile): Profile
 	return full
 end
 
--- By camp: its season, how many cabins it starts with, all at level 1, and whether it has a counselor for everyone. It
--- owns the activities of every season so far and has cash to spare.
-local SMALL: { [string]: { season: number, cabins: number, watched: boolean } } = {
+-- By camp: its season, how many cabins it starts with, all at `level` (1 where none), and whether it has a counselor for
+-- everyone. It owns the activities of every season so far, but for a `bare` one, and has cash to spare.
+type Small = { season: number, cabins: number, watched: boolean, level: number?, bare: boolean? }
+local SMALL: { [string]: Small } = {
 	unwatched = { season = 3, cabins = 3, watched = false },
 	watched = { season = 3, cabins = 3, watched = true },
 	cars = { season = 3, cabins = 2, watched = true }, -- lodges 3 and 4 for sale, 1 and 2 ready to upgrade
 }
+-- Lodge 1 at each level, in the season that opens it.
+for level = 1, #Economy.DEFAULT.lodgeBeds do
+	SMALL[`lodge{level}`] = { season = level, cabins = 1, watched = true, level = level, bare = true }
+end
 
 -- The profile a check's camp runs on, made from a copy of the director's.
 function TestChecks.profile(profile: Profile, which: Camp): Profile
@@ -191,13 +209,13 @@ function TestChecks.profile(profile: Profile, which: Camp): Profile
 	copy.rebirths = if small then small.season - 1 else 0
 	if small then
 		copy.cash = CASH
-		copy.cabinLevels = table.create(small.cabins, 1)
+		copy.cabinLevels = table.create(small.cabins, small.level or 1)
 		copy.counselors = if small.watched
 			then Economy.maxCounselors(config, Economy.capacity(config, copy.cabinLevels))
 			else 0
 		for _, activity in Economy.ACTIVITIES do
 			local site = Sites.activitySite(activity.id)
-			if site and Seasons.open(site, copy.rebirths) then
+			if not small.bare and site and Seasons.open(site, copy.rebirths) then
 				table.insert(copy.activities, activity.id)
 			end
 		end

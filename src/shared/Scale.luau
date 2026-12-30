@@ -101,6 +101,104 @@ Scale.BUILDINGS = table.freeze({
 	pavilion = table.freeze({ width = 54, depth = 84, ceiling = Scale.PAVILION_CEILING, open = true }),
 }) :: { [string]: Building }
 
+-- A lodge at one of its levels, its bunks `beds` of them. The front wall and the door are the same at every level and
+-- the back wall moves out to `depth`. `rise` is the roof's over the wall top; `porch` the porch's width and
+-- `porchHead` its roof over the door head; `windows` the rows on the side walls and `front` each front row's centres
+-- along the wall; `chimneys` their places along the ridge; `gable` a cross gable over the door; `lanterns` each at x,
+-- y over the floor and `out` in front of the front wall.
+export type LodgeLevel = {
+	beds: number,
+	depth: number,
+	ceiling: number,
+	rise: number,
+	porch: number,
+	porchHead: number,
+	balcony: boolean,
+	windows: number,
+	front: { { number } },
+	chimneys: { number },
+	gable: { width: number, rise: number }?,
+	lanterns: { { x: number, y: number, out: number } },
+}
+
+local function lantern(x: number, y: number, out: number)
+	return table.freeze({ x = x, y = y, out = out })
+end
+
+-- On the wall either side of the door.
+local BY_DOOR = { lantern(-6, 7.5, 0.5), lantern(6, 7.5, 0.5) }
+
+Scale.LODGE_LEVELS = table.freeze({
+	{
+		beds = 4,
+		depth = 14,
+		ceiling = Scale.CABIN_WALL_PLATE,
+		rise = 4,
+		porch = 14,
+		porchHead = 1.5,
+		balcony = false,
+		windows = 1,
+		front = {},
+		chimneys = {},
+		lanterns = {},
+	},
+	{
+		beds = 8,
+		depth = 22,
+		ceiling = 14,
+		rise = 7,
+		porch = 15,
+		porchHead = 1.5,
+		balcony = false,
+		windows = 1,
+		front = { { -11.5, 11.5 } },
+		chimneys = {},
+		lanterns = BY_DOOR,
+	},
+	{
+		beds = 12,
+		depth = 26,
+		ceiling = 18,
+		rise = 9.5,
+		porch = 15,
+		porchHead = 1.5,
+		balcony = false,
+		windows = 2,
+		front = { { -14.5, -9.5, 9.5, 14.5 }, { -14.5, -9.5, 9.5, 14.5 } },
+		chimneys = { 15 },
+		gable = { width = 12, rise = 7 },
+		lanterns = { BY_DOOR[1], BY_DOOR[2], lantern(-17.25, 7.5, 0.5), lantern(17.25, 7.5, 0.5) },
+	},
+	{
+		beds = 16,
+		depth = 26,
+		ceiling = 24,
+		rise = 16,
+		porch = 37,
+		porchHead = 6.5,
+		balcony = true,
+		windows = 3,
+		front = { { -14.5, -9, 9, 14.5 }, { -14.5, -9, 0, 9, 14.5 }, { -14.5, -9, 0, 9, 14.5 } },
+		chimneys = { -15, 15 },
+		gable = { width = 18, rise = 13 },
+		-- by the door, on the balcony's end posts and high in the gable
+		lanterns = { BY_DOOR[1], BY_DOOR[2], lantern(-17, 14.5, 4.5), lantern(17, 14.5, 4.5), lantern(0, 31, 0.5) },
+	},
+}) :: { LodgeLevel }
+
+-- The level of a lodge with `beds` beds, the top one when none are named.
+function Scale.lodgeShell(beds: number?): LodgeLevel
+	if beds == nil then
+		return Scale.LODGE_LEVELS[#Scale.LODGE_LEVELS]
+	end
+	for _, level in Scale.LODGE_LEVELS do
+		if level.beds == beds then
+			return level
+		end
+	end
+	error(`no lodge level has {beds} beds`)
+end
+
 function Scale.doorSize(door: Door): DoorSize
 	return if door == "double" then Scale.DOOR_DOUBLE else Scale.DOOR_SINGLE
 end

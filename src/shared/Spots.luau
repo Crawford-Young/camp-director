@@ -23,6 +23,7 @@ export type Spot = { x: number, z: number, y: number?, facing: Point?, inside: b
 -- A bed: (x, y, z) the middle of its mattress top, head the level unit direction the sleeper's head points, and stand
 -- the standing spot its sleeper gets in from and out to.
 export type Bunk = { x: number, y: number, z: number, head: Point, stand: Spot }
+export type Position = { x: number, y: number, z: number }
 
 local Spots = {}
 
@@ -38,6 +39,8 @@ local WALK_CLEAR = 0.9
 local BESIDE, BEHIND = 1.25, 1.5
 -- The doorway: on the door's line, this far in from the door wall's inner face (Routes' exit point).
 local DOOR_IN = 3
+-- A standing player's half width.
+local BODY = 1
 -- Inside spots keep this far off the office's buy pads.
 local PAD_CLEAR = 3
 -- Grid pitches and insets from a pad's edges: courts and fields, the guitar clearing, the stargazing deck.
@@ -477,42 +480,87 @@ local function build(id: string): { Spot }
 	return {}
 end
 
+-- The inner face of a lodge's back wall at the level with `beds` beds, in the shell's frame: the level's depth behind
+-- the front wall, which every level shares (Greybox.lodge).
+local function backFace(shell: Scale.Building, beds: number): number
+	return -shell.depth / 2 + Scale.lodgeShell(beds).depth
+end
+
 local cache: { [string]: { Spot } } = {}
 
--- A site's standing spots, in a fixed order; empty for a site with nothing to stand at.
-function Spots.forSite(id: string): { Spot }
+-- A site's standing spots, in a fixed order; empty for a site with nothing to stand at. A lodge with `beds` beds has
+-- those in its level's room, WALL_CLEAR off the back wall.
+function Spots.forSite(id: string, beds: number?): { Spot }
 	local list = cache[id]
 	if not list then
 		list = table.freeze(build(id))
 		cache[id] = list
 	end
-	return table.clone(list :: { Spot })
+	local out = table.clone(list :: { Spot })
+	if beds and Sites.shellKind(id) == "lodge" then
+		local site, limit = byId[id], backFace(shellOf(id) :: Scale.Building, beds) - WALL_CLEAR
+		for i = #out, 1, -1 do
+			local _, lz = toLocal(site, out[i].x, out[i].z)
+			if lz > limit + EPS then
+				table.remove(out, i)
+			end
+		end
+	end
+	return out
 end
 
 local bunkCache: { [string]: { Bunk } } = {}
 
+-- The fewest beds of a lodge level that has bed number `n`.
+local function firstWith(n: number): number
+	for _, level in Scale.LODGE_LEVELS do
+		if level.beds >= n then
+			return level.beds
+		end
+	end
+	error(`no lodge level has a bed {n}`)
+end
+
 -- The beds of a lodge or cabin, one per Furniture bunk spot in its order, each with a standing spot of its own: the
--- nearest still free, the bed furthest from any spot choosing first. Empty for any other site.
-function Spots.bunks(id: string): { Bunk }
-	local known = bunkCache[id]
+-- nearest still free, the bed furthest from any spot choosing first. A lodge with `beds` beds has its first that many,
+-- each with the stand it has at the top level, in the room of the first level with that bed, so that no bed's stand is
+-- another's after an upgrade. Empty for any other site.
+function Spots.bunks(id: string, beds: number?): { Bunk }
+	local lodge = Sites.shellKind(id) == "lodge"
+	local key = if beds and lodge then `{id} {beds}` else id
+	local known = bunkCache[key]
 	if known then
 		return known
 	end
+	if beds and lodge then
+		local all = Spots.bunks(id)
+		local first = table.freeze(table.move(all, 1, beds, 1, table.create(beds)))
+		bunkCache[key] = first
+		return first
+	end
 	local site, shell = byId[id], shellOf(id)
 	local stands = Spots.forSite(id)
-	-- The nearest of `stands` to a mattress, and how far off it is.
-	local function nearest(x: number, z: number): (number, number)
+	-- Whether bed number `n` may have `stand`.
+	local function may(n: number, stand: Spot): boolean
+		if not lodge then
+			return true
+		end
+		local _, lz = toLocal(site, stand.x, stand.z)
+		return lz <= backFace(shell :: Scale.Building, firstWith(n)) - WALL_CLEAR + EPS
+	end
+	-- The nearest of `stands` bed `n` may have to its mattress, and how far off it is.
+	local function nearest(n: number, x: number, z: number): (number, number)
 		local best, bestD = 0, math.huge
 		for i, stand in stands do
 			local d = dist(x, z, stand.x, stand.z)
-			if d < bestD then
+			if d < bestD and may(n, stand) then
 				best, bestD = i, d
 			end
 		end
 		return best, bestD
 	end
 	type Bed = { n: number, x: number, y: number, z: number, head: Point, off: number }
-	local beds: { Bed } = {}
+	local mattresses: { Bed } = {}
 	if site and shell then
 		local floor = floorTop(site, shell)
 		for _, p in Furniture.forSite(id) do
@@ -520,23 +568,116 @@ function Spots.bunks(id: string): { Bunk }
 				if s.name ~= "Seat" then
 					local x, z = toWorld(site, s.x, s.z)
 					local hx, hz = toWorld(site, -s.faceX, -s.faceZ)
-					local _, off = nearest(x, z)
+					local n = #mattresses + 1
+					local _, off = nearest(n, x, z)
 					local head = table.freeze({ x = hx - site.x, z = hz - site.z })
-					table.insert(beds, { n = #beds + 1, x = x, y = floor + s.y, z = z, head = head, off = off })
+					table.insert(mattresses, { n = n, x = x, y = floor + s.y, z = z, head = head, off = off })
 				end
 			end
 		end
 	end
-	table.sort(beds, function(a, b)
+	table.sort(mattresses, function(a, b)
 		return if math.abs(a.off - b.off) > EPS then a.off > b.off else a.n < b.n
 	end)
-	local out: { Bunk } = table.create(#beds)
-	for _, bed in beds do
-		local best = nearest(bed.x, bed.z)
+	local out: { Bunk } = table.create(#mattresses)
+	for _, bed in mattresses do
+		local best = nearest(bed.n, bed.x, bed.z)
 		local stand = assert(table.remove(stands, best), `{id} has fewer standing spots than beds`)
 		out[bed.n] = table.freeze({ x = bed.x, y = bed.y, z = bed.z, head = bed.head, stand = stand })
 	end
-	bunkCache[id] = table.freeze(out)
+	bunkCache[key] = table.freeze(out)
+	return out
+end
+
+-- Studs between two points of the rooms' search for a free place.
+local STEP = 0.5
+
+-- Whether a body at (lx, lz) in a lodge's frame is into a side or the back wall of the level with `beds` beds, or a
+-- piece of its furniture.
+local function caught(id: string, shell: Scale.Building, beds: number, lx: number, lz: number): boolean
+	if math.abs(lx) > shell.width / 2 - BODY + EPS or lz > backFace(shell, beds) - BODY + EPS then
+		return true
+	end
+	for _, p in Furniture.forSite(id, beds) do
+		if toBox(lx, lz, p.cx, p.cz, p.sx / 2, p.sz / 2) < BODY - EPS then
+			return true
+		end
+	end
+	return false
+end
+
+-- Whether a body at (x, z) overlaps one at any of `taken`.
+local function shares(x: number, z: number, taken: { Point }): boolean
+	for _, o in taken do
+		if dist(x, z, o.x, o.z) < 2 * BODY - EPS then
+			return true
+		end
+	end
+	return false
+end
+
+-- Where a player at (x, y, z) goes when the lodge `id` is rebuilt round them with `beds` beds: caught in its back or a
+-- side wall or in a bunk, to the centre aisle (clear at every level) at the same depth, or just in front of the back
+-- wall; with someone at one of `taken` there, to the free place in the room nearest that. Nil leaves them: free in the
+-- room, outside the walls, on the roof, or no lodge.
+function Spots.rebuilt(id: string, beds: number, x: number, y: number, z: number, taken: { Point }?): Point?
+	if Sites.shellKind(id) ~= "lodge" then
+		return nil
+	end
+	local site, shell = byId[id], shellOf(id) :: Scale.Building
+	local lx, lz = toLocal(site, x, z)
+	local front, back, side = -shell.depth / 2, backFace(shell, beds), shell.width / 2
+	local reach = Scale.WALL + BODY - EPS
+	-- Every comparison false for a position that is no number: a client says where its character is.
+	local within = math.abs(lx) < side + reach and lz > front and lz < back + reach
+	if
+		not (within and y < floorTop(site, shell) + Scale.lodgeShell(beds).ceiling and caught(id, shell, beds, lx, lz))
+	then
+		return nil
+	end
+	local others: { Point } = taken or {}
+	local aim = math.min(lz, back - BODY)
+	local wx, wz = toWorld(site, 0, aim)
+	if shares(wx, wz, others) then
+		local best = math.huge
+		for dz = back - BODY, front + BODY, -STEP do
+			for _, dx in steps(side - BODY, STEP) do
+				local off = dist(dx, dz, 0, aim)
+				if off < best and not caught(id, shell, beds, dx, dz) then
+					local px, pz = toWorld(site, dx, dz)
+					if not shares(px, pz, others) then
+						best, wx, wz = off, px, pz
+					end
+				end
+			end
+		end
+	end
+	return table.freeze({ x = wx, z = wz })
+end
+
+-- Where each of the players at `at` goes when the lodge `id` is rebuilt round them with `beds` beds, by its index in
+-- `at`; none for a player it leaves. A moved player shares no one's place: not a player's, and not a bunk's stand,
+-- where its camper gets up or is on its way to.
+function Spots.makeRoom(id: string, beds: number, at: { Position }): { [number]: Point }
+	local taken: { Point } = {}
+	for _, bunk in Spots.bunks(id, beds) do
+		table.insert(taken, bunk.stand)
+	end
+	local moving: { number } = {}
+	for i, p in at do
+		if Spots.rebuilt(id, beds, p.x, p.y, p.z) then
+			table.insert(moving, i)
+		else
+			table.insert(taken, { x = p.x, z = p.z })
+		end
+	end
+	local out: { [number]: Point } = {}
+	for _, i in moving do
+		local p = at[i]
+		local to = Spots.rebuilt(id, beds, p.x, p.y, p.z, taken) :: Point
+		out[i] = to
+		table.insert(taken, to)
+	end
 	return out
 end
 
@@ -633,10 +774,10 @@ end
 
 -- Where a counselor stands by a fight at (x, z) on the site's raised floor: the nearest standing spot from `gap` to
 -- `reach` off, else (a small deck's stand close together) the one whose distance is closest to `gap`.
-function Spots.beside(id: string, x: number, z: number, gap: number, reach: number): Spot
+function Spots.beside(id: string, x: number, z: number, gap: number, reach: number, beds: number?): Spot
 	local best: Spot?, bestD = nil, math.huge
 	local other: Spot?, otherOff = nil, math.huge
-	for _, spot in Spots.forSite(id) do
+	for _, spot in Spots.forSite(id, beds) do
 		local d = dist(x, z, spot.x, spot.z)
 		if d >= gap and d <= reach and d < bestD then
 			best, bestD = spot, d

@@ -577,6 +577,18 @@ let moved = 0;
 addEventListener("keydown", (e) => e.target.tagName !== "SELECT" && held.add(e.code));
 addEventListener("keyup", (e) => held.delete(e.code));
 addEventListener("blur", () => held.clear());
+// The buttons on a touch screen hold the same keys down.
+for (const button of document.querySelectorAll("#fly button")) {
+	button.addEventListener("pointerdown", (e) => {
+		button.setPointerCapture(e.pointerId);
+		held.add(button.dataset.key);
+	});
+	for (const end of ["pointerup", "pointercancel"]) {
+		button.addEventListener(end, () => held.delete(button.dataset.key));
+	}
+	button.addEventListener("contextmenu", (e) => e.preventDefault());
+}
+$("panel").open = innerWidth > 700; // folded on a phone, where it would cover the camp
 $("view").addEventListener("pointerdown", (e) => {
 	document.activeElement?.blur();
 	$("view").setPointerCapture(e.pointerId);
@@ -660,8 +672,12 @@ emOfLine = 100 / (font.fontBoundingBoxAscent + font.fontBoundingBoxDescent);
 
 $("scene").append(...data.scenes.map((s, i) => new Option(s.title, i)));
 $("scene").addEventListener("change", (e) => {
-	const [at, turn, was] = [camera.position.clone(), camera.rotation.clone(), view];
+	const [at, turn, was, chosen] = [camera.position.clone(), camera.rotation.clone(), view, $("viewpoint").value];
+	const first = now.s.views[0].name;
 	show(Number(e.target.value));
+	// A scene with viewpoints of its own opens at its first; the others keep the camera where it is.
+	if (now.s.views[0].name !== first) return go(now.s.views[0].name);
+	$("viewpoint").value = chosen;
 	camera.position.copy(at);
 	camera.rotation.copy(turn);
 	view = was;

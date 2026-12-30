@@ -4,8 +4,11 @@
 -- in `leftOut`. Not --!strict: the stand-ins take any property.
 
 local CampDay = require("../../src/shared/CampDay")
+local Economy = require("../../src/shared/Economy")
 local Heightmap = require("../../src/shared/Heightmap")
 local Roblox = require("../../tests/roblox")
+local Scale = require("../../src/shared/Scale")
+local Sites = require("../../src/shared/Sites")
 local Terrain = require("./terrain")
 local Views = require("./views")
 local WorldArt = require("../../src/shared/WorldArt")
@@ -18,6 +21,66 @@ local SETTLE = 120 -- seconds the camp runs with its director in it: meshes stan
 
 -- `act` is what the director does before the camp is read.
 export type Options = { season: number, hour: number, full: boolean, act: ((any, any) -> ())? }
+
+-- Lodge 1 to lodge 4 rebuilt at levels 1 to 4, as a purchase rebuilds them, and stood in a row on the flat ground at
+-- Views.ROW to see the levels side by side.
+function Scene.lodgeRow(world: any)
+	local sites = {}
+	for _, site in Sites.all() do
+		sites[site.id] = site
+	end
+	for level, beds in Economy.DEFAULT.lodgeBeds do
+		local id = `lodge_{level}`
+		local old = assert(world.workspace:FindFirstChild(id, true), `no {id} built`)
+		local folder = old.Parent
+		old:Destroy()
+		local model = world.module("CampBuilder").site(id, folder, beds)
+		local spot, site = Views.ROW[level], sites[id]
+		local by = lune.Vector3.new(spot.x - site.x, spot.y - site.y, spot.z - site.z)
+		for _, part in model:GetDescendants() do
+			if part:IsA("BasePart") then
+				part.CFrame += by
+			end
+		end
+	end
+end
+
+local SUNK, BLEND = 0.4, 20 -- the row's ground under its floors, and how far it takes to meet the camp's again
+
+-- Of a scene with the row in it: only the row, with nobody about to pass for part of it, on ground laid flat (the real
+-- ground pokes up through the porches), its names shown from however far.
+function Scene.rowOnly(shown: any)
+	for _, kind in { "parts", "billboards" } do
+		local kept = {}
+		for _, thing in shown[kind] do
+			if string.find(thing.path, "Sites/lodge_", 1, true) then
+				table.insert(kept, thing)
+			end
+		end
+		shown[kind] = kept
+	end
+	for _, sign in shown.billboards do
+		sign.range = 1e9
+	end
+	shown.figures = {}
+	local t = shown.terrain
+	local first, last = Views.ROW[1], Views.ROW[#Views.ROW]
+	local half = Scale.BUILDINGS.lodge.width / 2 + 6
+	local west, east, north, south = first.x - half, last.x + half, first.z - 30, first.z + 110
+	for i = 1, t.nx do
+		local x = t.x0 + (i - 0.5) * t.voxel
+		for k = 1, t.nz do
+			local z = t.z0 + (k - 0.5) * t.voxel
+			local away = math.max(west - x, x - east, north - z, z - south, 0)
+			if away < BLEND then
+				local c = (i - 1) * t.nz + k
+				local flat = first.y - SUNK
+				t.ground[c] = flat + (t.ground[c] - flat) * away / BLEND
+				t.water[c], t.materials[c] = false, "Grass"
+			end
+		end
+	end
+end
 
 -- The published assets whose size is known, and which meshes are trees and rocks.
 local SIZES, STANDS = {}, {}
