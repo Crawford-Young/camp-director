@@ -741,6 +741,16 @@ local function activitySpot(camp: Camp, camper: Camper, siteId: string): Spots.S
 	return pool[camp.rng:NextInteger(1, #pool)]
 end
 
+-- The beds of the cabin slot at site `id`, a lodge's by its level; nil where no one sleeps.
+local function bedsAt(profile: Profile, id: string): number?
+	for slot, sleeps in Economy.slotBeds(config, profile.cabinLevels) do
+		if CABIN_SITES[slot].id == id then
+			return sleeps
+		end
+	end
+	return nil
+end
+
 -- A plan for setOff: the route from a point, the first of its legs that stands on `floor` (where that reaches).
 type Plan = (from: Point) -> ({ Point }, number?, Floor?)
 
@@ -1056,7 +1066,7 @@ local function nextStop(camp: Camp, camper: Camper)
 	if goal.kind == "bed" then
 		local slot, place = Timetable.bunk(camper.bed, BED_STRIDE)
 		local siteId = CABIN_SITES[slot].id
-		local bunk = Spots.bunks(siteId)[place]
+		local bunk = Spots.bunks(siteId, bedsAt(camp.profile, siteId))[place]
 		camper.state = "walking"
 		camper.bunk = bunk
 		setStatus(camper, "Going to bed")
@@ -1384,7 +1394,8 @@ local function sendCounselor(camp: Camp, fight: Fight)
 		fight.counselor = best
 		local site = Spots.siteAt(fight.x, fight.z)
 		if site then
-			local spot = Spots.beside(site, fight.x, fight.z, Fights.GATHER_RING, Fights.COUNSELOR_RANGE)
+			local beds = bedsAt(camp.profile, site)
+			local spot = Spots.beside(site, fight.x, fight.z, Fights.GATHER_RING, Fights.COUNSELOR_RANGE, beds)
 			setOff(best, toSpot(site, spot), { x = fight.x - spot.x, z = fight.z - spot.z })
 			best.spot, best.spotSite = spot, site
 		else
@@ -1685,6 +1696,21 @@ local function liftOut(filled: (Vector3) -> boolean)
 	end
 end
 
+-- Moves every player a rebuilt lodge has walled in, or put a bunk on, into its aisle (Spots.rebuilt).
+local function makeRoom(id: string, beds: number)
+	for _, player in Players:GetPlayers() do
+		local character = player.Character
+		local root = character and character:FindFirstChild("HumanoidRootPart")
+		if character and root and root:IsA("BasePart") then
+			local at = root.Position
+			local to = Spots.rebuilt(id, beds, at.X, at.Y, at.Z)
+			if to then
+				character:PivotTo(character:GetPivot() + Vector3.new(to.x - at.X, 0, to.z - at.Z))
+			end
+		end
+	end
+end
+
 -- The one code path for every purchasable site (Lots.PURCHASABLE): owned by `profile` -> its shell, pavilion or
 -- props, built the moment it changes hands; unowned in a tier the season has not opened -> nothing at all (no
 -- outline, no sign); otherwise its lot, priced where it can be bought now. Load, purchase, New Season and a director
@@ -1730,6 +1756,9 @@ local function showSites(profile: Profile?)
 				CampBuilder.lot(lot, folder)
 			elseif not locked then
 				CampBuilder.site(id, folder, beds[id])
+				if beds[id] then
+					makeRoom(id, beds[id])
+				end
 			end
 			shownSites[id] = want
 		end

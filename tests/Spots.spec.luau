@@ -739,3 +739,190 @@ describe("Spots.doorway", function()
 		expect(Spots.doorway("campfire_ring")).toBe(nil)
 	end)
 end)
+
+-- A lodge's four sites, and the frame of its room: the front wall's inner face is half the full depth in, and each
+-- level's back wall stands its depth further back (Greybox.lodge).
+local LODGES = { "lodge_1", "lodge_2", "lodge_3", "lodge_4" }
+local BEDS = Economy.DEFAULT.lodgeBeds
+local FRONT = -Scale.BUILDINGS.lodge.depth / 2
+local SIDE = Scale.BUILDINGS.lodge.width / 2
+local BODY = 1 -- a standing player's half width
+
+local function backFace(beds: number): number
+	return FRONT + Scale.lodgeShell(beds).depth
+end
+
+local function world(site: Sites.Site, lx: number, lz: number): (number, number)
+	local yaw = site.yaw or 0
+	local c, s = math.cos(yaw), math.sin(yaw)
+	return site.x + lx * c + lz * s, site.z - lx * s + lz * c
+end
+
+describe("A lodge's spots at each of its levels", function()
+	it("are the lodge's spots that stand in that level's room, clear of its back wall by 2", function()
+		for _, id in LODGES do
+			for _, beds in BEDS do
+				local want = {}
+				for _, s in Spots.forSite(id) do
+					local _, lz = local_(byId[id], s.x, s.z)
+					if lz <= backFace(beds) - WALL_CLEAR + EPS then
+						table.insert(want, s)
+					end
+				end
+				local got = Spots.forSite(id, beds)
+				expect(#got).toBe(#want)
+				for i, s in got do
+					expect(s == want[i]).toBe(true) -- the same spot, so one held before an upgrade is still held
+				end
+			end
+		end
+	end)
+	it("are all of them without beds, or at the top level", function()
+		for _, id in LODGES do
+			expect(#Spots.forSite(id, BEDS[#BEDS])).toBe(#Spots.forSite(id))
+		end
+	end)
+	it("are enough for every camper the level sleeps", function()
+		for _, id in LODGES do
+			for _, beds in BEDS do
+				expect(#Spots.forSite(id, beds) >= beds).toBe(true)
+			end
+		end
+	end)
+	it("don't depend on beds at a site that has no levels", function()
+		for _, id in { "cabin_1", "mess_hall", "soccer_pitch" } do
+			expect(Spots.forSite(id, 3)).toEqual(Spots.forSite(id))
+			expect(Spots.bunks(id, 3) == Spots.bunks(id)).toBe(true)
+		end
+	end)
+	it("beds the level's campers where the top level's first bunks are, each with a stand in the room", function()
+		for _, id in LODGES do
+			local all = Spots.bunks(id)
+			for _, beds in BEDS do
+				local bunks = Spots.bunks(id, beds)
+				local stands = Spots.forSite(id, beds)
+				local taken: { [Spots.Spot]: boolean } = {}
+				expect(#bunks).toBe(beds)
+				expect(Spots.bunks(id, beds) == bunks).toBe(true)
+				for i, bunk in bunks do
+					local top = all[i]
+					expect({ bunk.x, bunk.y, bunk.z }).toEqual({ top.x, top.y, top.z })
+					expect(bunk.head).toEqual(top.head)
+					expect(table.find(stands, bunk.stand) ~= nil).toBe(true)
+					expect(taken[bunk.stand]).toBe(nil)
+					taken[bunk.stand] = true
+					expect(math.sqrt((bunk.x - bunk.stand.x) ^ 2 + (bunk.z - bunk.stand.z) ^ 2) <= 12).toBe(true)
+				end
+			end
+		end
+	end)
+	it("stands a counselor by a fight anywhere in the room without leaving it", function()
+		for _, id in LODGES do
+			for _, beds in BEDS do
+				local far = {}
+				for _, a in Spots.forSite(id, beds) do
+					local by = Spots.beside(id, a.x, a.z, Fights.GATHER_RING, Fights.COUNSELOR_RANGE, beds)
+					local reach = (by.x - a.x) ^ 2 + (by.z - a.z) ^ 2 <= Fights.COUNSELOR_RANGE ^ 2
+					if not reach or table.find(Spots.forSite(id, beds), by) == nil then
+						table.insert(far, fmt(id, a))
+					end
+				end
+				expect(far).toEqual({})
+			end
+		end
+	end)
+end)
+
+describe("Spots.rebuilt", function()
+	-- Where a player at (lx, y over the floor, lz) is put when the lodge is rebuilt with `beds`, in its frame.
+	local function moved(id: string, beds: number, lx: number, lz: number, y: number?): { number }?
+		local site = byId[id]
+		local x, z = world(site, lx, lz)
+		local floor = Spots.floor(id, Spots.forSite(id)[1].x, Spots.forSite(id)[1].z) :: number
+		local to = Spots.rebuilt(id, beds, x, floor + (y or 3), z)
+		if not to then
+			return nil
+		end
+		return { local_(site, to.x, to.z) }
+	end
+	local function expectAt(got: { number }?, lx: number, lz: number)
+		local at = assert(got, "left where it was")
+		expect(at[1]).toBeCloseTo(lx, EPS)
+		expect(at[2]).toBeCloseTo(lz, EPS)
+	end
+	local function each(check: (id: string, beds: number) -> ())
+		for _, id in LODGES do
+			for _, beds in BEDS do
+				check(id, beds)
+			end
+		end
+	end
+
+	it("leaves a player free on the floor of the room", function()
+		each(function(id, beds)
+			expect(moved(id, beds, 0, backFace(beds) - BODY)).toBe(nil)
+			expect(moved(id, beds, 0, FRONT + 2)).toBe(nil)
+			for _, s in Spots.forSite(id, beds) do
+				expect(Spots.rebuilt(id, beds, s.x, s.y :: number + 3, s.z)).toBe(nil)
+			end
+		end)
+	end)
+	it("brings a player caught in the back wall to the aisle, in front of the wall", function()
+		each(function(id, beds)
+			local face = backFace(beds)
+			for _, lz in { face - 0.5, face + 0.5, face + 1.5 } do
+				expectAt(moved(id, beds, 10, lz), 0, face - BODY)
+			end
+		end)
+	end)
+	it("brings a player caught in a side wall to the aisle at the same depth", function()
+		each(function(id, beds)
+			for _, side in { -1, 1 } do
+				expectAt(moved(id, beds, side * (SIDE + 0.5), backFace(beds) - 3), 0, backFace(beds) - 3)
+			end
+		end)
+	end)
+	it("brings a player caught in a bunk to the aisle at the same depth", function()
+		each(function(id, beds)
+			for _, p in Furniture.forSite(id, beds) do
+				expectAt(moved(id, beds, p.cx, p.cz), 0, p.cz)
+			end
+		end)
+	end)
+	it("leaves a player outside the walls", function()
+		each(function(id, beds)
+			local face = backFace(beds)
+			expect(moved(id, beds, 0, face + Scale.WALL + BODY)).toBe(nil)
+			expect(moved(id, beds, SIDE + Scale.WALL + BODY, face - 3)).toBe(nil)
+			expect(moved(id, beds, 0, FRONT - Scale.WALL - 2)).toBe(nil)
+		end)
+	end)
+	it("leaves a player on the roof or the balcony", function()
+		each(function(id, beds)
+			local ceiling = Scale.lodgeShell(beds).ceiling
+			expect(moved(id, beds, 10, backFace(beds), ceiling + 3)).toBe(nil)
+			expect(moved(id, beds, 17, FRONT - 3, ceiling)).toBe(nil)
+		end)
+	end)
+	it("leaves a position that is no number, and a site that is no lodge", function()
+		expect(Spots.rebuilt("lodge_1", 4, 0 / 0, 0 / 0, 0 / 0)).toBe(nil)
+		expect(Spots.rebuilt("cabin_1", 3, byId.cabin_1.x, 0, byId.cabin_1.z)).toBe(nil)
+	end)
+	it("always puts a player somewhere it would leave them", function()
+		each(function(id, beds)
+			local site = byId[id]
+			local y = Spots.floor(id, Spots.forSite(id)[1].x, Spots.forSite(id)[1].z) :: number + 3
+			local bad = 0
+			for lx = -SIDE - 2, SIDE + 2, 0.5 do
+				for lz = FRONT, backFace(beds) + 3, 0.5 do
+					local x, z = world(site, lx, lz)
+					local to = Spots.rebuilt(id, beds, x, y, z)
+					if to and Spots.rebuilt(id, beds, to.x, y, to.z) then
+						bad += 1
+					end
+				end
+			end
+			expect(bad).toBe(0)
+		end)
+	end)
+end)
