@@ -19,9 +19,16 @@ local WINDOW_EVERY = 10 -- one window per this much side wall, at least one
 local PIER = 1 -- the least wall between two windows, and between a window and the room's corner
 local AGAINST = 1 -- a piece this near a side wall stands against its windows
 local CEILING = 0.25 -- the ceiling lining under the roof
+local HUNG = 11 -- a lamp under a high ceiling hangs this high, over the bunks
+local CORD = 0.15
+local BALCONY = 10.75 -- a balcony's floor top over the lodge's, clear of the door head
+local BALCONY_FLOOR = 0.5
+local RAIL = 3 -- a balcony's rail over its floor
+local BALUSTER_EVERY = 3
 local LIGHT_SPACING = 20 -- at most this far between ceiling lights each way
 
 Greybox.LIGHT_RANGE = 30
+Greybox.ROW = 7 -- from one row of windows' sill to the next
 
 local function box(name: string, cx: number, cy: number, cz: number, sx: number, sy: number, sz: number): Box
 	return { name = name, cx = cx, cy = cy, cz = cz, sx = sx, sy = sy, sz = sz }
@@ -93,34 +100,47 @@ function Greybox.windows(width: number, depth: number, furniture: { Furniture.Pi
 	return out
 end
 
--- A side wall at x, `depth` long, `height` tall, with its windows at `centres` (in z, ascending): a strip under the
--- sills, a strip over the window heads, and piers between the windows.
-local function sideWall(list: { Box }, name: string, x: number, depth: number, height: number, centres: { number })
-	local wall = Scale.WALL
-	local head = SILL + WINDOW
-	table.insert(list, box(`{name}Sill`, x, SILL / 2, 0, wall, SILL, depth))
-	table.insert(list, box(`{name}Head`, x, (head + height) / 2, 0, wall, height - head, depth))
-	local from = -depth / 2
-	for i, z in centres do
-		local to = z - WINDOW / 2
-		table.insert(list, box(`{name}Pier{i}`, x, SILL + WINDOW / 2, (from + to) / 2, wall, WINDOW, to - from))
-		from = z + WINDOW / 2
+-- A wall from `from` to `to` along its length and `height` tall, its windows' centres in each row (bottom row first,
+-- each ascending): a strip under the first sills, a band between rows, a strip over the top window heads, and piers
+-- between a row's windows. `add` places the piece spanning a..b along the wall and y0..y1 up.
+local function wallWithWindows(
+	from: number,
+	to: number,
+	height: number,
+	rows: { { number } },
+	add: (string, number, number, number, number) -> ()
+)
+	add("Sill", from, to, 0, SILL)
+	add("Head", from, to, SILL + Greybox.ROW * (#rows - 1) + WINDOW, height)
+	for r, centres in rows do
+		local sill = SILL + Greybox.ROW * (r - 1)
+		local head = sill + WINDOW
+		if r > 1 then
+			add(`Band{r}`, from, to, sill - Greybox.ROW + WINDOW, sill)
+		end
+		local row = if r == 1 then "" else `Row{r}`
+		local at = from
+		for i, c in centres do
+			add(`{row}Pier{i}`, at, c - WINDOW / 2, sill, head)
+			at = c + WINDOW / 2
+		end
+		add(`{row}PierEnd`, at, to, sill, head)
 	end
-	table.insert(
-		list,
-		box(`{name}PierEnd`, x, SILL + WINDOW / 2, (from + depth / 2) / 2, wall, WINDOW, depth / 2 - from)
-	)
 end
 
 -- Origin: centre of the interior at floor-top level (y = 0). The door wall faces -Z and has no window; each side
 -- wall has a WINDOW square opening on a SILL per WINDOW_EVERY of its length, placed clear of the `furniture`
 -- standing against it (Greybox.windows). A Ceiling lines the Roof deck inside; the walls run up to the deck.
+-- `rows` puts that many rows of windows on the side walls, only the first moving for furniture, and `front` gives each
+-- row of windows on the front wall its centres along x, the lower rows' clear of the door.
 function Greybox.building(
 	width: number,
 	depth: number,
 	ceiling: number,
 	door: Scale.Door,
-	furniture: { Furniture.Piece }?
+	furniture: { Furniture.Piece }?,
+	rows: number?,
+	front: { { number } }?
 ): { Box }
 	local wall = Scale.WALL
 	local gap = Scale.doorSize(door)
@@ -129,23 +149,59 @@ function Greybox.building(
 	assert(ceiling >= SILL + WINDOW + 1, `ceiling {ceiling} must clear the windows by 1`)
 	local outerW, outerD = width + 2 * wall, depth + 2 * wall
 	local frontZ = -depth / 2 - wall / 2
-	local jamb = width / 2 + wall - gap.width / 2 -- front wall width either side of the door
 	local plate = ceiling + CEILING -- the walls' top: the Roof deck's underside
 	local list = {
 		box("Floor", 0, -wall / 2, 0, outerW, wall, outerD),
 		box("WallBack", 0, plate / 2, depth / 2 + wall / 2, outerW, plate, wall),
-		box("WallFrontLeft", -gap.width / 2 - jamb / 2, plate / 2, frontZ, jamb, plate, wall),
-		box("WallFrontRight", gap.width / 2 + jamb / 2, plate / 2, frontZ, jamb, plate, wall),
-		box("Lintel", 0, (gap.height + plate) / 2, frontZ, gap.width, plate - gap.height, wall),
-		box("Ceiling", 0, ceiling + CEILING / 2, 0, width, CEILING, depth),
-		box("Roof", 0, ceiling + (CEILING + wall) / 2, 0, outerW, wall - CEILING, outerD),
 	}
+	-- The front wall either side of the door, and the lintel over it.
+	local half = width / 2 + wall
+	local pieces = {
+		{ "WallFrontLeft", -half, -gap.width / 2, 0 },
+		{ "WallFrontRight", gap.width / 2, half, 0 },
+		{ "Lintel", -gap.width / 2, gap.width / 2, gap.height },
+	}
+	for _, piece in pieces do
+		local name, from, to, base = piece[1] :: string, piece[2] :: number, piece[3] :: number, piece[4] :: number
+		local function add(part: string, x0: number, x1: number, y0: number, y1: number)
+			y0 = math.max(y0, base)
+			if y1 > y0 then
+				table.insert(list, box(name .. part, (x0 + x1) / 2, (y0 + y1) / 2, frontZ, x1 - x0, y1 - y0, wall))
+			end
+		end
+		local centres = {}
+		local any = false
+		for r, row in front or {} do
+			centres[r] = {}
+			for _, x in row do
+				if x > from and x < to and SILL + Greybox.ROW * (r - 1) >= base then
+					table.insert(centres[r], x)
+					any = true
+				end
+			end
+		end
+		if any then
+			wallWithWindows(from, to, plate, centres, add)
+		else
+			add("", from, to, base, plate)
+		end
+	end
+	table.insert(list, box("Ceiling", 0, ceiling + CEILING / 2, 0, width, CEILING, depth))
+	table.insert(list, box("Roof", 0, ceiling + (CEILING + wall) / 2, 0, outerW, wall - CEILING, outerD))
 	local left, right = {}, {}
 	for _, w in Greybox.windows(width, depth, furniture) do
 		table.insert(if w.x < 0 then left else right, w.z)
 	end
-	sideWall(list, "WallLeft", -width / 2 - wall / 2, depth, plate, left)
-	sideWall(list, "WallRight", width / 2 + wall / 2, depth, plate, right)
+	for _, side in { { "WallLeft", -1, left }, { "WallRight", 1, right } } do
+		local name, x = side[1] :: string, (side[2] :: number) * (width / 2 + wall / 2)
+		local centres = { side[3] :: { number } }
+		for _ = 2, rows or 1 do
+			table.insert(centres, windowCentres(depth))
+		end
+		wallWithWindows(-depth / 2, depth / 2, plate, centres, function(part, from, to, y0, y1)
+			table.insert(list, box(name .. part, x, (y0 + y1) / 2, (from + to) / 2, wall, y1 - y0, to - from))
+		end)
+	end
 	return list
 end
 
@@ -249,13 +305,20 @@ end
 -- the walls, PITCH but at most RISE_MAX over the wall top (the Roof deck's top), gable ends closing it; log corner
 -- posts; a stone skirt round the walls, broken across the porch; a roofed porch at the door, under the main roof and
 -- over the door head (unless `porch` is false: the skirt is then broken across the doorway alone); and, when
--- `chimney`, a stone chimney outside an end wall. Returns the pieces and the ridge top.
+-- `chimney`, a stone chimney outside an end wall. `rise` sets the roof's own rise over the wall top, `porchWidth` and
+-- `porchHead` the porch's width and its roof's height over the door head. Returns the pieces and the ridge top.
 function Greybox.exterior(
 	width: number,
 	depth: number,
 	ceiling: number,
 	door: Scale.Door,
-	extras: { chimney: boolean?, porch: boolean? }?
+	extras: {
+		chimney: boolean?,
+		porch: boolean?,
+		rise: number?,
+		porchWidth: number?,
+		porchHead: number?,
+	}?
 ): ({ Solid }, number)
 	local chimney = extras and extras.chimney
 	local porch = not (extras and extras.porch == false)
@@ -268,7 +331,7 @@ function Greybox.exterior(
 	-- The roof is laid out with its ridge along x, then turned a quarter when the room is deeper than wide.
 	local alongX = width >= depth
 	local length, half = math.max(outerW, outerD), math.min(outerW, outerD) / 2
-	local rise = math.min(PITCH * half, RISE_MAX)
+	local rise = extras and extras.rise or math.min(PITCH * half, RISE_MAX)
 	local angle = math.atan(rise / half)
 	local turn = if alongX then 0 else -math.pi / 2
 	local c, s = math.cos(turn), math.sin(turn)
@@ -316,7 +379,7 @@ function Greybox.exterior(
 	end
 	local skirtY, skirtH, skirtT = (SKIRT_TOP - wall) / 2, SKIRT_TOP + wall, wall / 2 + SKIRT
 	local skirtOut = (SKIRT - wall / 2) / 2 -- the skirt's centre past a wall's outer face
-	local porchW = gap.width + PORCH_EXTRA
+	local porchW = extras and extras.porchWidth or gap.width + PORCH_EXTRA
 	local opening = if porch then porchW else gap.width
 	local front = outerW / 2 + SKIRT - opening / 2 -- each front skirt piece, beside the porch or the door
 	table.insert(out, solid("SkirtBack", 0, skirtY, outerD / 2 + skirtOut, outerW + 2 * SKIRT, skirtH, skirtT))
@@ -335,7 +398,7 @@ function Greybox.exterior(
 	local reach = PORCH_DEPTH + PORCH_EAVE
 	local pitch = math.atan(PORCH_PITCH)
 	local thick = PORCH_ROOF / math.cos(pitch) -- the porch roof's height through
-	local high = gap.height + PORCH_HEAD + reach * PORCH_PITCH -- its underside at the wall
+	local high = gap.height + (extras and extras.porchHead or PORCH_HEAD) + reach * PORCH_PITCH -- underside at wall
 	high = math.min(high, top - EAVE_GAP - thick)
 	if alongX then -- the door wall is an eave side: stay under the eave out to its edge
 		high = math.min(high, eave + OVERHANG * PORCH_PITCH - EAVE_GAP - thick)
@@ -352,6 +415,121 @@ function Greybox.exterior(
 		table.insert(out, solid(`PorchPost{i}`, x, postTop / 2, postZ, PORCH_POST, postTop, PORCH_POST))
 	end
 	return out, ridge
+end
+
+export type Lodge = {
+	z: number, -- the shell's origin, this far behind the site's centre
+	boxes: { Box },
+	solids: { Solid },
+	ridge: number,
+	lamps: { { x: number, y: number, z: number } },
+	lanterns: { { x: number, y: number, z: number } },
+}
+
+-- A cross gable over the door: its face flush with the front wall at `face`, its own roof running back until the main
+-- roof, `rise` over `half` of the depth, covers it.
+local function crossGable(out: { Solid }, width: number, height: number, top: number, face: number, run: number)
+	local wall = Scale.WALL
+	local over = 1.5
+	local angle = math.atan(height / (width / 2))
+	local from = face - OVERHANG
+	for i, u in { -1, 1 } do
+		local turn = -u * math.pi / 2 -- the wedge's full face to the middle, the slope rising to it
+		local x = u * width / 4
+		table.insert(
+			out,
+			solid(`GableCross{i}`, x, top + height / 2, face + wall / 2, wall, height, width / 2, turn, 0, true)
+		)
+		local roof = slope(
+			`CrossRoof{i}`,
+			-(width / 2 + over),
+			top - over * math.tan(angle),
+			width / 2 + over,
+			angle,
+			-1,
+			face + run - from,
+			wall
+		)
+		roof.cx, roof.cz, roof.yaw = math.sin(turn) * roof.cz, (from + face + run) / 2, turn
+		table.insert(out, roof)
+	end
+end
+
+-- A balcony over the porch: its floor the porch's full width, a rail round its open sides.
+local function balcony(out: { Solid }, width: number, face: number)
+	local front = face - PORCH_DEPTH
+	local floorY = BALCONY - BALCONY_FLOOR / 2
+	table.insert(out, solid("BalconyDeck", 0, floorY, face - PORCH_DEPTH / 2, width, BALCONY_FLOOR, PORCH_DEPTH))
+	local railY = BALCONY + RAIL
+	table.insert(out, solid("BalconyRail", 0, railY, front + 0.25, width, 0.4, 0.5))
+	for i, u in { -1, 1 } do
+		local x = u * (width / 2 - 0.25)
+		table.insert(out, solid(`BalconyRailSide{i}`, x, railY, face - PORCH_DEPTH / 2, 0.5, 0.4, PORCH_DEPTH))
+	end
+	local n = math.floor(width / BALUSTER_EVERY)
+	for i = 1, n - 1 do
+		local x = -width / 2 + width * i / n
+		table.insert(out, solid(`BalconyBaluster{i}`, x, BALCONY + RAIL / 2, front + 0.25, 0.3, RAIL, 0.3))
+	end
+end
+
+-- A lodge at `level` (Scale.LODGE_LEVELS), in the frame of its own shell: building() and exterior() at its size, its
+-- windows clear of `furniture` (the level's, in the site's frame), its chimneys up from the attic floor, cross gable,
+-- balcony, porch posts, hung lamps and lanterns.
+function Greybox.lodge(level: Scale.LodgeLevel, furniture: { Furniture.Piece }): Lodge
+	local spec = Scale.BUILDINGS.lodge
+	local width, depth, ceiling = spec.width, level.depth, level.ceiling
+	local z = (depth - spec.depth) / 2
+	local shifted = {}
+	for _, p in furniture do
+		local moved = table.clone(p)
+		moved.cz -= z
+		table.insert(shifted, moved)
+	end
+	local door = spec.door :: Scale.Door
+	local boxes = Greybox.building(width, depth, ceiling, door, shifted, level.windows, level.front)
+	local solids, ridge = Greybox.exterior(width, depth, ceiling, door, {
+		rise = level.rise,
+		porchWidth = level.porch,
+		porchHead = level.porchHead,
+	})
+	local top = ceiling + Scale.WALL
+	local half = depth / 2 + Scale.WALL
+	local face = -half
+	for i, x in level.chimneys do
+		local high = ridge + CHIMNEY_OVER - 1
+		table.insert(solids, solid(`Chimney{i}`, x, (top + high) / 2, half * 0.4, 3, high - top, 3))
+	end
+	local gable = level.gable
+	if gable then
+		crossGable(solids, gable.width, gable.rise, top, face, (gable.rise + 1.5) * half / level.rise)
+	end
+	if level.balcony then
+		balcony(solids, level.porch, face)
+		local post: Solid? = nil
+		for _, s in solids do
+			post = if s.name == "PorchPost1" then s else post
+		end
+		local p = assert(post, "a balcony needs the porch")
+		for i, x in { -12, -6, 6, 12 } do
+			table.insert(solids, solid(`PorchPost{i + 2}`, x, p.cy, p.cz, p.sx, p.sy, p.sz))
+		end
+	end
+	local lamps = Greybox.lights(width, depth, ceiling)
+	for i, lamp in lamps do
+		lamp.y = math.min(lamp.y, HUNG)
+		if ceiling - lamp.y > 2 then
+			table.insert(solids, solid(`HungLamp{i}`, lamp.x, lamp.y, lamp.z, 1.2, 0.6, 1.2))
+			local from = lamp.y + 0.3
+			table.insert(solids, solid(`LampCord{i}`, lamp.x, (from + ceiling) / 2, lamp.z, CORD, ceiling - from, CORD))
+		end
+	end
+	local lanterns = {}
+	for i, l in level.lanterns do
+		table.insert(solids, solid(`Lantern{i}`, l.x, l.y, face - l.out, 0.8, 1.2, 0.8))
+		table.insert(lanterns, { x = l.x, y = l.y, z = face - l.out })
+	end
+	return { z = z, boxes = boxes, solids = solids, ridge = ridge, lamps = lamps, lanterns = lanterns }
 end
 
 -- Post centres along one edge of length `length`, corners included, at most POST_SPACING apart.
