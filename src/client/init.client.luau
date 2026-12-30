@@ -238,6 +238,7 @@ list(rows, HudLayout.ROSTER_GAP)
 local shop = panel("Shop", gui)
 shop.Visible = false
 shop.ZIndex = 2 -- over the camper list, which the shop's outfits can reach
+shop.BackgroundTransparency = 0 -- so nothing under it reads through
 local shopRows = Instance.new("ScrollingFrame")
 shopRows.Size = UDim2.fromScale(1, 1)
 shopRows.BackgroundTransparency = 1
@@ -252,6 +253,7 @@ list(shopRows, 6)
 local card = panel("OutfitCard", gui, 0)
 card.Visible = false
 card.ZIndex = 2
+card.BackgroundTransparency = 0
 local figure = Instance.new("ViewportFrame")
 figure.Name = "Figure"
 figure.BackgroundColor3 = Color3.fromRGB(236, 226, 204)
@@ -730,15 +732,15 @@ local function addOutfitRows(nextOrder: () -> number)
 			swatch.BorderSizePixel = 0
 			swatch.Parent = row
 		end
-		local name = text(row, 38, 16, 0)
+		local name = text(row, 38, 15, 0)
 		name.Position = UDim2.fromOffset(34, 0)
-		name.Size = UDim2.new(1, -34 - 96, 1, 0)
+		name.Size = UDim2.new(1, -34 - 90, 1, 0)
 		name.TextTruncate = Enum.TextTruncate.AtEnd
 		name.Text = outfit.name
 		local made = outfitButton(row, outfit, state, choose)
 		made.AnchorPoint = Vector2.new(1, 0)
 		made.Position = UDim2.fromScale(1, 0)
-		made.Size = UDim2.new(0, 92, 1, 0)
+		made.Size = UDim2.new(0, 86, 1, 0)
 	end
 end
 

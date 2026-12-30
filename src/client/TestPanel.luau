@@ -17,6 +17,7 @@ export type Kit = {
 	list: (parent: GuiObject, spacing: number) -> UIListLayout,
 	text: (parent: Instance, height: number, size: number, order: number) -> TextLabel,
 	button: (parent: Instance, label: string, color: Color3, order: number, onClick: () -> ()) -> TextButton,
+	openOutfits: () -> (),
 }
 
 local TestPanel = {}
@@ -37,6 +38,12 @@ end
 function TestPanel.start(gui: ScreenGui, kit: Kit)
 	local remote = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("TestPanel") :: RemoteEvent
 	local campState = ReplicatedStorage:WaitForChild("CampState")
+	-- The server's answer to a button that shows something on this screen.
+	remote.OnClientEvent:Connect(function(what: unknown)
+		if what == "outfits" then
+			kit.openOutfits()
+		end
+	end)
 
 	local frame = kit.panel("TestPanel", gui)
 	frame.ClipsDescendants = true
