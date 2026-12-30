@@ -579,6 +579,86 @@ describe("the light and the views", function()
 	end)
 end)
 
+describe("the scenes of the lodge levels", function()
+	-- A made-up scene: a lodge and another thing, a camper, and ground 1 stud a column too high everywhere, under water.
+	local function scene(): any
+		local ground, water, materials = {}, {}, {}
+		local nx, nz = 80, 80
+		for c = 1, nx * nz do
+			ground[c], water[c], materials[c] = 30, 31, "Sand"
+		end
+		return {
+			parts = { { path = "Camp/Sites/lodge_1/Floor" }, { path = "Camp/Greybox/washhouse/Floor" } },
+			billboards = { { path = "Camp/Sites/lodge_1/Roof", range = 85 }, { path = "Camp/Lots/x", range = 85 } },
+			figures = { {} },
+			terrain = {
+				x0 = -260,
+				z0 = 40,
+				nx = nx,
+				nz = nz,
+				voxel = 4,
+				ground = ground,
+				water = water,
+				materials = materials,
+			},
+		}
+	end
+	local function column(t: any, x: number, z: number): number
+		return math.floor((x - t.x0) / t.voxel) * t.nz + math.floor((z - t.z0) / t.voxel) + 1
+	end
+
+	it("draws the row alone, nobody in it, its names readable from any distance", function()
+		local row = scene()
+		Scene.rowOnly(row)
+		expect(#row.parts).toBe(1)
+		expect(#row.billboards).toBe(1)
+		expect(row.billboards[1].range).toBe(1e9)
+		expect(#row.figures).toBe(0)
+	end)
+
+	it("lays the ground flat and dry just under the lodges' floors, and leaves it alone far off", function()
+		local row = scene()
+		Scene.rowOnly(row)
+		local t = row.terrain
+		for _, spot in Views.ROW do
+			for _, at in { { -19, -14 }, { 19, 19 }, { 0, 0 } } do
+				local c = column(t, spot.x + at[1], spot.z + at[2])
+				expect(t.ground[c] < spot.y and t.ground[c] > spot.y - 1).toBe(true)
+				expect(t.water[c]).toBe(false)
+				expect(t.materials[c]).toBe("Grass")
+			end
+		end
+		local far = column(t, 50, 340)
+		expect(t.ground[far]).toBe(30)
+		expect(t.water[far]).toBe(31)
+		expect(t.materials[far]).toBe("Sand")
+	end)
+
+	it("looks at the row from near enough to fill the picture, and at each lodge of it", function()
+		local views = Views.lodges()
+		expect(#views).toBe(2 + #Views.ROW)
+		local head, across = views[1], Views.ROW[4].x - Views.ROW[1].x + 38
+		-- A 16:9 picture at Roblox's 70 degrees up and down takes in this much at the lodges' fronts.
+		local wide = 2 * (head.from[3] - (Views.ROW[1].z + 19)) * math.tan(math.rad(35)) * 16 / 9
+		expect(across < wide and across > 0.8 * wide).toBe(true)
+	end)
+
+	it("looks at Lodge 1 in the camp from the middle of it, and from about 150 studs", function()
+		local lodge = sites.lodge_1
+		local views = Views.lodgeCamp()
+		expect(#views).toBe(2)
+		local function off(v: any): number
+			return math.sqrt((v.from[1] - lodge.x) ^ 2 + (v.from[3] - lodge.z) ^ 2)
+		end
+		local head = assert(views[1].head, "a player's view")
+		expect(math.sqrt((head[1] - Sites.FLAGPOLE.x) ^ 2 + (head[3] - Sites.FLAGPOLE.z) ^ 2) < 20).toBe(true)
+		expect(math.abs(off(views[2]) - 150) < 10).toBe(true)
+		for _, v in views do
+			expect(math.abs(v.to[1] - lodge.x) + math.abs(v.to[3] - lodge.z) < 1).toBe(true)
+		end
+	end)
+end)
+
 describe("a world nobody draws", function()
 	it("records nothing", function()
 		expect(Roblox.new(1).drawing).toBe(nil)

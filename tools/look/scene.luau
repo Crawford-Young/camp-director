@@ -7,6 +7,7 @@ local CampDay = require("../../src/shared/CampDay")
 local Economy = require("../../src/shared/Economy")
 local Heightmap = require("../../src/shared/Heightmap")
 local Roblox = require("../../tests/roblox")
+local Scale = require("../../src/shared/Scale")
 local Sites = require("../../src/shared/Sites")
 local Terrain = require("./terrain")
 local Views = require("./views")
@@ -39,6 +40,43 @@ function Scene.lodgeRow(world: any)
 		for _, part in model:GetDescendants() do
 			if part:IsA("BasePart") then
 				part.CFrame += by
+			end
+		end
+	end
+end
+
+local SUNK, BLEND = 0.4, 20 -- the row's ground under its floors, and how far it takes to meet the camp's again
+
+-- Of a scene with the row in it: only the row, with nobody about to pass for part of it, on ground laid flat (the real
+-- ground pokes up through the porches), its names shown from however far.
+function Scene.rowOnly(shown: any)
+	for _, kind in { "parts", "billboards" } do
+		local kept = {}
+		for _, thing in shown[kind] do
+			if string.find(thing.path, "Sites/lodge_", 1, true) then
+				table.insert(kept, thing)
+			end
+		end
+		shown[kind] = kept
+	end
+	for _, sign in shown.billboards do
+		sign.range = 1e9
+	end
+	shown.figures = {}
+	local t = shown.terrain
+	local first, last = Views.ROW[1], Views.ROW[#Views.ROW]
+	local half = Scale.BUILDINGS.lodge.width / 2 + 6
+	local west, east, north, south = first.x - half, last.x + half, first.z - 30, first.z + 110
+	for i = 1, t.nx do
+		local x = t.x0 + (i - 0.5) * t.voxel
+		for k = 1, t.nz do
+			local z = t.z0 + (k - 0.5) * t.voxel
+			local away = math.max(west - x, x - east, north - z, z - south, 0)
+			if away < BLEND then
+				local c = (i - 1) * t.nz + k
+				local flat = first.y - SUNK
+				t.ground[c] = flat + (t.ground[c] - flat) * away / BLEND
+				t.water[c], t.materials[c] = false, "Grass"
 			end
 		end
 	end

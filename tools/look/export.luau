@@ -1,5 +1,5 @@
 --!nocheck
--- Writes one scene for tools/look's page: lune run tools/look/export <season> <hour> <full: true|false> <file.json> [lodges].
+-- Writes one scene for tools/look's page: lune run tools/look/export <season> <hour> <full: true|false> <file.json> [row|camp].
 -- Not --!strict: Scene's tables hold whatever the stand-ins gave.
 
 local Scene = require("./scene")
@@ -8,26 +8,24 @@ local fs = require("@lune/fs")
 local process = require("@lune/process")
 local serde = require("@lune/serde")
 
+-- "row": the four lodge levels side by side. "camp": the camp's own Lodge 1, from further off.
 local season, hour, full, file, lodges = unpack(process.args)
-assert(file, "usage: export <season> <hour> <full: true|false> <file.json> [lodges]")
+assert(file, "usage: export <season> <hour> <full: true|false> <file.json> [row|camp]")
+assert(lodges == nil or lodges == "row" or lodges == "camp", `no such lodge scene: {lodges}`)
 
 local shown = Scene.capture({
 	season = assert(tonumber(season), "the season is a number"),
 	hour = assert(tonumber(hour), "the hour is a number, 0 to 24"),
 	full = full == "true",
-	act = if lodges then Scene.lodgeRow else nil,
+	act = if lodges == "row" then Scene.lodgeRow else nil,
 })
-if lodges then
+if lodges == "row" then
 	shown.views = Views.lodges()
-	-- Only the row is drawn: nothing else of the camp stands in front of it or passes for part of it.
-	for _, kind in { "parts", "billboards" } do
-		local kept = {}
-		for _, thing in shown[kind] do
-			if string.find(thing.path, "Sites/lodge_", 1, true) then
-				table.insert(kept, thing)
-			end
-		end
-		shown[kind] = kept
+	Scene.rowOnly(shown)
+elseif lodges == "camp" then
+	shown.views = {}
+	for _, view in Views.lodgeCamp() do
+		table.insert(shown.views, Views.clear(view, shown.parts))
 	end
 end
 shown.world = nil

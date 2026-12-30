@@ -422,6 +422,7 @@ export type Lodge = {
 	boxes: { Box },
 	solids: { Solid },
 	ridge: number,
+	peak: number, -- the top of whatever stands highest on the roof
 	lamps: { { x: number, y: number, z: number } },
 	lanterns: { { x: number, y: number, z: number } },
 }
@@ -496,8 +497,10 @@ function Greybox.lodge(level: Scale.LodgeLevel, furniture: { Furniture.Piece }):
 	local top = ceiling + Scale.WALL
 	local half = depth / 2 + Scale.WALL
 	local face = -half
+	local peak = ridge -- the highest thing on the roof, for what has to clear it
 	for i, x in level.chimneys do
 		local high = ridge + CHIMNEY_OVER + 1
+		peak = math.max(peak, high)
 		table.insert(solids, solid(`Chimney{i}`, x, (top + high) / 2, half / 4, CHIMNEY, high - top, CHIMNEY))
 	end
 	local gable = level.gable
@@ -529,7 +532,7 @@ function Greybox.lodge(level: Scale.LodgeLevel, furniture: { Furniture.Piece }):
 		table.insert(solids, solid(`Lantern{i}`, l.x, l.y, face - l.out, 1, 1.5, 1))
 		table.insert(lanterns, { x = l.x, y = l.y, z = face - l.out })
 	end
-	return { z = z, boxes = boxes, solids = solids, ridge = ridge, lamps = lamps, lanterns = lanterns }
+	return { z = z, boxes = boxes, solids = solids, ridge = ridge, peak = peak, lamps = lamps, lanterns = lanterns }
 end
 
 -- Post centres along one edge of length `length`, corners included, at most POST_SPACING apart.

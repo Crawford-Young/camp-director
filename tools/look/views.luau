@@ -141,11 +141,23 @@ Views.ROW = table.freeze({
 	{ x = -39, y = 18.5, z = 118 },
 })
 
--- The row from about 150 studs, head on and from one side, and each lodge from nearer.
+-- The whole row head on and from one side, filling the picture, and each lodge of it from nearer.
 function Views.lodges(): { View }
+	local middle = (Views.ROW[1].x + Views.ROW[#Views.ROW].x) / 2
+	local y, z = Views.ROW[1].y, Views.ROW[1].z
 	local out: { View } = {
-		{ name = "levels", title = "Lodge levels 1 to 4", from = { -105, 42, 258 }, to = { -105, 36, 118 } },
-		{ name = "levels-angle", title = "The levels from one side", from = { -210, 62, 230 }, to = { -80, 30, 118 } },
+		{
+			name = "levels",
+			title = "Lodge levels 1 to 4",
+			from = { middle, y + 32, z + 96 },
+			to = { middle, y + 17, z },
+		},
+		{
+			name = "levels-angle",
+			title = "The levels from one side",
+			from = { middle - 100, y + 52, z + 78 },
+			to = { middle - 6, y + 8, z },
+		},
 	}
 	for level, spot in Views.ROW do
 		table.insert(out, {
@@ -156,6 +168,25 @@ function Views.lodges(): { View }
 		})
 	end
 	return out
+end
+
+-- Lodge 1 where it stands in the camp: by a player at the flagpole, and from about 150 studs between the mess hall and the arts pavilion.
+function Views.lodgeCamp(): { View }
+	local lodge
+	for _, site in Sites.all() do
+		lodge = if site.id == "lodge_1" then site else lodge
+	end
+	local y = floor(lodge)
+	return {
+		-- Past the pole, or it splits the picture.
+		behind("lodge-centre", "Lodge 1 from the flagpole", along(Sites.FLAGPOLE, lodge, 18), lodge, y + 18),
+		{
+			name = "lodge-150",
+			title = "Lodge 1 from 150 studs",
+			from = { lodge.x - 70, y + 55, lodge.z + 133 },
+			to = { lodge.x, y + 15, lodge.z },
+		},
+	}
 end
 
 return Views
