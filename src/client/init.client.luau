@@ -755,7 +755,7 @@ end
 local function placeShop()
 	local screen = gui.AbsoluteSize
 	if shopPage == "camp" then
-		place(shop, HudLayout.shop(screen.X, screen.Y))
+		place(shop, HudLayout.shop(screen.X, screen.Y, touching()))
 		return
 	end
 	local at = HudLayout.wardrobe(screen.X, screen.Y)
@@ -985,7 +985,7 @@ local function layout()
 	column.Size = UDim2.fromOffset(columnRect.width, 0) -- as tall as its panels
 	placeShop()
 	refreshCard() -- its button stands where the card's size puts it
-	place(shopToggle, HudLayout.shopToggle(screen.X, screen.Y))
+	place(shopToggle, HudLayout.shopToggle(screen.X, screen.Y, touching()))
 	place(soundToggle, HudLayout.sound(screen.X, screen.Y, touching()))
 	place(toast, HudLayout.toast(screen.X, screen.Y))
 	fitRoster(rosterCount)
