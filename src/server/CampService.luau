@@ -1696,18 +1696,20 @@ local function liftOut(filled: (Vector3) -> boolean)
 	end
 end
 
--- Moves every player a rebuilt lodge has walled in, or put a bunk on, into its aisle (Spots.rebuilt).
+-- Moves every player a rebuilt lodge has walled in, or put a bunk on, into its aisle (Spots.makeRoom).
 local function makeRoom(id: string, beds: number)
+	local characters: { Model }, at: { Spots.Position } = {}, {}
 	for _, player in Players:GetPlayers() do
 		local character = player.Character
 		local root = character and character:FindFirstChild("HumanoidRootPart")
 		if character and root and root:IsA("BasePart") then
-			local at = root.Position
-			local to = Spots.rebuilt(id, beds, at.X, at.Y, at.Z)
-			if to then
-				character:PivotTo(character:GetPivot() + Vector3.new(to.x - at.X, 0, to.z - at.Z))
-			end
+			table.insert(characters, character)
+			table.insert(at, { x = root.Position.X, y = root.Position.Y, z = root.Position.Z })
 		end
+	end
+	for i, to in Spots.makeRoom(id, beds, at) do
+		local character, from = characters[i], at[i]
+		character:PivotTo(character:GetPivot() + Vector3.new(to.x - from.x, 0, to.z - from.z))
 	end
 end
 

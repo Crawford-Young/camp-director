@@ -23,6 +23,7 @@ export type Spot = { x: number, z: number, y: number?, facing: Point?, inside: b
 -- A bed: (x, y, z) the middle of its mattress top, head the level unit direction the sleeper's head points, and stand
 -- the standing spot its sleeper gets in from and out to.
 export type Bunk = { x: number, y: number, z: number, head: Point, stand: Spot }
+export type Position = { x: number, y: number, z: number }
 
 local Spots = {}
 
@@ -587,6 +588,16 @@ function Spots.rebuilt(id: string, beds: number, x: number, y: number, z: number
 	end
 	local wx, wz = toWorld(site, 0, math.min(lz, back - BODY))
 	return table.freeze({ x = wx, z = wz })
+end
+
+-- Where each of the players at `at` goes when the lodge `id` is rebuilt round them with `beds` beds, by its index in
+-- `at`: Spots.rebuilt's point; none for a player it leaves.
+function Spots.makeRoom(id: string, beds: number, at: { Position }): { [number]: Point }
+	local out: { [number]: Point } = {}
+	for i, p in at do
+		out[i] = Spots.rebuilt(id, beds, p.x, p.y, p.z)
+	end
+	return out
 end
 
 -- The point inside a walk-in shell's door that a camper walks in and out by; nil for a site with no shell.
