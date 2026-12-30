@@ -107,6 +107,8 @@ local function attach(model: Model)
 	end
 
 	local blob = BlobPhysics.BLOB
+	-- Keep the flat zone pads invisible once the curved BlobMesh (already painted with red ends) loads.
+	local padTransparency = if meshPart and meshPart:IsA("BasePart") then 1 else 0.25
 	local jumpPad = makeZonePad(
 		model,
 		"JumpZonePad",
@@ -121,6 +123,8 @@ local function attach(model: Model)
 		Vector3.new(blob.sx - 2, 0.12, 10),
 		LAUNCH_PAD_COLOR
 	)
+	jumpPad.Transparency = padTransparency
+	launchPad.Transparency = padTransparency
 	local jumpZOffset = BlobPhysics.JUMP_ANCHOR.z - blob.cz
 	local launchZOffset = BlobPhysics.LAUNCH_ANCHOR.z - blob.cz
 
@@ -293,12 +297,14 @@ local function attach(model: Model)
 		end)
 	)
 
-	-- The mesh loads after the box (Art): it moves with it from then on.
+	-- The mesh loads after the box (Art): it moves with it from then on and hides the flat zone pads.
 	table.insert(
 		conns,
 		model.ChildAdded:Connect(function(child: Instance)
 			if child.Name == "BlobMesh" and child:IsA("BasePart") then
 				table.insert(targets, { part = child, baseSize = child.Size, baseCFrame = child.CFrame })
+				jumpPad.Transparency = 1
+				launchPad.Transparency = 1
 			end
 		end)
 	)
