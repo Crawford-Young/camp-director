@@ -144,6 +144,15 @@ describe("TestChecks", function()
 		expect(TestChecks.profile(save, "unwatched").counselors).toBe(0)
 	end)
 
+	it("starts the shopping camp with only the default outfit, so there is one to buy", function()
+		local dressed = TestChecks.copy(save)
+		dressed.outfits, dressed.outfit = { "lifeguard", "trailGuide" }, "trailGuide"
+		local camp = TestChecks.profile(dressed, "shopping")
+		expect(camp.outfits).toEqual({})
+		expect(camp.outfit).toBe("classicGreen")
+		expect(dressed.outfit).toBe("trailGuide")
+	end)
+
 	it("leaves the car camp a lodge to buy and one to upgrade", function()
 		local cars = TestChecks.profile(save, "cars")
 		expect(#cars.cabinLevels < Seasons.maxCabins(cars.rebirths)).toBe(true)

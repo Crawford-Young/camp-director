@@ -268,7 +268,7 @@ local function cardLine(name: string, size: number): TextLabel
 	return label
 end
 local cardName = cardLine("OutfitName", 15)
-local cardHow = cardLine("How", 13)
+local cardHow = cardLine("How", 12) -- one line in the narrowest card
 
 local shopToggle = Instance.new("TextButton")
 shopToggle.BackgroundColor3 = GREEN
@@ -507,8 +507,14 @@ end
 
 -- Which of the shop's two pages is up: what the camp and player can buy, or the counselors' outfits.
 local shopPage: "camp" | "outfits" = "camp"
--- The outfit tapped or hovered; the worn one shows until then.
+-- The outfit tapped; the worn one shows until then.
 local picked: string? = nil
+-- The outfit buttons do nothing just after the page opens: a double tap on the button that opens it lands on them.
+local OPENING = 0.4
+local armed = false
+local openings = 0
+-- The camp's cash on the outfits page, which covers the HUD's own on a small screen.
+local pageCash: TextLabel? = nil
 
 local function wornId(): string
 	local worn = CampState:GetAttribute("Outfit")
@@ -579,7 +585,7 @@ local function outfitButton(parent: Instance, outfit: Outfits.Outfit, state: str
 	end
 	local action = button(parent, label, color, 0, function()
 		first()
-		if request then
+		if request and armed then
 			request()
 		end
 	end)
@@ -701,7 +707,7 @@ local function pick(id: string)
 	refreshCard()
 end
 
--- A row per outfit, in catalog order, each a direct way to get it with its price shown. A tap or a mouse on a row picks
+-- A row per outfit, in catalog order, each a direct way to get it with its price shown. A tap or click on a row picks
 -- it for the card; nothing is bought until a button is pressed.
 local function addOutfitRows(nextOrder: () -> number)
 	for _, outfit in Outfits.CATALOG do
@@ -722,7 +728,6 @@ local function addOutfitRows(nextOrder: () -> number)
 		local function choose()
 			pick(outfit.id)
 		end
-		row.MouseEnter:Connect(choose)
 		row.Activated:Connect(choose)
 		for i, colour in { outfit.shirt, outfit.shorts } do
 			local swatch = Instance.new("Frame")
@@ -735,7 +740,7 @@ local function addOutfitRows(nextOrder: () -> number)
 		local name = text(row, 38, 15, 0)
 		name.Position = UDim2.fromOffset(34, 0)
 		name.Size = UDim2.new(1, -34 - 90, 1, 0)
-		name.TextTruncate = Enum.TextTruncate.AtEnd
+		name.TextWrapped = true -- the rows are narrower on a low screen
 		name.Text = outfit.name
 		local made = outfitButton(row, outfit, state, choose)
 		made.AnchorPoint = Vector2.new(1, 0)
@@ -769,6 +774,7 @@ local function rebuildShop()
 		end
 	end
 	packButton = nil
+	pageCash = nil
 	local order = 0
 	local function nextOrder(): number
 		order += 1
@@ -789,9 +795,24 @@ local function rebuildShop()
 	end
 	placeShop()
 	if shopPage == "outfits" then
-		add("Back to the shop", INK, function()
+		local top = Instance.new("Frame")
+		top.Name = "Top"
+		top.Size = UDim2.new(1, 0, 0, 38)
+		top.BackgroundTransparency = 1
+		top.LayoutOrder = nextOrder()
+		top.Parent = shopRows
+		local back = button(top, "Back", INK, 0, function()
 			turnTo("camp")
-		end).Name = "Back"
+		end)
+		back.Name = "Back"
+		back.Size = UDim2.new(0, 86, 1, 0)
+		local cash = text(top, 38, 20, 0)
+		cash.Name = "Cash"
+		cash.Position = UDim2.fromOffset(94, 0)
+		cash.Size = UDim2.new(1, -94, 1, 0)
+		cash.TextXAlignment = Enum.TextXAlignment.Right
+		cash.Text = Format.cash(number(CampState, "Cash"))
+		pageCash = cash
 		addOutfitRows(nextOrder)
 		refreshCard()
 		return
@@ -828,6 +849,12 @@ function turnTo(page: "camp" | "outfits")
 	picked = nil
 	angle = 0
 	shopRows.CanvasPosition = Vector2.new()
+	armed = false
+	openings += 1
+	local opening = openings
+	task.delay(OPENING, function()
+		armed = opening == openings
+	end)
 	rebuildShop()
 end
 
@@ -1071,6 +1098,9 @@ end)
 while true do
 	local cash = number(CampState, "Cash")
 	cashLabel.Text = Format.cash(cash)
+	if pageCash then
+		pageCash.Text = Format.cash(cash)
+	end
 	incomeLabel.Text = `+{Format.cash(number(CampState, "IncomePerMinute"))} / min`
 	local stars = number(CampState, "Stars")
 	starsLabel.Text = `{starText(stars)}  {stars}`

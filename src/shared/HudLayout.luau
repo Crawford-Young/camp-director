@@ -27,6 +27,12 @@ local PANEL_LEAST = 200
 -- The shop's outfit card: how wide beside the rows, and how tall over them on a screen too narrow for that.
 local CARD_LEAST, CARD_MOST, CARD_TALL = 140, 220, 170
 local CARD_GAP, CARD_PAD = 8, 8
+-- On a screen too low to stack them: the card's width, and the narrowest rows that still read.
+local CARD_NARROW, ROWS_NARROW = 132, 200
+-- The lowest stacked rows worth having: the Back row, one outfit and the panel's padding.
+local ROWS_LEAST = 2 * 38 + 6 + 2 * 10
+-- A card this wide has its words beside the figure.
+local CARD_WIDE = 280
 
 local function rect(x: number, y: number, width: number, height: number): Rect
 	return { x = x, y = y, width = math.max(0, width), height = math.max(0, height) }
@@ -111,6 +117,13 @@ function HudLayout.wardrobe(width: number, height: number): { shop: Rect, card: 
 	end
 	local tall = math.max(0, math.min(SHOP_HEIGHT, bottom - EDGE))
 	local under = CARD_TALL + CARD_GAP
+	local narrow = math.min(SHOP_WIDTH, right - EDGE - CARD_GAP - CARD_NARROW)
+	if tall - under < ROWS_LEAST and narrow >= ROWS_NARROW then
+		return {
+			shop = rect(EDGE, shop.y, narrow, shop.height),
+			card = rect(EDGE + narrow + CARD_GAP, shop.y, CARD_NARROW, shop.height),
+		}
+	end
 	return {
 		card = rect(shop.x, bottom - tall, SHOP_WIDTH, math.min(CARD_TALL, tall)),
 		shop = rect(shop.x, bottom - tall + under, SHOP_WIDTH, tall - under),
@@ -120,7 +133,7 @@ end
 -- Where the outfit card's pieces stand in it: the figure beside the words in a wide card, over them in a tall one.
 function HudLayout.outfitCard(width: number, height: number): { figure: Rect, name: Rect, how: Rect, action: Rect }
 	local inner = width - 2 * CARD_PAD
-	if width > height then
+	if width >= CARD_WIDE then
 		local figure = rect(CARD_PAD, CARD_PAD, 120, height - 2 * CARD_PAD)
 		local x = figure.x + figure.width + CARD_GAP
 		local words = width - CARD_PAD - x

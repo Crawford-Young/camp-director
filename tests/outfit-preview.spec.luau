@@ -61,6 +61,9 @@ local function open(width: number?, height: number?, staff: boolean?): any
 	function here.toggle()
 		here.tap(here.find(here.gui, "Shop"))
 	end
+	function here.back(): any
+		return here.shop():FindFirstChild("Top"):FindFirstChild("Back")
+	end
 	function here.wardrobe()
 		here.toggle()
 		here.tap(here.shop():FindFirstChild("Wardrobe"))
@@ -119,7 +122,7 @@ describe("the shop's outfits", function()
 		expect(at.card().Action.Text).toBe("Wearing")
 	end)
 
-	it("show each listed outfit in its own colours on a tap or a mouse, buying nothing", function()
+	it("show each listed outfit in its own colours on a tap, not under a passing mouse, buying nothing", function()
 		local listed = 0
 		for _, outfit in Outfits.CATALOG do
 			local row = at.row(outfit.id)
@@ -128,9 +131,15 @@ describe("the shop's outfits", function()
 				at.tap(row)
 				expect(at.wears()).toBe(colours(outfit.id))
 				expect(at.card().OutfitName.Text).toBe(outfit.name)
-				at.world.hover(at.row("classicGreen"))
-				at.world.hover(row)
+				-- On the way to the card's button the mouse crosses other rows; the button must stay this outfit's.
+				local says = at.card().Action.Text
+				for _, other in Outfits.CATALOG do
+					if at.row(other.id) then
+						at.world.hover(at.row(other.id))
+					end
+				end
 				expect(at.wears()).toBe(colours(outfit.id))
+				expect(at.card().Action.Text).toBe(says)
 			end
 		end
 		expect(listed).toBe(4) -- the two Robux outfits have no pass yet, so the shop leaves them out
@@ -201,7 +210,7 @@ describe("the shop's outfits", function()
 		at.wardrobe()
 		expect(at.frames()).toBe(1)
 		expect(at.wears()).toBe(colours("classicGreen"))
-		at.tap(at.shop():FindFirstChild("Back"))
+		at.tap(at.back())
 		expect(at.card().Visible).toBe(false)
 		expect(at.frames()).toBe(0)
 		expect(at.shop():FindFirstChild("Wardrobe") ~= nil).toBe(true)
@@ -232,7 +241,7 @@ describe("the shop's outfits", function()
 		at.run(FRAME)
 		expect(card.Position.Y.Offset).toBe(32)
 		expect(shop.Position.Y.Offset).toBe(210)
-		at.tap(at.shop():FindFirstChild("Back"))
+		at.tap(at.back())
 		expect(shop.Position.Y.Offset).toBe(66) -- the camp's shop stands where it did
 	end)
 end)
@@ -265,6 +274,57 @@ describe("the outfit card without its counselor", function()
 		rig.Parent = folder
 		at.run(1)
 		expect(at.wears()).toBe(colours("classicGreen"))
+	end)
+end)
+
+describe("the outfits page", function()
+	it("ignores its buy buttons for a moment after opening, so a double tap buys nothing", function()
+		local at = open()
+		at.wardrobe() -- a quarter of a second ago
+		at.tap(at.find(at.row("lifeguard"), "$6,000"))
+		expect(#at.world.sent).toBe(0)
+		at.tap(at.back())
+		at.tap(at.shop():FindFirstChild("Wardrobe"))
+		at.tap(at.row("lifeguard"))
+		at.tap(at.back())
+		at.tap(at.shop():FindFirstChild("Wardrobe")) -- the earlier opening's wait must not arm this one
+		at.tap(at.card().Action)
+		expect(#at.world.sent).toBe(0)
+	end)
+
+	it("buys and wears from a row's own button", function()
+		local at = open()
+		at.wardrobe()
+		at.run(1)
+		at.tap(at.find(at.row("lifeguard"), "$6,000"))
+		at.run(1)
+		expect(table.concat(at.world.sent[1], " ")).toBe("Buy outfit lifeguard")
+		at.tap(at.find(at.row("classicGreen"), "Wear"))
+		at.run(1)
+		expect(table.concat(at.world.sent[2], " ")).toBe("Buy wear classicGreen")
+	end)
+
+	it("shows the camp's cash and keeps it up to date", function()
+		local at = open()
+		at.wardrobe()
+		at.run(1)
+		local cash = at.shop():FindFirstChild("Top"):FindFirstChild("Cash")
+		local before = cash.Text
+		expect(before).toBe("$50,000")
+		at.tap(at.find(at.row("lifeguard"), "$6,000"))
+		at.run(1)
+		expect(at.shop():FindFirstChild("Top"):FindFirstChild("Cash").Text).toBe("$44,000")
+	end)
+
+	it("puts a director who becomes staff back on the ordinary shop", function()
+		local at = open()
+		at.wardrobe()
+		at.player:SetAttribute("Role", "Staff")
+		at.run(FRAME)
+		expect(at.card().Visible).toBe(false)
+		expect(at.frames()).toBe(0)
+		expect(at.row("lifeguard")).toBe(nil)
+		expect(at.shop():FindFirstChild("Top")).toBe(nil)
 	end)
 end)
 

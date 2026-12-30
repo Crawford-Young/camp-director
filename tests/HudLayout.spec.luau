@@ -192,6 +192,23 @@ describe("HudLayout.wardrobe", function()
 			expect(layout.card.width >= 140 and layout.card.height >= 150).toBe(true)
 		end)
 	end
+	for _, low in { { 533, 262 }, { 480, 262 } } do
+		local width, height = low[1], low[2]
+		it(`puts narrower pieces side by side on a low {width}x{height} screen`, function()
+			local layout = HudLayout.wardrobe(width, height)
+			-- The Back row and at least one outfit.
+			expect(layout.shop.height >= 2 * 38 + 6 + 2 * 10).toBe(true)
+			expect(layout.shop.width >= 220 and layout.card.width >= 120).toBe(true)
+			expect(covers(layout.card, layout.shop)).toBe(false)
+			for _, rect in { layout.card, layout.shop } do
+				expect(inside(rect, width, height)).toBe(true)
+				expect(covers(rect, HudLayout.jumpButton(width, height))).toBe(false)
+				expect(covers(rect, HudLayout.shopToggle(width, height))).toBe(false)
+			end
+			local parts = HudLayout.outfitCard(layout.card.width, layout.card.height)
+			expect(parts.action.width >= 92 and parts.figure.height >= 75).toBe(true)
+		end)
+	end
 	it("stands the card to the right of the shop where there's room", function()
 		local layout = HudLayout.wardrobe(568, 262)
 		expect(layout.shop).toEqual({ x = 12, y = 12, width = 300, height = 186 })
@@ -233,6 +250,13 @@ describe("HudLayout.outfitCard", function()
 			expect(parts.name.height >= 32 and parts.how.height >= 16).toBe(true)
 		end)
 	end
+	it("keeps the words the card's width in a side card wider than it is high", function()
+		for _, height in { 200, 219 } do
+			local parts = HudLayout.outfitCard(220, height)
+			expect(parts.name.width >= 200 and parts.action.width >= 200).toBe(true)
+			expect(parts.figure.height >= 75).toBe(true)
+		end
+	end)
 	it("puts the figure beside the words in a wide card, over them in a tall one", function()
 		local wide, tall = HudLayout.outfitCard(300, 170), HudLayout.outfitCard(145, 186)
 		expect(wide.name.x >= wide.figure.x + wide.figure.width).toBe(true)

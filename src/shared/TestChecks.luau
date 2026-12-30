@@ -3,6 +3,7 @@
 -- the server's TestPanel acts on a button, and only in Studio.
 
 local Economy = require("./Economy")
+local Outfits = require("./Outfits")
 local SaveData = require("./SaveData")
 local Seasons = require("./Seasons")
 local Sites = require("./Sites")
@@ -197,6 +198,9 @@ function TestChecks.profile(profile: Profile, which: Camp): Profile
 	end
 	local copy = TestChecks.copy(profile)
 	SaveData.applyRebirth(copy, config.startingCabins, config.startingCash)
+	if which == "shopping" then
+		copy.outfits, copy.outfit = {}, Outfits.DEFAULT -- so there is always one to buy
+	end
 	local small = SMALL[which]
 	copy.rebirths = if small then small.season - 1 else 0
 	if small then

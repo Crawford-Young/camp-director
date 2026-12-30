@@ -4,10 +4,10 @@
 -- wrong type or a class that doesn't exist still errors. Added here: what only the engine does, that is signals, the
 -- task scheduler, players and characters, remotes, prompts, DataStores and passes. Not here: physics, pathfinding,
 -- rendering, replication. `world.client` runs src/client for one player in the same world, so it sees at once what the
--- server sets; nothing is laid out or drawn, so its pieces have only the places and sizes it gives them. `drawing` (below) keeps what tools/look draws the camp from. A method, signal or
--- property that neither Lune nor CLASS below has for that class errors, so a gap can't pass unseen, but the arguments
--- of the methods that do nothing here (terrain, Emit) aren't checked. Not --!strict, unlike the rest of tests/: no
--- type describes a stand-in that takes any property.
+-- server sets; nothing is laid out or drawn, so its pieces have only the places and sizes it gives them. `drawing`
+-- (below) keeps what tools/look draws the camp from. A method, signal or property that neither Lune nor CLASS below has
+-- for that class errors, so a gap can't pass unseen, but the arguments of the methods that do nothing here (terrain,
+-- Emit) aren't checked. Not --!strict, unlike the rest of tests/: no type describes a stand-in that takes any property.
 
 local fs = require("@lune/fs")
 local luau = require("@lune/luau")
