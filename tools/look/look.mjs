@@ -21,6 +21,10 @@ const SCENES = [
 	{ name: "full-night", title: "Full camp, 21:30", season: 3, hour: 21.5, full: true },
 	{ name: "outfits-day", title: "Counselor outfits, by day", season: 3, hour: 12, full: true, outfits: true },
 	{ name: "outfits-night", title: "Counselor outfits, at night", season: 3, hour: 21.5, full: true, outfits: true },
+	{ name: "lodges-day", title: "Lodge levels, noon", season: 5, hour: 12, full: true, lodges: "row" },
+	{ name: "lodges-night", title: "Lodge levels, 21:30", season: 5, hour: 21.5, full: true, lodges: "row" },
+	{ name: "lodge-camp-day", title: "Lodge 1 at level 4, noon", season: 4, hour: 12, full: true, lodges: "camp" },
+	{ name: "lodge-camp-night", title: "Lodge 1 at level 4, 21:30", season: 4, hour: 21.5, full: true, lodges: "camp" },
 ];
 
 function fail(message) {
@@ -64,6 +68,7 @@ function exported(scene) {
 	if (existsSync(file) && statSync(file).mtimeMs > changed([...from, ...readers])) return Promise.resolve(read());
 	const args = ["run", "tools/look/export", String(scene.season), String(scene.hour), String(scene.full), file];
 	if (scene.outfits) args.push("outfits");
+	if (scene.lodges) args.push(scene.lodges);
 	return new Promise((done, broke) => {
 		spawn("lune", args, { cwd: ROOT, stdio: "inherit" })
 			.on("error", broke)

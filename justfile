@@ -24,7 +24,7 @@ build:
     rojo build -o place.rbxl
 
 # Draws the camp without Studio (Linux, needs Playwright): build/look/index.html and a picture from each viewpoint.
-# Four scenes, or one: just look 3 21.5 full (season, hour, and a full camp).
+# Every scene, or one: just look 3 21.5 full (season, hour, and a full camp).
 look *scene:
     node tools/look/look.mjs all {{scene}}
 

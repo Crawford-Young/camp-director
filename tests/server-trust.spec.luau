@@ -641,3 +641,31 @@ describe("a last save that lands while Roblox answers with an error", function()
 		expect(at.world.errors).toEqual({})
 	end)
 end)
+
+describe("a lodge going up a level", function()
+	it("brings a player caught in its new back wall into the aisle, and leaves one in the open", function()
+		-- The second season: the lodge's next level is for sale.
+		local at = open({ rebirths = 1 })
+		local lodge
+		for _, site in Sites.all() do
+			lodge = if site.id == "lodge_1" then site else lodge
+		end
+		-- The lodge faces +Z. Level 2's back wall goes up 9 studs behind the middle; level 1's stands at 1.
+		local function stand(player: any, x: number, z: number)
+			local root = player.Character.HumanoidRootPart
+			local y = at.world.workspace.Camp.Sites.lodge_1:FindFirstChild("Floor", true).Position.Y
+			player.Character:PivotTo(CFrame.new(x, y + 3.5, z))
+			return root.Position
+		end
+		stand(at.ann, lodge.x - 10, lodge.z - 9.5)
+		local clear = stand(at.ben, lodge.x - 10, lodge.z - 20)
+		at.world.ask(at.ann, "upgrade", 1, 2)
+		at.run(1)
+		expect(at.state:GetAttribute("CabinLevels")).toBe("2")
+		local moved = at.ann.Character.HumanoidRootPart.Position
+		expect(moved.X).toBeCloseTo(lodge.x, 1e-3)
+		expect(moved.Z).toBeCloseTo(lodge.z - 8, 1e-3)
+		expect(at.ben.Character.HumanoidRootPart.Position).toBe(clear)
+		expect(at.world.errors).toEqual({})
+	end)
+end)

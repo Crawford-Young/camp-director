@@ -59,6 +59,9 @@ function TestPanel.request(player: Player, id: unknown)
 	local action = button.action
 	if action.kind == "camp" then
 		CampService.testCamp(action.camp)
+		if action.stand then
+			go(player, action.stand)
+		end
 	elseif action.kind == "time" then
 		DayClock.skip(action.block)
 	elseif action.kind == "fight" then
