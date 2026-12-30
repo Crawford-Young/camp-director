@@ -643,16 +643,16 @@ describe("the scenes of the lodge levels", function()
 		expect(across < wide and across > 0.8 * wide).toBe(true)
 	end)
 
-	it("looks at Lodge 1 in the camp from the middle of it, and from about 150 studs", function()
+	it("looks at Lodge 1 in the camp from about 150 studs first, and from the middle of it", function()
 		local lodge = sites.lodge_1
 		local views = Views.lodgeCamp()
 		expect(#views).toBe(2)
 		local function off(v: any): number
 			return math.sqrt((v.from[1] - lodge.x) ^ 2 + (v.from[3] - lodge.z) ^ 2)
 		end
-		local head = assert(views[1].head, "a player's view")
+		local head = assert(views[2].head, "a player's view")
 		expect(math.sqrt((head[1] - Sites.FLAGPOLE.x) ^ 2 + (head[3] - Sites.FLAGPOLE.z) ^ 2) < 20).toBe(true)
-		expect(math.abs(off(views[2]) - 150) < 10).toBe(true)
+		expect(math.abs(off(views[1]) - 150) < 10).toBe(true)
 		for _, v in views do
 			expect(math.abs(v.to[1] - lodge.x) + math.abs(v.to[3] - lodge.z) < 1).toBe(true)
 		end
