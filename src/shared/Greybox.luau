@@ -17,6 +17,7 @@ local SILL = 4 -- a window's sill over the floor
 local WINDOW = 4 -- a window's width and height
 local WINDOW_EVERY = 10 -- one window per this much side wall, at least one
 local PIER = 1 -- the least wall between two windows, and between a window and the room's corner
+local PANE = 0.2 -- a lit window pane's thickness
 local AGAINST = 1 -- a piece this near a side wall stands against its windows
 local CEILING = 0.25 -- the ceiling lining under the roof
 local HUNG = 11 -- a lamp under a high ceiling hangs this high, over the bunks
@@ -531,6 +532,27 @@ function Greybox.lodge(level: Scale.LodgeLevel, furniture: { Furniture.Piece }):
 	for i, l in level.lanterns do
 		table.insert(solids, solid(`Lantern{i}`, l.x, l.y, face - l.out, 1, 1.5, 1))
 		table.insert(lanterns, { x = l.x, y = l.y, z = face - l.out })
+	end
+	-- A lit pane in every window above the bottom row, so the upper floors glow at night.
+	local panes = 0
+	local function pane(x: number, row: number, pz: number, sx: number, sz: number)
+		panes += 1
+		local y = SILL + Greybox.ROW * (row - 1) + WINDOW / 2
+		table.insert(solids, solid(`Pane{panes}`, x, y, pz, sx, WINDOW, sz))
+	end
+	for row = 2, level.windows or 1 do
+		for _, along in windowCentres(depth) do
+			for _, side in { -1, 1 } do
+				pane(side * (width / 2 + Scale.WALL / 2), row, along, PANE, WINDOW)
+			end
+		end
+	end
+	for row, xs in level.front or {} do
+		if row >= 2 then
+			for _, x in xs do
+				pane(x, row, -depth / 2 - Scale.WALL / 2, WINDOW, PANE)
+			end
+		end
 	end
 	return { z = z, boxes = boxes, solids = solids, ridge = ridge, peak = peak, lamps = lamps, lanterns = lanterns }
 end

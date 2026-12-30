@@ -149,14 +149,14 @@ function Views.lodges(): { View }
 		{
 			name = "levels",
 			title = "Lodge levels 1 to 4",
-			from = { middle, y + 32, z + 96 },
-			to = { middle, y + 17, z },
+			from = { middle, y + 30, z + 96 },
+			to = { middle, y + 28, z },
 		},
 		{
 			name = "levels-angle",
 			title = "The levels from one side",
-			from = { middle - 100, y + 52, z + 78 },
-			to = { middle - 6, y + 8, z },
+			from = { middle - 100, y + 34, z + 78 },
+			to = { middle - 6, y + 19, z },
 		},
 	}
 	for level, spot in Views.ROW do
@@ -164,7 +164,7 @@ function Views.lodges(): { View }
 			name = `level-{level}`,
 			title = `Lodge level {level}`,
 			from = { spot.x - 34, spot.y + 24, spot.z + 64 },
-			to = { spot.x, spot.y + 15, spot.z },
+			to = { spot.x, spot.y + 22, spot.z },
 		})
 	end
 	return out

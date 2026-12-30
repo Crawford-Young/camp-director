@@ -59,6 +59,7 @@ local WALL = Color3.fromRGB(124, 84, 52) -- warm brown log walls and gables
 local CORNER = Color3.fromRGB(84, 56, 34) -- the darker corner posts
 local CEILING = Color3.fromRGB(232, 214, 186) -- a pale ceiling that throws the lights back down
 local LAMP = Color3.fromRGB(255, 214, 160)
+local LIT_WINDOW = Color3.fromRGB(226, 172, 104) -- under the lamps' colour, so it does not glare by day
 local FLOOR_CUT = 3 -- studs of terrain cut away below a shell floor's top
 local ROOF = Color3.fromRGB(58, 94, 62) -- forest-green shingles
 local STONE = Color3.fromRGB(128, 128, 122)
@@ -277,7 +278,9 @@ local function bar(
 end
 
 local function paint(name: string): (Color3, Enum.Material)
-	if string.sub(name, 1, 7) == "Lantern" or string.sub(name, 1, 7) == "HungLam" then
+	if string.sub(name, 1, 4) == "Pane" then
+		return LIT_WINDOW, Enum.Material.Neon
+	elseif string.sub(name, 1, 7) == "Lantern" or string.sub(name, 1, 7) == "HungLam" then
 		return LAMP, Enum.Material.Neon
 	elseif
 		string.find(name, "Rail", 1, true)

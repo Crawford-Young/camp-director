@@ -66,6 +66,17 @@ local function count(list: { any }, prefix: string): number
 	return n
 end
 
+-- The spans without the lit panes, for what is built of the openings themselves.
+local function unpaned(shell: any): { Span }
+	local out = {}
+	for _, s in spans(shell) do
+		if string.sub(s.name, 1, 4) ~= "Pane" then
+			table.insert(out, s)
+		end
+	end
+	return out
+end
+
 describe("Scale.LODGE_LEVELS", function()
 	it("has a level for each of the economy's lodge beds, and the top one for no beds named", function()
 		expect(#Scale.LODGE_LEVELS).toBe(#BEDS)
@@ -155,7 +166,7 @@ describe("Greybox.lodge", function()
 	it("has a window row on the side walls at levels 1 and 2, two at level 3 and three at level 4", function()
 		for level, rows in { 1, 1, 2, 3 } do
 			local shell = SHELLS[level]
-			local list = spans(shell)
+			local list = unpaned(shell)
 			local x = -FULL.width / 2 - 0.5
 			local found = 0
 			local open = false
@@ -180,13 +191,60 @@ describe("Greybox.lodge", function()
 			end
 			expect(if level == 1 then n == 0 else n > last).toBe(true)
 			last = n
-			local list = spans(SHELLS[level])
+			local list = unpaned(SHELLS[level])
 			for row, xs in l.front do
 				local y = Greybox.ROW * (row - 1) + 6
 				for _, x in xs do
 					expect(hit(list, x, x + EPS, y, y + EPS, FRONT - 0.5, FRONT - 0.4)).toBe(nil)
 				end
 			end
+		end
+	end)
+
+	it("fills each upper window, and no bottom one, with one pane inside the wall's thickness", function()
+		for level, l in Scale.LODGE_LEVELS do
+			local shell = SHELLS[level]
+			local panes = {}
+			for _, s in spans(shell) do
+				if string.sub(s.name, 1, 4) == "Pane" then
+					table.insert(panes, s)
+				end
+			end
+			local back = FRONT + l.depth
+			local openings = 0
+			local function check(x0: number, x1: number, y: number, z0: number, z1: number)
+				openings += 1
+				local filling = 0
+				for _, p in panes do
+					-- Across the opening exactly, and thinner than the wall it sits in.
+					local alongX = math.abs(p.x0 - x0) < EPS and math.abs(p.x1 - x1) < EPS
+					local alongZ = math.abs(p.z0 - z0) < EPS and math.abs(p.z1 - z1) < EPS
+					local insideX = p.x0 > x0 and p.x1 < x1 and p.x1 - p.x0 < Scale.WALL / 2
+					local insideZ = p.z0 > z0 and p.z1 < z1 and p.z1 - p.z0 < Scale.WALL / 2
+					local high = math.abs(p.y0 - y) < EPS and math.abs(p.y1 - y - 4) < EPS
+					if high and ((alongX and insideZ) or (alongZ and insideX)) then
+						filling += 1
+					end
+				end
+				expect(filling).toBe(1)
+			end
+			for row = 2, l.windows or 1 do
+				local y = 4 + Greybox.ROW * (row - 1)
+				for _, w in Greybox.windows(FULL.width, l.depth, {}) do
+					local z = shell.z + w.z
+					local out = if w.x < 0 then w.x - Scale.WALL else w.x
+					check(out, out + Scale.WALL, y, z - 2, z + 2)
+				end
+			end
+			for row, xs in l.front do
+				if row >= 2 then
+					for _, x in xs do
+						check(x - 2, x + 2, 4 + Greybox.ROW * (row - 1), FRONT - Scale.WALL, FRONT)
+					end
+				end
+			end
+			expect(#panes).toBe(openings)
+			expect(openings > 0).toBe(level >= 3)
 		end
 	end)
 
