@@ -322,7 +322,7 @@ describe("the test panel in Studio", function()
 			top = high
 			-- Its name hangs clear over everything on the roof, so no chimney hides it.
 			local name = assert(lodge:FindFirstChildWhichIsA("BillboardGui", true), "no name over the lodge")
-			expect(name.Parent.Position.Y + name.StudsOffset.Y >= high + 3).toBe(true)
+			expect(name.Parent.Position.Y + name.StudsOffset.Y >= high + 6).toBe(true)
 			-- Far enough back for the camera to take it in, square enough to it to see the front.
 			local site = Sites.CABINS[1]
 			expect(at.Z - front > 45).toBe(true)

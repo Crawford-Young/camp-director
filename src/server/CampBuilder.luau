@@ -404,7 +404,7 @@ local function building(
 		local outside, ridge
 		if lodge then
 			outside, ridge = lodge.solids, lodge.ridge
-			labelOver += lodge.peak - ridge -- its chimneys would hide its name
+			labelOver += lodge.peak - ridge + 3 -- clear of its chimneys, even from below
 		else
 			outside, ridge = Greybox.exterior(spec.width, depth, ceiling, spec.door, extras)
 		end
